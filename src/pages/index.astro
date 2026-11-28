@@ -1,0 +1,105 @@
+---
+import Base from '../layouts/Base.astro';
+import ProductCard from '../components/ProductCard.astro';
+import Icon from '../components/Icon.astro';
+import {base, docsBase, products} from '../lib/site';
+---
+
+<Base
+  title="LiveLoom"
+  description="LiveLoom 生态：单机弹幕软件 DeskRadio、网页平台 LiveLoom Web、录制节点 LiveLoom Recorder 与共享内核 DanmakuKit。"
+>
+  <section class="hero">
+    <div class="shell hero-grid">
+      <div>
+        <p class="eyebrow">LIVELOOM ECOSYSTEM</p>
+        <h1>把每一场直播，<br /><span>织成可检索的记忆。</span></h1>
+        <p class="hero-lede">
+          LiveLoom 是一个围绕直播全量信息与多模态分析的开放生态。
+          单机、云端、录制节点与共享内核，各自独立，又共用同一份协议与渲染实现。
+        </p>
+        <div class="hero-actions">
+          <a class="button button-primary" href={`${base}deskradio/`}>
+            <Icon name="download" size={17} />
+            获取 DeskRadio
+          </a>
+          <a class="button button-ghost" href={docsBase}>
+            阅读文档
+            <Icon name="arrow" size={16} />
+          </a>
+        </div>
+        <p class="hero-note">
+          <strong>开源 · 非商业</strong> · AGPL-3.0
+        </p>
+      </div>
+
+      <div class="loom-visual" aria-hidden="true">
+        <span class="loom-thread"></span>
+        <span class="loom-thread"></span>
+        <span class="loom-thread"></span>
+        <span class="loom-thread"></span>
+        <span class="loom-axis"></span>
+        <span class="loom-axis"></span>
+        <span class="loom-node"></span>
+        <span class="loom-node"></span>
+        <span class="loom-node"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="shell">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">FOUR FORMS</p>
+          <h2>一个生态，四种形态</h2>
+        </div>
+        <p>
+          从桌面弹幕窗到云端录制与分析，再到志愿者录制节点，底层共用 DanmakuKit 的协议、事件模型与 React 组件。
+        </p>
+      </div>
+
+      <div class="product-grid">
+        {products.map((product) => <ProductCard product={product} />)}
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="shell">
+      <div class="architecture">
+        <div>
+          <p class="eyebrow">SHARED CORE</p>
+          <h2>协议只有一份实现</h2>
+          <p>
+            Bilibili 二进制协议、事件模型、金额与粉丝牌规则、弹幕消息组件都放在 DanmakuKit。
+            应用层各自负责窗口、网络、存储与业务，不再复制解析逻辑。
+          </p>
+        </div>
+        <div class="architecture-map" aria-label="LiveLoom 生态结构">
+          <div class="architecture-core">DanmakuKit</div>
+          <div class="architecture-row">
+            <span>DeskRadio</span>
+            <span>LiveLoom Web</span>
+            <span>Recorder</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="shell">
+      <div class="cta">
+        <div>
+          <h2>从哪开始？</h2>
+          <p>想立刻用起来，下载 DeskRadio；想了解协议与组件，读 DanmakuKit；想参与录制与云端建设，看 LiveLoom 的规划。</p>
+        </div>
+        <a class="button button-primary" href={docsBase}>
+          打开 LiveLoom Docs
+          <Icon name="arrow" size={16} />
+        </a>
+      </div>
+    </div>
+  </section>
+</Base>

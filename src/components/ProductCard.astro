@@ -1,0 +1,27 @@
+---
+import type {Product} from '../lib/site';
+import {base} from '../lib/site';
+import Icon from './Icon.astro';
+
+interface Props {
+  product: Product;
+}
+
+const {product} = Astro.props;
+const statusClass =
+  product.status === '可用' ? 'available' : product.status === '建设中' ? 'building' : 'planned';
+---
+
+<a class="product-card" href={`${base}${product.href}`}>
+  <div class="product-card-head">
+    <span class="product-icon"><Icon name={product.icon} size={22} /></span>
+    <span class:list={['status', `status-${statusClass}`]}>{product.status}</span>
+  </div>
+  <h3>{product.name}</h3>
+  <p class="product-chinese">{product.chinese} · {product.tag}</p>
+  <p class="product-description">{product.description}</p>
+  <span class="product-link">
+    查看详情
+    <Icon name="arrow" size={16} />
+  </span>
+</a>

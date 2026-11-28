@@ -1,0 +1,15 @@
+export type IconName =
+  | 'radio'
+  | 'loom'
+  | 'record'
+  | 'cube'
+  | 'arrow'
+  | 'download'
+  | 'check'
+  | 'window'
+  | 'message'
+  | 'mic'
+  | 'video'
+  | 'shield'
+  | 'terminal'
+  | 'play';

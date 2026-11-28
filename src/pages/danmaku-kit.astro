@@ -1,0 +1,131 @@
+---
+import Base from '../layouts/Base.astro';
+import Icon from '../components/Icon.astro';
+import {docsBase, githubBase} from '../lib/site';
+---
+
+<Base
+  title="DanmakuKit"
+  description="DanmakuKit：LiveLoom 生态的共享内核，Bilibili 协议解析、事件模型、React 弹幕组件与共享契约。"
+>
+  <section class="product-hero">
+    <div class="shell">
+      <div class="badge-row">
+        <span class="badge">DANMAKUKIT</span>
+        <span class="badge badge-muted">公共核心</span>
+        <span class="badge badge-muted">0.1.0</span>
+        <span class="badge badge-muted">AGPL-3.0</span>
+      </div>
+      <h1>四个项目，共用一份协议与渲染实现。</h1>
+      <p class="hero-lede">
+        DanmakuKit 是 LiveLoom 生态的共享内核：Rust crate 负责 Bilibili 二进制协议、事件模型与直播流解析；
+        React 包负责弹幕条目、表情、粉丝牌、金额规则与浏览器抓帧。
+      </p>
+      <div class="hero-actions">
+        <a class="button button-primary" href={`${docsBase}danmaku-kit/`}>
+          阅读 API 文档
+          <Icon name="arrow" size={16} />
+        </a>
+        <a class="button button-ghost" href={`${githubBase}/DanmakuKit`} rel="noreferrer">
+          GitHub 仓库
+          <Icon name="arrow" size={16} />
+        </a>
+      </div>
+      <p class="hero-note">DeskRadio、LiveLoom Web、LiveLoom Recorder 与 LiveLoom Docs 共用同一修订。</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="shell">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">PACKAGES</p>
+          <h2>两个包</h2>
+        </div>
+        <p>Rust 侧保持平台无关；React 侧通过 props 接收宿主数据与回调。</p>
+      </div>
+      <table class="package-table">
+        <thead>
+          <tr><th>包</th><th>路径</th><th>职责</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>danmaku-kit</code></td>
+            <td><code>crates/danmaku-kit</code></td>
+            <td>事件模型、二进制封包 / 解包、命令解析、直播流与关键帧解析</td>
+          </tr>
+          <tr>
+            <td><code>@danmaku-kit/ui</code></td>
+            <td><code>packages/ui</code></td>
+            <td>弹幕条目、表情正文、粉丝牌、金额与配色规则、浏览器抓帧</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="shell">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">INSTALL</p>
+          <h2>接入方式</h2>
+        </div>
+        <p>Rust 用固定 Git 修订；React 用同级目录的本地包。调用方自行提供 React 19。</p>
+      </div>
+      <div class="link-grid">
+        <div class="link-card">
+          <strong>Rust crate</strong>
+          <pre><code>{`[dependencies]
+danmaku-kit = { git = "https://github.com/sfqy211/DanmakuKit.git", rev = "<revision>" }`}</code></pre>
+        </div>
+        <div class="link-card">
+          <strong>React 包</strong>
+          <pre><code>{`npm install ../DanmakuKit/packages/ui
+
+import "@danmaku-kit/ui/styles.css";
+import { DanmakuMessageItem } from "@danmaku-kit/ui";`}</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="shell">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">DOCS</p>
+          <h2>从哪里读起</h2>
+        </div>
+      </div>
+      <div class="link-grid">
+        <a class="link-card" href={`${docsBase}danmaku-kit/rust/`}>
+          <strong>Rust API</strong>
+          <span>事件模型、协议解析、直播流与关键帧</span>
+        </a>
+        <a class="link-card" href={`${docsBase}danmaku-kit/react/`}>
+          <strong>React 组件</strong>
+          <span>DanmakuMessageItem、表情、粉丝牌与金额规则</span>
+        </a>
+        <a class="link-card" href={`${docsBase}danmaku-kit/protocol/`}>
+          <strong>协议与事件模型</strong>
+          <span>封包、操作码、命令到事件的映射</span>
+        </a>
+        <a class="link-card" href={`${docsBase}danmaku-kit/contracts/`}>
+          <strong>共享契约</strong>
+          <span>场次标识、摄入信封与分析结果（规划）</span>
+        </a>
+      </div>
+      <div class="cta">
+        <div>
+          <h2>在真实项目里使用</h2>
+          <p>DeskRadio 是当前的完整消费方；LiveLoom 与 Recorder 会复用同一份 crate 和 UI 包。</p>
+        </div>
+        <a class="button button-ghost" href={`${docsBase}deskradio/`}>
+          查看 DeskRadio
+          <Icon name="arrow" size={16} />
+        </a>
+      </div>
+    </div>
+  </section>
+</Base>

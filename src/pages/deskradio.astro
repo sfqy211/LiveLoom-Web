@@ -1,0 +1,163 @@
+---
+import Base from '../layouts/Base.astro';
+import Icon from '../components/Icon.astro';
+import type {IconName} from '../lib/icons';
+import {base, deskradioReleases, docsBase, githubBase} from '../lib/site';
+
+const features: {icon: IconName; title: string; text: string}[] = [
+  {
+    icon: 'window',
+    title: '弹幕小窗',
+    text: '置顶、贴边收起、仅输入框、鼠标透传、隐身；透明度与字号可调，单窗口持续切换直播间。',
+  },
+  {
+    icon: 'message',
+    title: '直播互动',
+    text: '礼物 / 弹幕 / 活动三栏，表情、关键词与用户屏蔽，自动发送、自动点赞与快捷模板。',
+  },
+  {
+    icon: 'mic',
+    title: '直播音频与字幕',
+    text: '不打开画面也能听直播；可选本地语音识别，实时字幕跟随，音频与字幕都在本机处理。',
+  },
+  {
+    icon: 'video',
+    title: '听视频',
+    text: '收藏夹与稍后再看整表入队，字幕逐句跟随，迷你播放条与独立视频弹幕窗。',
+  },
+  {
+    icon: 'shield',
+    title: '本地优先',
+    text: '账号、房间、设置与缓存保存在本地 SQLite；不依赖云端即可使用。',
+  },
+  {
+    icon: 'terminal',
+    title: 'AI 接入',
+    text: '本地 MCP server 把应用能力暴露给外部 AI 客户端，支持服务状态、令牌与三档权限。',
+  },
+];
+---
+
+<Base
+  title="DeskRadio"
+  description="DeskRadio（工位电台）：把 B 站直播弹幕、音频与视频收进桌面的单机弹幕软件。"
+>
+  <section class="product-hero">
+    <div class="shell">
+      <div class="badge-row">
+        <span class="badge">DESKRADIO</span>
+        <span class="badge badge-muted">单机</span>
+        <span class="badge badge-muted">Windows / macOS / Linux</span>
+        <span class="badge badge-muted">本地优先</span>
+      </div>
+      <h1>把直播间，收进一个不打扰工作的小窗。</h1>
+      <p class="hero-lede">
+        弹幕浮在桌面上，窗口贴着屏幕边缘；不打开画面也能听直播音频，实时字幕与视频播放都留在本机。
+        这就是 DeskRadio，工位电台。
+      </p>
+      <div class="hero-actions">
+        <a class="button button-primary" href={deskradioReleases} rel="noreferrer">
+          <Icon name="download" size={17} />
+          下载最新版
+        </a>
+        <a class="button button-ghost" href={`${docsBase}deskradio/`}>
+          使用文档
+          <Icon name="arrow" size={16} />
+        </a>
+      </div>
+      <p class="hero-note">安装包、版本说明与历史版本在 GitHub Releases 发布。</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="shell">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">FEATURES</p>
+          <h2>为长时间挂在桌边设计</h2>
+        </div>
+        <p>不是又一个网页播放器，而是一个可以在工作间隙一直开着的弹幕伴侣。</p>
+      </div>
+      <div class="feature-grid">
+        {features.map((feature) => (
+          <article class="feature-card">
+            <span class="product-icon"><Icon name={feature.icon} size={19} /></span>
+            <h3>{feature.title}</h3>
+            <p>{feature.text}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="shell">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">DOWNLOAD</p>
+          <h2>选择你的平台</h2>
+        </div>
+        <p>所有安装包都从同一个 Releases 页面获取；首次启动与登录步骤见文档。</p>
+      </div>
+      <div class="download-grid">
+        <article class="download-card">
+          <h3>Windows</h3>
+          <p>Windows 10 / 11，x64。安装包与便携版以 Release 资产为准。</p>
+          <a class="button button-ghost" href={deskradioReleases} rel="noreferrer">查看 Releases</a>
+        </article>
+        <article class="download-card">
+          <h3>macOS</h3>
+          <p>Apple Silicon 与 Intel 通用包，具体资产以 Release 页面为准。</p>
+          <a class="button button-ghost" href={deskradioReleases} rel="noreferrer">查看 Releases</a>
+        </article>
+        <article class="download-card">
+          <h3>Linux</h3>
+          <p>x64 AppImage / 安装包，具体格式以 Release 页面为准。</p>
+          <a class="button button-ghost" href={deskradioReleases} rel="noreferrer">查看 Releases</a>
+        </article>
+      </div>
+      <p class="note">
+        官方构建默认关闭礼物打赏发送；开发调试可通过源码中的 gift 构建启用。安装包版本与变更记录以 GitHub Releases 为准。
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="shell">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">DOCS & SOURCE</p>
+          <h2>继续了解</h2>
+        </div>
+      </div>
+      <div class="link-grid">
+        <a class="link-card" href={`${docsBase}deskradio/guide/quick-start/`}>
+          <strong>快速开始</strong>
+          <span>下载、登录、进入直播间与窗口操作</span>
+        </a>
+        <a class="link-card" href={`${docsBase}deskradio/guide/features/`}>
+          <strong>功能总览</strong>
+          <span>桌面与窗口、直播与消息、视频与字幕</span>
+        </a>
+        <a class="link-card" href={`${docsBase}deskradio/architecture/overview/`}>
+          <strong>技术架构</strong>
+          <span>前后端结构、数据流与协议实现</span>
+        </a>
+        <a class="link-card" href={`${githubBase}/DeskRadio`} rel="noreferrer">
+          <strong>源码与反馈</strong>
+          <span>GitHub · sfqy211/DeskRadio</span>
+        </a>
+      </div>
+      <div class="cta">
+        <div>
+          <h2>想参与云端录制？</h2>
+          <p>DeskRadio 是单机软件；常驻录制与上传由 LiveLoom Recorder 承担。先看录制节点的规划。</p>
+        </div>
+        <a class="button button-ghost" href={`${base}recorder/`}>
+          了解 Recorder
+          <Icon name="arrow" size={16} />
+        </a>
+      </div>
+    </div>
+  </section>
+</Base>
