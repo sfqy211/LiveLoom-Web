@@ -7,25 +7,25 @@ import {base, docsBase, products} from '../lib/site';
 
 <Base
   title="LiveLoom"
-  description="LiveLoom 生态：单机弹幕软件 DeskRadio、网页平台 LiveLoom 与共享内核 DanmakuKit。"
+  description="LiveLoom 品牌：主产品 LiveLoom Web、客户端 DeskRadio、共享内核 DanmakuKit。"
 >
   <section class="hero">
     <div class="shell hero-grid">
       <div>
-        <p class="eyebrow">LIVELOOM ECOSYSTEM</p>
+        <p class="eyebrow">LIVELOOM BRAND</p>
         <h1>把每一场直播，<br /><span>织成可检索的记忆。</span></h1>
         <p class="hero-lede">
-          LiveLoom 是一个围绕直播全量信息与多模态分析的开放生态。
-          单机、云端与共享内核，各自独立，又共用同一份协议与渲染实现。
+          LiveLoom 是一个品牌：LiveLoom Web 是主产品，负责直播录制、检索与分析；
+          DeskRadio 是客户端产品，把直播间收进桌面；DanmakuKit 是两者共用的协议与渲染内核。
         </p>
         <div class="hero-actions">
-          <a class="button button-primary" href={`${base}deskradio/`}>
+          <a class="button button-primary" href={`${base}web/`}>
+            进入 LiveLoom Web
+            <Icon name="arrow" size={16} />
+          </a>
+          <a class="button button-ghost" href={`${base}deskradio/`}>
             <Icon name="download" size={17} />
             获取 DeskRadio
-          </a>
-          <a class="button button-ghost" href={docsBase}>
-            阅读文档
-            <Icon name="arrow" size={16} />
           </a>
         </div>
         <p class="hero-note">
@@ -51,11 +51,11 @@ import {base, docsBase, products} from '../lib/site';
     <div class="shell">
       <div class="section-head">
         <div>
-          <p class="eyebrow">FOUR FORMS</p>
-          <h2>一个生态，三个项目</h2>
+          <p class="eyebrow">BRAND & PRODUCTS</p>
+          <h2>一个品牌，三个项目</h2>
         </div>
         <p>
-          从桌面弹幕窗到云端录制与分析，底层共用 DanmakuKit 的协议、事件模型与 React 组件。
+          LiveLoom 是品牌：LiveLoom Web 是主产品，DeskRadio 是客户端产品，DanmakuKit 是共享内核。
         </p>
       </div>
 
@@ -79,8 +79,8 @@ import {base, docsBase, products} from '../lib/site';
         <div class="architecture-map" aria-label="LiveLoom 生态结构">
           <div class="architecture-core">DanmakuKit</div>
           <div class="architecture-row">
+            <span>LiveLoom Web</span>
             <span>DeskRadio</span>
-            <span>LiveLoom</span>
           </div>
         </div>
       </div>
@@ -92,10 +92,10 @@ import {base, docsBase, products} from '../lib/site';
       <div class="cta">
         <div>
           <h2>从哪开始？</h2>
-          <p>想立刻用起来，下载 DeskRadio；想了解协议与组件，读 DanmakuKit；想参与录制与云端建设，看 LiveLoom 的规划。</p>
+          <p>想用主产品，进入 LiveLoom Web；想用客户端，下载 DeskRadio；想了解协议与组件，读 DanmakuKit。</p>
         </div>
         <a class="button button-primary" href={docsBase}>
-          打开 LiveLoom Docs
+          打开 LiveLoom 文档
           <Icon name="arrow" size={16} />
         </a>
       </div>
