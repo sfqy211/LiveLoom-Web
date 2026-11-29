@@ -9,7 +9,11 @@ interface Props {
 
 const {product} = Astro.props;
 const statusClass =
-  product.status === '可用' ? 'available' : product.status === '建设中' ? 'building' : 'planned';
+  product.status === '可用'
+    ? 'available'
+    : product.status === '规划中'
+      ? 'planned'
+      : 'building';
 ---
 
 <a class="product-card" href={`${base}${product.href}`}>

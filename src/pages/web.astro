@@ -29,32 +29,34 @@ const planned: {icon: IconName; title: string; text: string}[] = [
 ---
 
 <Base
-  title="LiveLoom Web"
-  description="LiveLoom Web（织幕）：直播全量信息录制、检索与多模态分析的网页平台，正在建设中。"
+  title="LiveLoom"
+  description="LiveLoom（织幕）：直播全量信息录制、检索与分析的网页平台。当前为 Vue 3 + .NET 10，正在重构为 React + Rust。"
 >
   <section class="product-hero">
     <div class="shell">
       <div class="badge-row">
-        <span class="badge">LIVELOOM WEB</span>
-        <span class="badge badge-muted">建设中</span>
-        <span class="badge badge-muted">React + Rust</span>
+        <span class="badge">LIVELOOM</span>
+        <span class="badge badge-muted">当前版本</span>
+        <span class="badge badge-muted">Vue 3 + .NET 10</span>
+        <span class="badge badge-muted">React + Rust 重构中</span>
       </div>
       <h1>直播的每一幕，都值得被记住。</h1>
       <p class="hero-lede">
-        LiveLoom Web 是生态的云端平台：录制、归档、检索与多模态分析。
-        它承担 DeskRadio 不做的事——持续收集、长期保存、跨场次理解。
+        LiveLoom 是生态的云端平台：录制、归档、检索与多模态分析。
+        当前版本使用 Vue 3 + .NET 10；新版本正在用 React + Rust 重写，
+        录制与数据架构会先跑通，再逐步叠加转写与分析。
       </p>
       <div class="hero-actions">
         <a class="button button-primary" href={`${docsBase}liveloom/`}>
-          查看规划
+          查看当前实现
           <Icon name="arrow" size={16} />
         </a>
-        <a class="button button-ghost" href={`${docsBase}danmaku-kit/`}>
-          协议与契约
+        <a class="button button-ghost" href={`${base}recorder/`}>
+          录制节点规划
           <Icon name="arrow" size={16} />
         </a>
       </div>
-      <p class="hero-note">前端与后端正在重建；当前不提供线上服务与 API 地址。</p>
+      <p class="hero-note">当前版本与重构目标共用 DanmakuKit 的协议与事件模型；文档会随重构进展更新。</p>
     </div>
   </section>
 
@@ -62,8 +64,8 @@ const planned: {icon: IconName; title: string; text: string}[] = [
     <div class="shell">
       <div class="section-head">
         <div>
-          <p class="eyebrow">PLANNED</p>
-          <h2>目标能力</h2>
+          <p class="eyebrow">REFACTOR TARGET</p>
+          <h2>重构目标</h2>
         </div>
         <p>先把录制与数据架构跑通，再逐步叠加转写与分析。</p>
       </div>
@@ -84,7 +86,7 @@ const planned: {icon: IconName; title: string; text: string}[] = [
       <div class="cta">
         <div>
           <h2>先看单机端？</h2>
-          <p>DeskRadio 已经可用；LiveLoom Web 会与它共享弹幕渲染、事件模型与部分分析结果。</p>
+          <p>DeskRadio 已经可用；LiveLoom 会与它共享弹幕渲染、事件模型与部分分析结果。</p>
         </div>
         <a class="button button-primary" href={`${base}deskradio/`}>
           打开 DeskRadio

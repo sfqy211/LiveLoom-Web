@@ -1,6 +1,6 @@
 # LiveLoom 官网
 
-LiveLoom 生态的官网骨架：生态首页与 DeskRadio、LiveLoom Web、LiveLoom Recorder、DanmakuKit 四个产品页。
+LiveLoom 生态的官网骨架：生态首页与 DeskRadio、LiveLoom、DanmakuKit 三个产品页；LiveLoom Recorder 作为 LiveLoom 的后续规划子页保留。
 
 站点使用 Astro 静态构建，部署到 GitHub Pages：
 
@@ -25,8 +25,8 @@ npm run build    # 静态产物在 dist/
 | --- | --- |
 | `/` | 生态首页 |
 | `/deskradio/` | DeskRadio 产品页与下载入口 |
-| `/web/` | LiveLoom Web 规划 |
-| `/recorder/` | LiveLoom Recorder 规划 |
+| `/web/` | LiveLoom 当前版本与重构目标 |
+| `/recorder/` | LiveLoom Recorder 规划（LiveLoom 子页） |
 | `/danmaku-kit/` | DanmakuKit 包与文档入口 |
 
 ## 相关仓库

@@ -6,8 +6,7 @@ export const deskradioReleases = `${githubBase}/DeskRadio/releases/latest`;
 
 export const nav = [
   {label: 'DeskRadio', href: 'deskradio/'},
-  {label: 'LiveLoom Web', href: 'web/'},
-  {label: 'Recorder', href: 'recorder/'},
+  {label: 'LiveLoom', href: 'web/'},
   {label: 'DanmakuKit', href: 'danmaku-kit/'},
 ];
 
@@ -15,7 +14,7 @@ export type Product = {
   name: string;
   chinese: string;
   tag: string;
-  status: '可用' | '建设中' | '规划中';
+  status: '可用' | '建设中' | '重构中' | '规划中';
   description: string;
   href: string;
   icon: 'radio' | 'loom' | 'record' | 'cube';
@@ -33,24 +32,14 @@ export const products: Product[] = [
     icon: 'radio',
   },
   {
-    name: 'LiveLoom Web',
+    name: 'LiveLoom',
     chinese: '织幕',
     tag: '网页平台',
-    status: '建设中',
+    status: '重构中',
     description:
-      '云端录制、多账号调度、场次检索与多模态分析。前后端正在重建。',
+      '当前版本为 Vue 3 + .NET 10，负责录制、归档、检索与统计；React + Rust 重构进行中。',
     href: 'web/',
     icon: 'loom',
-  },
-  {
-    name: 'LiveLoom Recorder',
-    chinese: '织幕录制器',
-    tag: '录制节点',
-    status: '规划中',
-    description:
-      '跨平台常驻录制节点：全量采集弹幕与礼物，可选本地转写，自动上传云端。',
-    href: 'recorder/',
-    icon: 'record',
   },
   {
     name: 'DanmakuKit',
@@ -58,7 +47,7 @@ export const products: Product[] = [
     tag: '公共仓库',
     status: '可用',
     description:
-      '协议解析、事件模型、React 弹幕组件与共享契约，四个项目共用一份实现。',
+      '协议解析、事件模型、React 弹幕组件与共享契约，三个项目共用一份实现。',
     href: 'danmaku-kit/',
     icon: 'cube',
   },
