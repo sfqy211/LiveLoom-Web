@@ -8,67 +8,76 @@ LiveLoom（万象）的直播文本归档平台。首版由 Rust Recorder、Post
 - [独立桌面客户端 DeskRadio](https://github.com/sfqy211/DeskRadio)
 - [共享内核 DanmakuKit](https://github.com/sfqy211/DanmakuKit)
 
-## 本机运行
+## 在 Docker 中运行
 
-从仓库根目录执行以下 PowerShell 7 命令。需要当前稳定版 Rust、Node.js 24、Python 3.11+ 和可连接的 PostgreSQL 实例。源码构建使用 Git 获取固定版本的 DanmakuKit。
-
-```powershell
-cargo build --locked --workspace --bins
-npm --prefix web ci
-npm --prefix web run build
-```
-
-给当前终端设置 PostgreSQL 连接和两个独立的高熵令牌。以下命令会为本次本机运行生成令牌。可在启动服务后继续在同一终端执行录制、补传和验收。
+需要 Linux 容器模式的 Docker 和 Compose。在仓库根目录运行。若 Rancher Desktop 的 Docker CLI 未出现在 Windows 的 PATH，先在当前 PowerShell 会话执行以下命令。
 
 ```powershell
-$env:DATABASE_URL = 'postgres://liveloom:REPLACE_ME@127.0.0.1:5432/liveloom?sslmode=disable'
-$env:LIVELOOM_NODE_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:LIVELOOM_ADMIN_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:LIVELOOM_PUBLIC_DIR = Join-Path $PWD 'web/dist/archive'
+$env:Path = 'C:\Program Files\Rancher Desktop\resources\resources\win32\bin;' + $env:Path
 ```
 
-在该终端启动 API 和静态站。调用 `Start-Process` 的子进程会继承当前环境变量。
+首次部署时生成 PostgreSQL 密码和两个独立令牌。命令只在 `.env` 缺失时写入配置，后续启动沿用这份文件。
 
 ```powershell
-$api = Start-Process -WindowStyle Hidden -PassThru ./target/debug/liveloom-web.exe
-$site = Start-Process -WindowStyle Hidden -PassThru python -ArgumentList '-m','http.server','4173','--bind','127.0.0.1','--directory','web/dist'
-Invoke-RestMethod http://127.0.0.1:8080/health
+if (-not (Test-Path -LiteralPath '.env')) {
+    $settings = foreach ($name in 'POSTGRES_PASSWORD', 'LIVELOOM_NODE_TOKEN', 'LIVELOOM_ADMIN_TOKEN') {
+        $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+        "$name=$secret"
+    }
+    Set-Content -LiteralPath '.env' -Value $settings -Encoding utf8
+}
+docker compose --profile recorder build
+docker compose up -d --wait
+docker compose ps
 ```
 
-打开 [本机归档站](http://127.0.0.1:4173/)。API 在启动时建表和发布初始索引，静态站直接读取归档目录。可在独立的测试库与静态目录上用合成弹幕样例检查上传与页面显示。
+打开 [本机归档站](http://127.0.0.1:4173/) 或查看 [API 健康状态](http://127.0.0.1:8080/health)。两个端口默认只监听本机，可通过 `.env` 中的 `LIVELOOM_SITE_PORT`、`LIVELOOM_API_PORT` 修改宿主机端口。PostgreSQL 16 在 Compose 私有网络中运行。数据库和已发布归档保存在各自的命名卷里，停止或重建容器后继续使用原卷。
 
 ```powershell
-./target/debug/liveloom-recorder.exe --state var/demo replay --input recorder/fixtures/room.jsonl
-./target/debug/liveloom-recorder.exe --state var/demo flush --server http://127.0.0.1:8080
+docker compose exec -T db psql -U liveloom -d liveloom -c 'SELECT current_database(), version();'
+docker compose logs --tail 50 api
 ```
 
-## 真实录制与补传
+`docker compose down` 停止并移除容器，保留命名卷。请保留 `.env` 和卷。若需重置数据库和归档，应先备份数据再单独处理卷。
 
-将 `<房间号>` 替换成公开直播房间号。Recorder 支持后台持续监听，按 Ctrl+C 结束当前进程。
+## 在容器中录制与补传
 
-```text
-liveloom-recorder --state var/recorder capture --room <房间号>
-liveloom-recorder --state var/recorder status
-liveloom-recorder --state var/recorder flush --server http://127.0.0.1:8080
-```
-
-录制时可附加 `--server` 自动补传。本机允许回环 HTTP，跨主机上传使用 HTTPS。待传、已接收及永久拒收的数据保留在本地 SQLite。定位场次失败的数据留在本地待定队列。请用不同的状态目录运行不同的节点。
-
-管理员可从索引取得场次 ID，再发送 `DELETE /api/v1/sessions/<场次 ID>`，使用管理员 Bearer 令牌。场次撤回后，索引和静态详情同步更新，旧批次无法恢复该场。
-
-## 容器运行
-
-为 Compose 配置 `POSTGRES_PASSWORD`、`LIVELOOM_NODE_TOKEN`、`LIVELOOM_ADMIN_TOKEN`。PostgreSQL 密码使用随机十六进制，以便直接放入数据库 URL。执行 `docker compose up --build` 后，API 和静态站分别绑定回环端口 8080 和 4173。可用 `docker build --target recorder -t liveloom-recorder .` 构建采集镜像，挂载持久目录到 `/data`。
-
-此部署面向受邀节点的小规模试运行。跨主机部署时在反向代理上终止 HTTPS，PostgreSQL 保持在私有网络。Nginx 对归档 JSON 使用 `Cache-Control: no-store`，使源站撤回后，新的页面请求能够读到撤回状态。
-
-## 验收命令
+Recorder 由 Compose 按需启动。先用 `status` 查看队列状态，录制时填入要采集的公开直播房间号。带 `--server` 的录制会自动补传，按 Ctrl+C 结束当前录制。
 
 ```powershell
-cargo build --locked --workspace --bins
-cargo test --locked --workspace
-npm --prefix web run build
-python tests/core_e2e.py --pg-bin 'C:\Program Files\PostgreSQL\16\bin'
+docker compose run --rm recorder status
+$roomId = Read-Host '请输入公开直播房间号'
+docker compose run --rm recorder capture --room $roomId --server http://127.0.0.1:8080
+docker compose run --rm recorder flush --server http://127.0.0.1:8080
 ```
 
-端到端脚本用 `initdb` 和 `pg_ctl` 创建并关闭独立的临时 PostgreSQL。若两条命令已在 PATH，可省略 `--pg-bin`。后端并发和发布故障恢复专项测试可用 `LIVELOOM_TEST_DATABASE_URL` 指向测试库，运行 `cargo test --locked --test archive -- --ignored`。
+Recorder 使用容器内的 API 地址和独立的 SQLite 卷。待上传、已接收及永久拒收的记录跨容器保留。在同一 Compose 项目中同时运行多个录制节点时，每个节点需用独立的状态卷。
+
+管理员可从索引取得场次 ID，再发送 `DELETE /api/v1/sessions/<场次 ID>`，使用管理员 Bearer 令牌。撤回后索引更新，旧批次无法恢复该场。跨主机部署时在反向代理上终止 HTTPS，PostgreSQL 继续保留在私有网络中。
+
+## 构建时访问 GitHub 受限
+
+镜像使用 `Cargo.lock` 固定的 DanmakuKit 提交。如果构建容器连不上 GitHub，可从已有的 DanmakuKit 检出生成 Git bundle。确认本地分支包含锁文件指定的提交，再执行以下命令。
+
+```powershell
+New-Item -ItemType Directory -Force 'var/docker' | Out-Null
+$bundle = Join-Path $PWD 'var/docker/danmakukit.bundle'
+git -C ../DanmakuKit bundle create $bundle refs/heads/main
+```
+
+在仓库根目录创建本地 `compose.override.yaml`。Compose 构建时会把 bundle 提供给 Cargo，最终运行镜像只包含编译产物。
+
+```yaml
+services:
+  api:
+    build:
+      secrets: [danmakukit_bundle]
+  recorder:
+    build:
+      secrets: [danmakukit_bundle]
+secrets:
+  danmakukit_bundle:
+    file: ./var/docker/danmakukit.bundle
+```
+
+`.env`、本地 Compose 覆盖文件和 bundle 都已从 Git 和常规构建上下文排除。

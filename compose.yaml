@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: liveloom
       POSTGRES_USER: liveloom
@@ -17,6 +18,8 @@ services:
     build:
       context: .
       target: api
+    restart: unless-stopped
+    stop_signal: SIGINT
     environment:
       DATABASE_URL: postgres://liveloom:${POSTGRES_PASSWORD}@db/liveloom?sslmode=disable
       LIVELOOM_NODE_TOKEN: ${LIVELOOM_NODE_TOKEN:?set a random node token}
@@ -24,20 +27,56 @@ services:
     volumes:
       - archive:/archive
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${LIVELOOM_API_PORT:-8080}:8080"
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080;
+          printf 'GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3;
+          grep -q '^HTTP/1\.[01] 200 ' <&3
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
 
   site:
     build:
       context: .
       target: site
+    restart: unless-stopped
     volumes:
       - archive:/usr/share/nginx/html/archive:ro
     ports:
-      - "127.0.0.1:4173:80"
+      - "127.0.0.1:${LIVELOOM_SITE_PORT:-4173}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  recorder:
+    profiles: ["recorder"]
+    build:
+      context: .
+      target: recorder
+    command: ["status"]
+    stop_signal: SIGINT
+    network_mode: "service:api"
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      LIVELOOM_NODE_TOKEN: ${LIVELOOM_NODE_TOKEN:?set a random node token}
+    volumes:
+      - recorder:/data
 
 volumes:
   database:
   archive:
+  recorder:

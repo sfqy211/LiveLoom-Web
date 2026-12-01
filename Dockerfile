@@ -4,7 +4,16 @@ COPY Cargo.toml Cargo.lock ./
 COPY contract contract
 COPY recorder recorder
 COPY src src
-RUN cargo build --release --locked --workspace --bins
+RUN --mount=type=secret,id=danmakukit_bundle \
+    set -eu; \
+    if [ -f /run/secrets/danmakukit_bundle ]; then \
+        git clone --bare /run/secrets/danmakukit_bundle /tmp/danmakukit.git; \
+        export CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=url.file:///tmp/danmakukit.git.insteadOf \
+            GIT_CONFIG_VALUE_0=https://github.com/sfqy211/DanmakuKit.git; \
+    fi; \
+    cargo build --release --locked --workspace --bins; \
+    rm -rf /tmp/danmakukit.git
 
 FROM debian:bookworm-slim AS api
 COPY --from=rust-build /src/target/release/liveloom-web /usr/local/bin/

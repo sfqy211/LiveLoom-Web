@@ -54,7 +54,7 @@
 - **真实录制**。匿名连接公开 B 站直播间，成功取得房间元信息、完成 WebSocket 鉴权、收到心跳，并在两个房间录到有原生 ID 的毫秒级弹幕。数据仅留在临时节点目录。
 - **端到端回放**。两个独立 Recorder 将合成弹幕写入临时 PostgreSQL，验证去重、断线补缺、批次重试、冲突整批拒绝、待定场次和撤回重启。专项测试另验证了并发上传和静态发布失败恢复。
 - **公开站**。Edge 用实际 API 生成的静态 JSON 验证日期与主播筛选、时间线和撤回。API 停止后静态归档仍可访问，撤回后旧 JSON 直链返回 404。
-- **容器**。Compose 配置已通过 YAML 解析。当前 Windows 环境没有可用的 Docker 运行时，容器启动待验证。
+- **容器**。首版回放时已检查 Compose 配置。实际运行结果见本页的 Docker 运行验收。
 
 运行和复验命令见 [README](README.md)。
 
@@ -72,3 +72,11 @@
 本轮验收覆盖已经开播的直播时段。完整开播至下播和双主机 HTTPS 上传仍待实测。
 
 房间 545068 的第二轮试运行在网络恢复后反复收到 B 站弹幕连接票据接口的 `-352`，未在 80 秒内重新连接。Recorder 现将连续失败的重试间隔逐步增至 60 秒，收到心跳后恢复到初始间隔。复测日志确认了 5、10、20、40、60 秒的退避过程，但票据接口在 150 秒观察窗口内持续返回 `-352`。归档端到端回归和 Rust 检查通过。票据接口恢复后的真实重连仍待复测。
+
+## Docker 运行验收（2026-12-02）
+
+- Rancher Desktop 的 Linux Docker Engine 已构建 API、静态站和 Recorder 镜像。容器访问 GitHub 受限时，用本地 Git bundle 提供 `Cargo.lock` 锁定的 DanmakuKit 源码。
+- `liveloom-web` 的 PostgreSQL 16、API 和 Nginx 健康检查均通过。API 与静态站只绑定宿主机回环地址，PostgreSQL 通过 Compose 私有网络访问。
+- 主服务常驻容器。Recorder 按房间通过 Compose 启动。数据库、静态归档和 Recorder SQLite 使用三个命名卷。Edge 已打开实际容器提供的归档站。
+- 在独立的 Compose 项目中，一个 Recorder 容器回放合成样例，另一个读取同一 SQLite 卷并完成上传。PostgreSQL 查询到 1 场、2 条弹幕和 1 个已接受批次，Nginx 返回相同的场次与弹幕数据。
+- 保留数据卷重建 PostgreSQL、API 和 Nginx 后，数据库计数和归档内容保持一致。停止 API 后，Nginx 仍可读取已发布的场次。验收样例只写入独立测试项目。

@@ -4,6 +4,7 @@ build/
 target/
 .env
 .env.*
+compose.override.yaml
 .DS_Store
 var/
 recorder-data/

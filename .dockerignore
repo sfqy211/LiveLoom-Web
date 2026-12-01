@@ -1,5 +1,6 @@
 .git
 .env*
+compose.override.yaml
 target
 web/node_modules
 web/dist
