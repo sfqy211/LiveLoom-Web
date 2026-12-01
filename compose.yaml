@@ -1,0 +1,43 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: liveloom
+      POSTGRES_USER: liveloom
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a random hex PostgreSQL password}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "liveloom", "-d", "liveloom"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      DATABASE_URL: postgres://liveloom:${POSTGRES_PASSWORD}@db/liveloom?sslmode=disable
+      LIVELOOM_NODE_TOKEN: ${LIVELOOM_NODE_TOKEN:?set a random node token}
+      LIVELOOM_ADMIN_TOKEN: ${LIVELOOM_ADMIN_TOKEN:?set a separate random admin token}
+    volumes:
+      - archive:/archive
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  site:
+    build:
+      context: .
+      target: site
+    volumes:
+      - archive:/usr/share/nginx/html/archive:ro
+    ports:
+      - "127.0.0.1:4173:80"
+
+volumes:
+  database:
+  archive:

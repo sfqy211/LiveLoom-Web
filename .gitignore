@@ -5,3 +5,6 @@ target/
 .env
 .env.*
 .DS_Store
+var/
+recorder-data/
+__pycache__/

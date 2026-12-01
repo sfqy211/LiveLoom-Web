@@ -1,0 +1,8 @@
+.git
+.env*
+target
+web/node_modules
+web/dist
+var
+recorder-data
+tests/__pycache__
