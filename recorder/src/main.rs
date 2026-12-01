@@ -13,6 +13,11 @@ use std::{
 };
 use store::Store;
 
+fn reconnect_delay(consecutive_failures: u32) -> Duration {
+    let delay_seconds = 5 * 2_u64.pow(consecutive_failures.min(4));
+    Duration::from_secs(delay_seconds.min(60))
+}
+
 #[derive(Parser)]
 #[command(about = "LiveLoom headless Bilibili text recorder")]
 struct Cli {
@@ -172,12 +177,23 @@ async fn main() -> Result<()> {
             let client = client()?;
             let mut capture = Capture::new(store);
             let running = async {
+                let mut consecutive_failures = 0_u32;
                 loop {
-                    if let Err(e) = bilibili::session(&client, &mut capture, room).await {
-                        eprintln!("room {room}: {e}");
+                    let heartbeats = capture.heartbeat_count;
+                    let result = bilibili::session(&client, &mut capture, room).await;
+                    if result.is_ok() || capture.heartbeat_count != heartbeats {
+                        consecutive_failures = 0;
                     }
                     capture.disconnected();
-                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    let delay = reconnect_delay(consecutive_failures);
+                    if let Err(error) = result {
+                        eprintln!(
+                            "Room {room}: {error:#}. Next retry in {}s.",
+                            delay.as_secs()
+                        );
+                        consecutive_failures = consecutive_failures.saturating_add(1);
+                    }
+                    tokio::time::sleep(delay).await;
                 }
             };
             tokio::select! {
@@ -187,4 +203,20 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_delays_increase_and_cap_at_one_minute() {
+        assert_eq!(
+            (0..6)
+                .map(|attempt| reconnect_delay(attempt).as_secs())
+                .collect::<Vec<_>>(),
+            [5, 10, 20, 40, 60, 60],
+        );
+        assert_eq!(reconnect_delay(u32::MAX), Duration::from_secs(60));
+    }
 }

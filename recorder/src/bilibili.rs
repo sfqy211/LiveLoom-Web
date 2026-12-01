@@ -25,7 +25,7 @@ async fn api(client: &Client, endpoint: &str, query: &[(&str, String)]) -> Resul
         .await?;
     ensure!(
         value["code"].as_i64() == Some(0),
-        "Bilibili API returned code {}",
+        "Bilibili API {endpoint} returned code {}",
         value["code"]
     );
     Ok(value["data"].clone())
@@ -192,7 +192,7 @@ pub async fn session(client: &Client, capture: &mut Capture, requested: u64) -> 
                         deadline = Instant::now() + Duration::from_secs(65);
                     }
                 }
-                Some(Message::Close(_)) | None => return Ok(()),
+                Some(Message::Close(_)) | None => bail!("Bilibili WebSocket closed"),
                 Some(Message::Ping(data)) => ws.send(Message::Pong(data)).await?,
                 _ => {}
             }
