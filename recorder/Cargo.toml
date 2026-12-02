@@ -7,7 +7,7 @@ rust-version = "1.89"
 [dependencies]
 anyhow = "1"
 chrono = "0.4"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 danmaku-kit = { git = "https://github.com/sfqy211/DanmakuKit.git", rev = "d10bf47a545d264adeab1d11d1222245d865e36f" }
 futures-util = "0.3"
 liveloom-contract = { path = "../contract" }

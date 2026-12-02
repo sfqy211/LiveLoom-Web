@@ -24,8 +24,10 @@ services:
       DATABASE_URL: postgres://liveloom:${POSTGRES_PASSWORD}@db/liveloom?sslmode=disable
       LIVELOOM_NODE_TOKEN: ${LIVELOOM_NODE_TOKEN:?set a random node token}
       LIVELOOM_ADMIN_TOKEN: ${LIVELOOM_ADMIN_TOKEN:?set a separate random admin token}
+      LIVELOOM_INGEST_SOCKET: /run/liveloom/ingest.sock
     volumes:
       - archive:/archive
+      - ingest:/run/liveloom
     ports:
       - "127.0.0.1:${LIVELOOM_API_PORT:-8080}:8080"
     depends_on:
@@ -65,18 +67,18 @@ services:
     build:
       context: .
       target: recorder
-    command: ["status"]
+    command: ["capture", "--socket", "/run/liveloom/ingest.sock"]
+    restart: unless-stopped
     stop_signal: SIGINT
-    network_mode: "service:api"
-    depends_on:
-      api:
-        condition: service_healthy
     environment:
       LIVELOOM_NODE_TOKEN: ${LIVELOOM_NODE_TOKEN:?set a random node token}
+      LIVELOOM_RECORDER_ROOM: ${LIVELOOM_RECORDER_ROOM:-}
     volumes:
       - recorder:/data
+      - ingest:/run/liveloom:ro
 
 volumes:
   database:
   archive:
   recorder:
+  ingest:

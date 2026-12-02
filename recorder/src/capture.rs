@@ -94,6 +94,26 @@ pub struct Capture {
     held: bool,
     authenticated: bool,
     last_evidence: Option<i64>,
+    status: Option<CaptureStatus>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Connecting,
+    WaitingForLive,
+    Connected,
+    Retrying,
+    Stopped,
+}
+
+#[derive(Serialize)]
+struct CaptureStatus {
+    room_id: String,
+    phase: Phase,
+    last_heartbeat_ms: Option<i64>,
+    last_error: Option<String>,
+    next_retry_at_ms: Option<i64>,
 }
 
 impl Capture {
@@ -106,7 +126,41 @@ impl Capture {
             last_evidence: None,
             heartbeat_count: 0,
             refresh_metadata: false,
+            status: None,
         }
+    }
+
+    pub fn monitor(&mut self, room_id: u64) -> Result<()> {
+        self.status = Some(CaptureStatus {
+            room_id: room_id.to_string(),
+            phase: Phase::Connecting,
+            last_heartbeat_ms: None,
+            last_error: None,
+            next_retry_at_ms: None,
+        });
+        self.phase(Phase::Connecting)
+    }
+
+    pub fn phase(&mut self, phase: Phase) -> Result<()> {
+        if let Some(status) = &mut self.status {
+            status.phase = phase;
+            status.next_retry_at_ms = None;
+            if matches!(phase, Phase::Connected | Phase::WaitingForLive) {
+                status.last_error = None;
+            }
+            self.store.save_capture_status(status)?;
+        }
+        Ok(())
+    }
+
+    pub fn retrying(&mut self, error: String, at_ms: i64) -> Result<()> {
+        if let Some(status) = &mut self.status {
+            status.phase = Phase::Retrying;
+            status.last_error = Some(error);
+            status.next_retry_at_ms = Some(at_ms);
+            self.store.save_capture_status(status)?;
+        }
+        Ok(())
     }
 
     pub fn room(&mut self, room: Room, offline: bool) -> Result<()> {
@@ -152,9 +206,18 @@ impl Capture {
                     );
                     self.authenticated = true;
                     self.last_evidence = Some(at_ms);
+                    if let Some(status) = &mut self.status {
+                        status.phase = Phase::Connected;
+                        status.last_error = None;
+                        self.store.save_capture_status(status)?;
+                    }
                 }
                 ParsedPacket::HeartbeatReply(_) if self.authenticated => {
                     self.heartbeat_count += 1;
+                    if let Some(status) = &mut self.status {
+                        status.last_heartbeat_ms = Some(at_ms);
+                        self.store.save_capture_status(status)?;
+                    }
                     if let Some(start) = self.last_evidence.replace(at_ms) {
                         let start_ms = start.max(room.live_start_ms.unwrap_or(start));
                         if at_ms > start_ms && at_ms - start <= EVIDENCE_TIMEOUT_MS {

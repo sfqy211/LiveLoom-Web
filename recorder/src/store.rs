@@ -30,7 +30,12 @@ impl Store {
              );
              CREATE TABLE IF NOT EXISTS anchors (
                 room TEXT PRIMARY KEY, anchor INTEGER, stopped INTEGER NOT NULL
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS recorder_status (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                capture TEXT, last_upload_ms INTEGER, upload_error TEXT
+             );
+             INSERT OR IGNORE INTO recorder_status(singleton) VALUES (1);",
         )?;
         Ok(Self(db))
     }
@@ -134,9 +139,30 @@ impl Store {
         Ok(Some((id, body)))
     }
 
-    pub fn acknowledged(&self, id: &str) -> Result<()> {
-        self.0
-            .execute("UPDATE outbox SET sent=1 WHERE id=?1", [id])?;
+    pub fn acknowledged(&mut self, id: &str) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("UPDATE outbox SET sent=1 WHERE id=?1", [id])?;
+        tx.execute(
+            "UPDATE recorder_status SET last_upload_ms=?1, upload_error=NULL WHERE singleton=1",
+            [chrono::Utc::now().timestamp_millis()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn upload_failed(&self, error: &str) -> Result<()> {
+        self.0.execute(
+            "UPDATE recorder_status SET upload_error=?1 WHERE singleton=1",
+            [error],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_capture_status(&self, status: &impl Serialize) -> Result<()> {
+        self.0.execute(
+            "UPDATE recorder_status SET capture=?1 WHERE singleton=1",
+            [serde_json::to_string(status)?],
+        )?;
         Ok(())
     }
 
@@ -150,12 +176,25 @@ impl Store {
 
     pub fn status(&self) -> Result<serde_json::Value> {
         let count = |sql| self.0.query_row(sql, [], |r| r.get::<_, i64>(0));
+        let (capture, last_upload_ms, upload_error): (Option<String>, Option<i64>, Option<String>) =
+            self.0.query_row(
+                "SELECT capture, last_upload_ms, upload_error FROM recorder_status WHERE singleton=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+        let capture = capture
+            .as_deref()
+            .map(serde_json::from_str::<serde_json::Value>)
+            .transpose()?;
         Ok(serde_json::json!({
             "queued_observations": count("SELECT COUNT(*) FROM observations WHERE held=0")?,
             "unresolved_observations": count("SELECT COUNT(*) FROM observations WHERE held=1")?,
             "pending_batches": count("SELECT COUNT(*) FROM outbox WHERE sent=0")?,
             "rejected_batches": count("SELECT COUNT(*) FROM outbox WHERE sent<0")?,
             "sent_batches": count("SELECT COUNT(*) FROM outbox WHERE sent=1")?,
+            "capture": capture,
+            "last_upload_ms": last_upload_ms,
+            "upload_error": upload_error,
         }))
     }
 }

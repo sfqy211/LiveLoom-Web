@@ -80,3 +80,10 @@
 - 主服务常驻容器。Recorder 按房间通过 Compose 启动。数据库、静态归档和 Recorder SQLite 使用三个命名卷。Edge 已打开实际容器提供的归档站。
 - 在独立的 Compose 项目中，一个 Recorder 容器回放合成样例，另一个读取同一 SQLite 卷并完成上传。PostgreSQL 查询到 1 场、2 条弹幕和 1 个已接受批次，Nginx 返回相同的场次与弹幕数据。
 - 保留数据卷重建 PostgreSQL、API 和 Nginx 后，数据库计数和归档内容保持一致。停止 API 后，Nginx 仍可读取已发布的场次。验收样例只写入独立测试项目。
+
+## Recorder 常驻与诊断验收（2026-12-02）
+
+- Recorder 通过 `LIVELOOM_RECORDER_ROOM` 配置单个房间，用独立容器网络接收直播数据，通过共享卷中的 Unix socket 上传。录制和上传的状态记录在 Recorder 自己的 SQLite 卷。
+- 在独立 Compose 项目中接入模拟直播源。票据接口返回 `-352` 时，`status` 显示错误和下次重试时间。模拟接口恢复后，状态转为已连接并持续更新心跳。
+- 停止 API 后，同一 Recorder 容器继续接收心跳并生成待传批次。重建 API 容器后，Recorder 自动补传，归档从 14 条增至 45 条，消息 ID 无重复。重建 Recorder 容器后，SQLite 保留了原有上传进度，采集继续运行。
+- 常驻栈已升级 API 和 Recorder 镜像。数据库与静态站继续运行。真实房间在配置后启动，完整开播至下播与双主机 HTTPS 上传仍待验收。

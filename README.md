@@ -42,16 +42,25 @@ docker compose logs --tail 50 api
 
 ## 在容器中录制与补传
 
-Recorder 由 Compose 按需启动。先用 `status` 查看队列状态，录制时填入要采集的公开直播房间号。带 `--server` 的录制会自动补传，按 Ctrl+C 结束当前录制。
+在 `.env` 中设置 `LIVELOOM_RECORDER_ROOM` 为要采集的公开房间号，再显式启动 Recorder。未启用 Recorder 时，数据库、API 和静态站照常运行。
 
 ```powershell
-docker compose run --rm recorder status
-$roomId = Read-Host '请输入公开直播房间号'
-docker compose run --rm recorder capture --room $roomId --server http://127.0.0.1:8080
-docker compose run --rm recorder flush --server http://127.0.0.1:8080
+docker compose up -d recorder
+docker compose exec -T recorder liveloom-recorder --state /data status
+docker compose logs --tail 50 recorder
+docker compose stop recorder
 ```
 
-Recorder 使用容器内的 API 地址和独立的 SQLite 卷。待上传、已接收及永久拒收的记录跨容器保留。在同一 Compose 项目中同时运行多个录制节点时，每个节点需用独立的状态卷。
+状态 JSON 包含房间号、录制阶段、最近心跳、最近采集错误和下一次重试时间。上传成功时间、上传错误和待传、拒收数量单独列出。时间戳使用 Unix 毫秒。B 站票据请求失败时会显示错误码和计划重试时间。
+
+Recorder 用共享卷上的 Unix socket 自动上传，通过自己的容器网络连接 B 站。更换 API 容器时，Recorder 继续将数据写入 SQLite 卷，等 API 恢复后补传。停止或重建 Recorder 后，待上传、已接收及永久拒收的记录继续保留。
+
+```powershell
+docker compose run --rm --no-TTY recorder status
+docker compose run --rm --no-TTY recorder flush --socket /run/liveloom/ingest.sock
+```
+
+以上一次性命令也适用于 Recorder 停止时。不同录制节点各用独立的 SQLite 卷。远程 Recorder 仍可使用 `--server https://...` 上传。
 
 管理员可从索引取得场次 ID，再发送 `DELETE /api/v1/sessions/<场次 ID>`，使用管理员 Bearer 令牌。撤回后索引更新，旧批次无法恢复该场。跨主机部署时在反向代理上终止 HTTPS，PostgreSQL 继续保留在私有网络中。
 

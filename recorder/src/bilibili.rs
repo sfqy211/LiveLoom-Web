@@ -1,4 +1,4 @@
-use crate::capture::{millis, number, Capture, Room};
+use crate::capture::{millis, number, Capture, Phase, Room};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use chrono::{FixedOffset, NaiveDateTime, TimeZone, Utc};
 use danmaku_kit::protocol::{auth_packet, heartbeat_packet};
@@ -19,8 +19,10 @@ async fn api(client: &Client, endpoint: &str, query: &[(&str, String)]) -> Resul
         .query(query)
         .header("Referer", "https://live.bilibili.com/")
         .send()
-        .await?
-        .error_for_status()?
+        .await
+        .map_err(reqwest::Error::without_url)?
+        .error_for_status()
+        .map_err(reqwest::Error::without_url)?
         .json()
         .await?;
     ensure!(
@@ -160,6 +162,7 @@ pub async fn session(client: &Client, capture: &mut Capture, requested: u64) -> 
     let id: u64 = metadata.room_id.parse()?;
     capture.room(metadata, offline)?;
     if offline {
+        capture.phase(Phase::WaitingForLive)?;
         tokio::time::sleep(Duration::from_secs(15)).await;
         return Ok(());
     }
