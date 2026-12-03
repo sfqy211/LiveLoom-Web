@@ -16,11 +16,11 @@ LiveLoom（万象）的直播文本归档平台。首版由 Rust Recorder、Post
 $env:Path = 'C:\Program Files\Rancher Desktop\resources\resources\win32\bin;' + $env:Path
 ```
 
-首次部署时生成 PostgreSQL 密码和两个独立令牌。命令只在 `.env` 缺失时写入配置，后续启动沿用这份文件。
+首次部署时生成 PostgreSQL 密码和管理员令牌。命令只在 `.env` 缺失时写入配置，后续启动沿用这份文件。Recorder 的上传令牌由管理员给每个节点单独签发。
 
 ```powershell
 if (-not (Test-Path -LiteralPath '.env')) {
-    $settings = foreach ($name in 'POSTGRES_PASSWORD', 'LIVELOOM_NODE_TOKEN', 'LIVELOOM_ADMIN_TOKEN') {
+    $settings = foreach ($name in 'POSTGRES_PASSWORD', 'LIVELOOM_ADMIN_TOKEN') {
         $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
         "$name=$secret"
     }
@@ -42,7 +42,7 @@ docker compose logs --tail 50 api
 
 ## 在容器中录制与补传
 
-在 `.env` 中设置 `LIVELOOM_RECORDER_ROOM` 为要采集的公开房间号，再显式启动 Recorder。未启用 Recorder 时，数据库、API 和静态站照常运行。
+先为 Recorder [签发独立凭据](#节点凭据与撤销)，将令牌写入该节点的 `LIVELOOM_NODE_TOKEN`。再在 `.env` 中设置 `LIVELOOM_RECORDER_ROOM` 为要采集的公开房间号，并显式启动 Recorder。未启用 Recorder 时，数据库、API 和静态站照常运行。
 
 ```powershell
 docker compose up -d recorder
@@ -63,6 +63,37 @@ docker compose run --rm --no-TTY recorder flush --socket /run/liveloom/ingest.so
 以上一次性命令也适用于 Recorder 停止时。不同录制节点各用独立的 SQLite 卷。远程 Recorder 仍可使用 `--server https://...` 上传。
 
 管理员可从索引取得场次 ID，再发送 `DELETE /api/v1/sessions/<场次 ID>`，使用管理员 Bearer 令牌。撤回后索引更新，旧批次无法恢复该场。跨主机部署时在反向代理上终止 HTTPS，PostgreSQL 继续保留在私有网络中。
+
+## 节点凭据与撤销
+
+在服务所在机器运行下列 PowerShell 命令。默认使用宿主机回环端口 8080，改过 `LIVELOOM_API_PORT` 时请对应调整。
+
+```powershell
+$api = 'http://127.0.0.1:8080/api/v1'
+$admin = (Get-Content -LiteralPath '.env' | Select-String '^LIVELOOM_ADMIN_TOKEN=').Line.Split('=', 2)[1]
+$headers = @{ Authorization = "Bearer $admin" }
+$node = Invoke-RestMethod -Method Post -Uri "$api/nodes" -Headers $headers -ContentType 'application/json' -Body (@{ name = 'local-recorder' } | ConvertTo-Json)
+$node | Select-Object id, name, created_at_ms
+```
+
+签发响应中的 `$node.token` 只返回这一次。为本机 Compose Recorder 保存时，可用以下命令替换旧配置，令牌内容留在被 Git 忽略的 `.env` 中。每台远程 Recorder 应使用单独签发的令牌。
+
+```powershell
+$settings = @(Get-Content -LiteralPath '.env' | Where-Object { $_ -notmatch '^\s*LIVELOOM_NODE_TOKEN\s*=' })
+Set-Content -LiteralPath '.env' -Encoding utf8 -Value ($settings + "LIVELOOM_NODE_TOKEN=$($node.token)")
+# Recorder 已配置录制房间时，重建容器使新凭据生效。
+docker compose up -d --force-recreate recorder
+```
+
+管理员可查看节点信息及撤销时间。撤销后该节点的后续上传会收到 HTTP 401，已上传的归档保留，其他节点仍可上传。Recorder 会把被拒绝的待传批次留在 SQLite 中，配置新凭据后可以续传。
+
+```powershell
+(Invoke-RestMethod -Uri "$api/nodes" -Headers $headers).nodes
+$nodeId = Read-Host '请输入要撤销的节点 ID'
+Invoke-RestMethod -Method Delete -Uri "$api/nodes/$nodeId" -Headers $headers
+```
+
+从使用共享令牌的版本升级时，先更新 API 并等健康检查通过，再按上述步骤为各个 Recorder 签发新令牌。旧共享令牌在新 API 中失效，已有归档和待传队列会继续保留。
 
 ## 构建时访问 GitHub 受限
 

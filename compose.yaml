@@ -22,7 +22,6 @@ services:
     stop_signal: SIGINT
     environment:
       DATABASE_URL: postgres://liveloom:${POSTGRES_PASSWORD}@db/liveloom?sslmode=disable
-      LIVELOOM_NODE_TOKEN: ${LIVELOOM_NODE_TOKEN:?set a random node token}
       LIVELOOM_ADMIN_TOKEN: ${LIVELOOM_ADMIN_TOKEN:?set a separate random admin token}
       LIVELOOM_INGEST_SOCKET: /run/liveloom/ingest.sock
     volumes:
@@ -71,7 +70,7 @@ services:
     restart: unless-stopped
     stop_signal: SIGINT
     environment:
-      LIVELOOM_NODE_TOKEN: ${LIVELOOM_NODE_TOKEN:?set a random node token}
+      LIVELOOM_NODE_TOKEN: ${LIVELOOM_NODE_TOKEN:-}
       LIVELOOM_RECORDER_ROOM: ${LIVELOOM_RECORDER_ROOM:-}
     volumes:
       - recorder:/data

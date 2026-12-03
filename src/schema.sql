@@ -24,6 +24,16 @@ CREATE TABLE IF NOT EXISTS ll_batches (
     digest bytea NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ll_nodes (
+    id uuid PRIMARY KEY,
+    name text NOT NULL,
+    token_digest bytea NOT NULL UNIQUE CHECK (octet_length(token_digest) = 32),
+    created_at_ms bigint NOT NULL DEFAULT ((EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint),
+    revoked_at_ms bigint
+);
+
+ALTER TABLE ll_batches ADD COLUMN IF NOT EXISTS node_id uuid REFERENCES ll_nodes (id);
+
 CREATE TABLE IF NOT EXISTS ll_withdrawals (session_id uuid PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS ll_dirty_sessions (session_id uuid PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS ll_publication (

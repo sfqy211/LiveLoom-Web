@@ -1,15 +1,16 @@
 mod archive;
+mod nodes;
 mod publish;
 mod timeline;
 
 use anyhow::{ensure, Context};
 use axum::{
-    extract::{Path, Request, State},
-    http::{header::AUTHORIZATION, StatusCode},
+    extract::{rejection::JsonRejection, Path, Request, State},
+    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use liveloom_contract::Batch;
 use serde_json::{json, Value};
@@ -22,7 +23,6 @@ use uuid::Uuid;
 pub struct Settings {
     pub database_url: String,
     pub public_dir: PathBuf,
-    pub node_token: String,
     pub admin_token: String,
 }
 
@@ -33,8 +33,6 @@ impl Settings {
             public_dir: env::var_os("LIVELOOM_PUBLIC_DIR")
                 .context("LIVELOOM_PUBLIC_DIR is required")?
                 .into(),
-            node_token: env::var("LIVELOOM_NODE_TOKEN")
-                .context("LIVELOOM_NODE_TOKEN is required")?,
             admin_token: env::var("LIVELOOM_ADMIN_TOKEN")
                 .context("LIVELOOM_ADMIN_TOKEN is required")?,
         })
@@ -44,7 +42,6 @@ impl Settings {
 pub struct Archive {
     db: tokio_postgres::Config,
     public_dir: PathBuf,
-    node_token: [u8; 32],
     admin_token: [u8; 32],
 }
 
@@ -62,6 +59,9 @@ impl ApiError {
             StatusCode::SERVICE_UNAVAILABLE,
             "archive unavailable; retry",
         )
+    }
+    fn unauthorized() -> Self {
+        Self(StatusCode::UNAUTHORIZED, "unauthorized")
     }
 }
 
@@ -93,15 +93,10 @@ async fn archive_lock(tx: &Transaction<'_>) -> Result<(), tokio_postgres::Error>
 
 impl Archive {
     pub async fn open(settings: Settings) -> anyhow::Result<Arc<Self>> {
-        for token in [&settings.node_token, &settings.admin_token] {
-            ensure!(
-                !token.is_empty() && token.bytes().all(|c| c.is_ascii_graphic()),
-                "tokens must be nonempty printable ASCII without spaces"
-            );
-        }
         ensure!(
-            settings.admin_token != settings.node_token,
-            "node and admin tokens must differ"
+            !settings.admin_token.is_empty()
+                && settings.admin_token.bytes().all(|c| c.is_ascii_graphic()),
+            "admin token must be nonempty printable ASCII without spaces"
         );
         ensure!(
             !settings.public_dir.as_os_str().is_empty(),
@@ -113,7 +108,6 @@ impl Archive {
                 .parse()
                 .context("invalid database configuration")?,
             public_dir: settings.public_dir,
-            node_token: Sha256::digest(settings.node_token).into(),
             admin_token: Sha256::digest(settings.admin_token).into(),
         });
         let mut client = state
@@ -165,21 +159,20 @@ impl Archive {
     }
 }
 
-async fn authorize(request: Request, next: Next, expected: &[u8; 32]) -> Response {
-    let provided = request
-        .headers()
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "));
-    if provided.is_some_and(|token| Sha256::digest(token).as_slice().ct_eq(expected).into()) {
-        next.run(request).await
-    } else {
-        ApiError(StatusCode::UNAUTHORIZED, "unauthorized").into_response()
-    }
+        .and_then(|value| value.strip_prefix("Bearer "))
 }
 
-async fn require_node(State(state): State<Arc<Archive>>, request: Request, next: Next) -> Response {
-    authorize(request, next, &state.node_token).await
+async fn require_node(mut request: Request, next: Next) -> Response {
+    let Some(credential) = bearer_token(request.headers()).and_then(nodes::NodeDigest::parse)
+    else {
+        return ApiError::unauthorized().into_response();
+    };
+    request.extensions_mut().insert(credential);
+    next.run(request).await
 }
 
 async fn require_admin(
@@ -187,16 +180,33 @@ async fn require_admin(
     request: Request,
     next: Next,
 ) -> Response {
-    authorize(request, next, &state.admin_token).await
+    if bearer_token(request.headers()).is_some_and(|token| {
+        Sha256::digest(token)
+            .as_slice()
+            .ct_eq(&state.admin_token)
+            .into()
+    }) {
+        next.run(request).await
+    } else {
+        ApiError::unauthorized().into_response()
+    }
 }
 
 async fn ingest(
     State(state): State<Arc<Archive>>,
-    Json(batch): Json<Batch>,
-) -> Result<Json<Value>, ApiError> {
-    let (id, duplicate) = state.ingest(batch).await?;
+    Extension(credential): Extension<nodes::NodeDigest>,
+    batch: Result<Json<Batch>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let batch = match batch {
+        Ok(Json(batch)) => batch,
+        Err(rejection) => {
+            nodes::active_node(&state.connect().await?, credential).await?;
+            return Ok(rejection.into_response());
+        }
+    };
+    let (id, duplicate) = state.ingest(batch, credential).await?;
     state.publish_after_write().await?;
-    Ok(Json(json!({"session_id": id, "duplicate": duplicate})))
+    Ok(Json(json!({"session_id": id, "duplicate": duplicate})).into_response())
 }
 
 async fn withdraw(
@@ -224,9 +234,11 @@ async fn health(State(state): State<Arc<Archive>>) -> Result<Json<Value>, ApiErr
 pub fn router(state: Arc<Archive>) -> Router {
     let upload = Router::new()
         .route("/api/v1/batches", post(ingest))
-        .route_layer(middleware::from_fn_with_state(state.clone(), require_node));
+        .route_layer(middleware::from_fn(require_node));
     let admin = Router::new()
         .route("/api/v1/sessions/{id}", delete(withdraw))
+        .route("/api/v1/nodes", post(nodes::issue).get(nodes::list))
+        .route("/api/v1/nodes/{id}", delete(nodes::revoke))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
     Router::new()
         .route("/health", get(health))

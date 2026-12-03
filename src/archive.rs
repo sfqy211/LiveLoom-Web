@@ -1,4 +1,4 @@
-use crate::{archive_lock, timeline, ApiError, Archive};
+use crate::{archive_lock, nodes, timeline, ApiError, Archive};
 use axum::http::StatusCode;
 use liveloom_contract::{session_id, Batch, Interval};
 use serde_json::Value;
@@ -18,13 +18,18 @@ async fn mark_dirty(tx: &Transaction<'_>, id: Uuid) -> Result<(), ApiError> {
 }
 
 impl Archive {
-    pub(crate) async fn ingest(&self, batch: Batch) -> Result<(Uuid, bool), ApiError> {
-        timeline::validate(&batch)?;
-        let id = session_id(&batch.streamer_uid, batch.live_start_ms, 0);
-        let digest = Sha256::digest(serde_json::to_vec(&batch)?).to_vec();
+    pub(crate) async fn ingest(
+        &self,
+        batch: Batch,
+        credential: nodes::NodeDigest,
+    ) -> Result<(Uuid, bool), ApiError> {
         let mut db = self.connect().await?;
         let tx = db.transaction().await?;
         archive_lock(&tx).await?;
+        let node_id = nodes::active_node(&tx, credential).await?;
+        timeline::validate(&batch)?;
+        let id = session_id(&batch.streamer_uid, batch.live_start_ms, 0);
+        let digest = Sha256::digest(serde_json::to_vec(&batch)?).to_vec();
         if tx
             .query_opt("SELECT 1 FROM ll_withdrawals WHERE session_id=$1", &[&id])
             .await?
@@ -96,8 +101,8 @@ impl Archive {
         )
         .await?;
         tx.execute(
-            "INSERT INTO ll_batches VALUES ($1,$2,$3)",
-            &[&batch.batch_id, &id, &digest],
+            "INSERT INTO ll_batches (batch_id, session_id, digest, node_id) VALUES ($1,$2,$3,$4)",
+            &[&batch.batch_id, &id, &digest, &node_id],
         )
         .await?;
         mark_dirty(&tx, id).await?;

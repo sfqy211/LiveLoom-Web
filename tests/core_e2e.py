@@ -56,16 +56,28 @@ def postgres(temp, pg_bin):
         subprocess.run([pg_ctl, "-D", str(data), "-m", "fast", "-w", "stop"], check=True)
 
 
-def request(url, *, body=None, token=None, method=None):
+def api_request(url, *, body=None, token=None, method=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     data = json.dumps(body).encode() if body is not None else None
+    return Request(url, data, headers, method=method)
+
+
+def request(url, *, body=None, token=None, method=None):
     try:
-        with urlopen(Request(url, data, headers, method=method), timeout=10) as response:
+        with urlopen(api_request(url, body=body, token=token, method=method), timeout=10) as response:
             return response.status
     except HTTPError as error:
         return error.code
+
+
+def issue_node(api, admin_token, name):
+    with urlopen(api_request(f"{api}/nodes", body={"name": name}, token=admin_token),
+                 timeout=10) as response:
+        assert response.status == 201
+        assert response.headers["Cache-Control"] == "no-store"
+        return json.load(response)
 
 
 @contextmanager
@@ -117,14 +129,16 @@ def exercise(temp, db_url, bin_dir):
     port = free_port()
     base = f"http://127.0.0.1:{port}"
     public = temp / "archive"
-    node_token, admin_token = secrets.token_hex(32), secrets.token_hex(32)
-    env = dict(os.environ, DATABASE_URL=db_url, LIVELOOM_NODE_TOKEN=node_token,
+    legacy_token, admin_token = secrets.token_hex(32), secrets.token_hex(32)
+    env = dict(os.environ, DATABASE_URL=db_url, LIVELOOM_NODE_TOKEN=legacy_token,
                LIVELOOM_ADMIN_TOKEN=admin_token, LIVELOOM_BIND=f"127.0.0.1:{port}",
                LIVELOOM_PUBLIC_DIR=str(public))
+    credentials = {}
 
     def node(name, *args, check=True):
+        node_env = dict(env, LIVELOOM_NODE_TOKEN=credentials.get(name, legacy_token))
         return subprocess.run([recorder, "--state", str(temp / name), *args],
-                              env=env, check=check, capture_output=True, encoding="utf-8")
+                              env=node_env, check=check, capture_output=True, encoding="utf-8")
 
     def replay(name, observations):
         node(name, "replay", "--input", fixture(temp / f"{name}.jsonl", observations))
@@ -156,6 +170,13 @@ def exercise(temp, db_url, bin_dir):
     api = f"{base}/api/v1"
 
     with service(backend, env, base):
+        issued_a = issue_node(api, admin_token, "节点 A")
+        issued_b = issue_node(api, admin_token, "节点 B")
+        token_a = issued_a["token"]
+        token_b = issued_b["token"]
+        assert token_a != token_b
+        credentials.update({"node-a": token_a, "node-b": token_b, "uncertain": token_b,
+                            "reopened": token_b, "next-session": token_b})
         for name in ("node-b", "node-a", "uncertain", "reopened"):
             node(name, "flush", "--server", base)
         with closing(sqlite3.connect(node_a)) as db:
@@ -172,25 +193,40 @@ def exercise(temp, db_url, bin_dir):
         batch = {k: v for k, v in ROOM.items() if k != "type"}
         batch.update(batch_id=str(uuid.uuid4()), coverage=[], events=detail["events"])
         url = f"{api}/batches"
-        assert request(url, body=batch) in (401, 403)
-        assert request(url, body=dict(batch, cookie="dummy"), token=node_token) in (400, 422)
+        assert request(url, body=batch) == 401
+        assert request(url, body=batch, token=legacy_token) == 401
+        assert request(url, body=dict(batch, cookie="dummy"), token=token_a) in (400, 422)
         for _ in range(2):
-            assert 200 <= request(url, body=batch, token=node_token) < 300
+            assert 200 <= request(url, body=batch, token=token_a) < 300
         conflicting = [dict(detail["events"][0], message_id="distinct-new-event"),
                        dict(detail["events"][1], text="冲突文本")]
         assert request(url, body=dict(batch, batch_id=str(uuid.uuid4()), events=conflicting),
-                       token=node_token) == 409
+                       token=token_a) == 409
+        revocation = f"{api}/nodes/{issued_a['id']}"
+        assert request(revocation, method="DELETE", token=token_b) == 401
+        assert request(revocation, method="DELETE", token=admin_token) == 204
+        assert request(url, body=batch, token=token_a) == 401
+        assert request(url, body=batch, token=token_b) == 200
         assert read_json(path) == detail
+        replay("node-a", [ROOM, tick("connected", 42_000),
+                          message(42_001, "after-revoke", "待恢复上传"), tick("heartbeat", 43_000)])
+        assert node("node-a", "flush", "--server", base, check=False).returncode != 0
+        assert json.loads(node("node-a", "status").stdout)["pending_batches"] == 1
     assert read_json(path) == detail
 
     with service(backend, env, base):
         deletion = f"{api}/sessions/{sid}"
         assert read_json(path) == detail
-        assert request(deletion, method="DELETE", token=node_token) in (401, 403)
+        assert request(url, body=dict(batch, batch_id=str(uuid.uuid4())), token=token_a) == 401
+        credentials["node-a"] = issue_node(api, admin_token, "节点 A")["token"]
+        node("node-a", "flush", "--server", base)
+        assert read_json(path)["event_count"] == 4
+        assert json.loads(node("node-a", "status").stdout)["pending_batches"] == 0
+        assert request(deletion, method="DELETE", token=token_b) in (401, 403)
         assert 200 <= request(deletion, method="DELETE", token=admin_token) < 300
         assert not path.exists() and read_json(index)["sessions"] == []
         for batch_id in (batch["batch_id"], str(uuid.uuid4())):
-            assert request(url, body=dict(batch, batch_id=batch_id), token=node_token) == 410
+            assert request(url, body=dict(batch, batch_id=batch_id), token=token_b) == 410
     with service(backend, env, base):
         assert not path.exists() and read_json(index)["sessions"] == []
         next_start = START + 60_000
@@ -204,7 +240,7 @@ def exercise(temp, db_url, bin_dir):
         new_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"bilibili:71:{next_start}:0"))
         assert [s["session_id"] for s in read_json(index)["sessions"]] == [new_id]
         assert not path.exists()
-    print("PASS: isolated nodes, offline retry, identity, merge, coverage, conflict, withdrawal and restart")
+    print("PASS: isolated nodes, offline retry, credential revocation and replacement, merge, conflict, withdrawal and restart")
 
 
 if __name__ == "__main__":

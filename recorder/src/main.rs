@@ -116,8 +116,11 @@ impl Uploader {
             return Ok(None);
         };
         let token = std::env::var("LIVELOOM_NODE_TOKEN")
-            .context("set LIVELOOM_NODE_TOKEN before uploading")?;
-        ensure!(!token.trim().is_empty(), "LIVELOOM_NODE_TOKEN is empty");
+            .context("set LIVELOOM_NODE_TOKEN to the credential issued for this node")?;
+        ensure!(
+            !token.trim().is_empty(),
+            "set LIVELOOM_NODE_TOKEN to the credential issued for this node"
+        );
         Ok(Some(Self { client, url, token }))
     }
 
@@ -181,6 +184,8 @@ impl Uploader {
             if status.is_success() {
                 store.acknowledged(&id)?;
                 sent += 1;
+            } else if status == reqwest::StatusCode::UNAUTHORIZED {
+                bail!("Node credential rejected (401). Batch {id} retained for retry");
             } else if matches!(status.as_u16(), 400 | 409 | 410 | 413 | 422) {
                 store.rejected(&id, status.as_u16())?;
                 eprintln!("batch {id} rejected ({status}); retained in local archive");
