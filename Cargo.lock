@@ -419,14 +419,18 @@ dependencies = [
 [[package]]
 name = "danmaku-kit"
 version = "0.1.0"
-source = "git+https://github.com/sfqy211/DanmakuKit.git?rev=d10bf47a545d264adeab1d11d1222245d865e36f#d10bf47a545d264adeab1d11d1222245d865e36f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96a52aae9b42fc948f696119f15e8b59535111752ebd77da8d5e7db259d18ff4"
 dependencies = [
  "base64 0.22.1",
  "brotli",
  "flate2",
  "log",
+ "md-5 0.10.6",
+ "rand 0.8.8",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "uuid",
 ]
 
