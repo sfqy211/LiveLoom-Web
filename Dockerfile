@@ -7,7 +7,7 @@ RUN cargo build --release --locked --bins
 
 FROM debian:bookworm-slim AS api
 COPY --from=rust-build /src/target/release/liveloom-web /usr/local/bin/
-ENV LIVELOOM_BIND=0.0.0.0:8080 LIVELOOM_PUBLIC_DIR=/archive
+ENV LIVELOOM_BIND=0.0.0.0:8080
 ENTRYPOINT ["liveloom-web"]
 
 FROM node:24-alpine AS site-build

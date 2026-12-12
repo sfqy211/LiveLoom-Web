@@ -25,7 +25,6 @@ services:
       LIVELOOM_ADMIN_TOKEN: ${LIVELOOM_ADMIN_TOKEN:?set a separate random admin token}
       LIVELOOM_INGEST_SOCKET: /run/liveloom/ingest.sock
     volumes:
-      - archive:/archive
       - ingest:/run/liveloom
     ports:
       - "127.0.0.1:${LIVELOOM_API_PORT:-8080}:8080"
@@ -51,8 +50,8 @@ services:
       context: .
       target: site
     restart: unless-stopped
-    volumes:
-      - archive:/usr/share/nginx/html/archive:ro
+    depends_on:
+      - api
     ports:
       - "127.0.0.1:${LIVELOOM_SITE_PORT:-4173}:80"
     healthcheck:
@@ -63,5 +62,4 @@ services:
 
 volumes:
   database:
-  archive:
   ingest:

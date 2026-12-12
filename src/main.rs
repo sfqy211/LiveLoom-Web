@@ -46,7 +46,6 @@ async fn main() -> anyhow::Result<()> {
         "LIVELOOM_INGEST_SOCKET requires a Unix runtime"
     );
     eprintln!("LiveLoom API listening on {}", listener.local_addr()?);
-    let retries = tokio::spawn(state.clone().retry_publication());
     let app = router(state);
     let (stop, stopped) = watch::channel(false);
     let tcp_shutdown = stopped.clone();
@@ -72,7 +71,6 @@ async fn main() -> anyhow::Result<()> {
         Ok(())
     };
     let result = tokio::try_join!(tcp, unix);
-    retries.abort();
     result?;
     Ok(())
 }
