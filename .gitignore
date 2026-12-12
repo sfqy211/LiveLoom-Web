@@ -20,3 +20,9 @@ login-qr.png
 *.sqlite3
 *.sqlite3-shm
 *.sqlite3-wal
+
+# Apifox CLI 本地分支缓存
+.apifox/
+
+# ZCode 本地插件状态
+.v2c/
