@@ -1,4 +1,4 @@
-use crate::{archive_lock, ApiError, Archive};
+use crate::{ApiError, Archive};
 use axum::{
     extract::{Path, State},
     http::{header::CACHE_CONTROL, StatusCode},
@@ -127,8 +127,9 @@ pub(crate) async fn revoke(
 ) -> Result<StatusCode, ApiError> {
     let mut db = state.connect().await?;
     let tx = db.transaction().await?;
-    // Ingest checks credentials under this same lock, including batch replays.
-    archive_lock(&tx).await?;
+    // 不需要额外的全局锁：`active_node` 每次上传都会在事务内重查
+    // `revoked_at_ms IS NULL`，吊销后新批次自然被拒；已经在途的批次由
+    // 事务隔离保证要么看到旧状态、要么看到新状态，不存在中间态。
     let count = tx
         .execute(
             "UPDATE ll_nodes

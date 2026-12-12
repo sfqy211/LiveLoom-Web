@@ -94,8 +94,23 @@ impl IntoResponse for ApiError {
 
 // Shared across processes. Writers take this lock in a
 // READ COMMITTED transaction before reading mutable archive state.
-async fn archive_lock(tx: &Transaction<'_>) -> Result<(), tokio_postgres::Error> {
+/// 进程级的 schema 迁移锁。只在 `open()` 建表/迁移时用，保护 DDL 串行执行。
+async fn schema_lock(tx: &Transaction<'_>) -> Result<(), tokio_postgres::Error> {
     tx.query_one("SELECT pg_advisory_xact_lock(938421166024351)", &[])
+        .await?;
+    Ok(())
+}
+
+/// 按场次加锁：同一场次的上传串行，不同场次互不阻塞。
+///
+/// 之前用的是单把全局锁，导致一个节点上传 A 房间时 B 房间必须排队——多房间
+/// 并发采集时这条路径会成为瓶颈。需要串行的只有「同一场次」的建会话与
+/// 事件冲突检查，跨场次没有共享状态。
+async fn session_lock(tx: &Transaction<'_>, id: &Uuid) -> Result<(), tokio_postgres::Error> {
+    // 用 uuid 的 128 位哈希取一个 i64 作为 advisory lock 键。
+    let digest = Sha256::digest(id.as_bytes());
+    let key = i64::from_be_bytes(digest[..8].try_into().expect("sha256 is long enough"));
+    tx.query_one("SELECT pg_advisory_xact_lock($1)", &[&key])
         .await?;
     Ok(())
 }
@@ -119,7 +134,7 @@ impl Archive {
             .await
             .context("database connection failed")?;
         let tx = client.transaction().await?;
-        archive_lock(&tx).await?;
+        schema_lock(&tx).await?;
         tx.batch_execute(include_str!("schema.sql")).await?;
         // 把旧结构（payload 单列）的事件表迁移到提列结构。幂等，可重复执行。
         tx.batch_execute(include_str!("migrate-events.sql")).await?;

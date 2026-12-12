@@ -1,4 +1,4 @@
-use crate::{archive_lock, events, nodes, timeline, ApiError, Archive};
+use crate::{events, nodes, session_lock, timeline, ApiError, Archive};
 use liveloom_contract::{session_id, Batch};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -12,10 +12,11 @@ impl Archive {
     ) -> Result<(Uuid, bool), ApiError> {
         let mut db = self.connect().await?;
         let tx = db.transaction().await?;
-        archive_lock(&tx).await?;
         let node_id = nodes::active_node(&tx, credential).await?;
         timeline::validate(&batch)?;
         let id = session_id(&batch.streamer_uid, batch.live_start_ms, 0);
+        // 只锁本场次：多房间并发上传时互不阻塞。
+        session_lock(&tx, &id).await?;
         let digest = Sha256::digest(serde_json::to_vec(&batch)?).to_vec();
         if tx
             .query_opt("SELECT 1 FROM ll_withdrawals WHERE session_id=$1", &[&id])
@@ -65,7 +66,10 @@ impl Archive {
         tx.execute(
             "INSERT INTO ll_sessions (session_id, streamer_uid, room_id, streamer_name, title, live_start_ms, observed_until_ms)
              VALUES ($1,$2,$3,$4,$5,$6,$7)
-             ON CONFLICT (session_id) DO UPDATE SET observed_until_ms=excluded.observed_until_ms",
+             -- 多节点并发上传时后到的批次可能数值更小，必须取最大值，
+             -- 直接覆盖会让归档终点倒退。
+             ON CONFLICT (session_id) DO UPDATE
+                SET observed_until_ms=GREATEST(s.observed_until_ms, excluded.observed_until_ms)",
             &[&id, &batch.streamer_uid, &batch.room_id, &batch.streamer_name, &batch.title, &batch.live_start_ms, &observed_until],
         ).await?;
 
@@ -270,7 +274,7 @@ impl Archive {
     pub(crate) async fn withdraw(&self, id: Uuid) -> Result<(), ApiError> {
         let mut db = self.connect().await?;
         let tx = db.transaction().await?;
-        archive_lock(&tx).await?;
+        session_lock(&tx, &id).await?;
         let count = tx
             .execute("DELETE FROM ll_sessions WHERE session_id=$1", &[&id])
             .await?;
