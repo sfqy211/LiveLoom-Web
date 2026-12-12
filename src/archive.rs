@@ -1,5 +1,4 @@
 use crate::{archive_lock, events, nodes, timeline, ApiError, Archive};
-use axum::http::StatusCode;
 use liveloom_contract::{session_id, Batch};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -23,7 +22,7 @@ impl Archive {
             .await?
             .is_some()
         {
-            return Err(ApiError(StatusCode::GONE, "session withdrawn"));
+            return Err(ApiError::gone("session withdrawn"));
         }
         if let Some(row) = tx
             .query_opt(
@@ -133,7 +132,7 @@ impl Archive {
                 .await?
                 .is_none()
         {
-            return Err(ApiError(StatusCode::NOT_FOUND, "unknown session"));
+            return Err(ApiError::not_found("unknown session"));
         }
         tx.execute(
             "INSERT INTO ll_withdrawals VALUES ($1) ON CONFLICT DO NOTHING",

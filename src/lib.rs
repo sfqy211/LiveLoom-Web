@@ -16,7 +16,7 @@ use axum::{
 use liveloom_contract::Batch;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{env, sync::Arc};
+use std::{borrow::Cow, env, sync::Arc};
 use subtle::ConstantTimeEq;
 use tokio_postgres::{Client, NoTls, Transaction};
 use uuid::Uuid;
@@ -41,26 +41,33 @@ pub struct Archive {
     admin_token: [u8; 32],
 }
 
-pub(crate) struct ApiError(StatusCode, &'static str);
+pub(crate) struct ApiError(StatusCode, Cow<'static, str>);
 
 impl ApiError {
     fn invalid(reason: &'static str) -> Self {
-        Self(StatusCode::UNPROCESSABLE_ENTITY, reason)
+        Self(StatusCode::UNPROCESSABLE_ENTITY, Cow::Borrowed(reason))
+    }
+    /// 校验错误可能带运行时细节（如 serde 的缺字段名），需要 owned 字符串。
+    fn invalid_owned(reason: impl Into<String>) -> Self {
+        Self(StatusCode::UNPROCESSABLE_ENTITY, Cow::Owned(reason.into()))
     }
     fn conflict(reason: &'static str) -> Self {
-        Self(StatusCode::CONFLICT, reason)
+        Self(StatusCode::CONFLICT, Cow::Borrowed(reason))
     }
     fn unavailable() -> Self {
         Self(
             StatusCode::SERVICE_UNAVAILABLE,
-            "archive unavailable; retry",
+            Cow::Borrowed("archive unavailable; retry"),
         )
     }
     fn unauthorized() -> Self {
-        Self(StatusCode::UNAUTHORIZED, "unauthorized")
+        Self(StatusCode::UNAUTHORIZED, Cow::Borrowed("unauthorized"))
     }
     fn not_found(reason: &'static str) -> Self {
-        Self(StatusCode::NOT_FOUND, reason)
+        Self(StatusCode::NOT_FOUND, Cow::Borrowed(reason))
+    }
+    fn gone(reason: &'static str) -> Self {
+        Self(StatusCode::GONE, Cow::Borrowed(reason))
     }
 }
 
@@ -173,12 +180,12 @@ async fn ingest(
             Ok(batch) => batch,
             Err(reason) => {
                 nodes::active_node(&state.connect().await?, credential).await?;
-                return Ok((StatusCode::UNPROCESSABLE_ENTITY, reason).into_response());
+                return Ok(ApiError::invalid_owned(reason).into_response());
             }
         },
         Err(rejection) => {
             nodes::active_node(&state.connect().await?, credential).await?;
-            return Ok(rejection.into_response());
+            return Ok(ApiError::invalid_owned(rejection.body_text()).into_response());
         }
     };
     let (id, duplicate) = state.ingest(batch, credential).await?;

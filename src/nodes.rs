@@ -138,7 +138,7 @@ pub(crate) async fn revoke(
         )
         .await?;
     if count == 0 {
-        return Err(ApiError(StatusCode::NOT_FOUND, "unknown node"));
+        return Err(ApiError::not_found("unknown node"));
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
