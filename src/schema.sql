@@ -6,8 +6,50 @@ CREATE TABLE IF NOT EXISTS ll_sessions (
     title text NOT NULL,
     -- 开播锚点，来自 B 站 live_time（Unix 毫秒）
     live_start_ms bigint NOT NULL,
-    -- 最晚一条归档事件的时间 +1ms（Unix 毫秒），同样来自 B 站事件时间
-    observed_until_ms bigint NOT NULL
+    -- 最晚一条归档事件的时间 +1ms（Unix 毫秒），同样来自 B 站事件时间。
+    -- 注意：这是「录到这里」不是「主播几点下播」。
+    observed_until_ms bigint NOT NULL,
+    -- 是否已确认本场结束（收到下播/切断）。未结束时不统计汇总数据。
+    ended boolean NOT NULL DEFAULT false,
+    -- 下播时间，Unix 毫秒。来自 PREPARING.send_time；缺失时借用邻近服务端
+    -- 事件时间，仍缺失则为 NULL（不拿本机时钟冒充）。
+    live_end_ms bigint,
+    -- 下播时间的来源，便于排查：preparing_send_time / borrowed / cutoff
+    end_source text,
+    -- 累计看过人数（WATCHED_CHANGE 最终值）
+    watched bigint,
+    -- 点赞总数（LIKE_INFO_V3_UPDATE 最终值，累计值不是增量）
+    likes bigint
+);
+
+-- 在线人数时间序列。B 站不给这条数据时间戳，`at_ms` 借用同场次里最近一条
+-- 服务端事件的时间，因此仍落在统一的服务端时间轴上。
+CREATE TABLE IF NOT EXISTS ll_online_samples (
+    session_id uuid NOT NULL REFERENCES ll_sessions ON DELETE CASCADE,
+    -- 单调递增序号。同一毫秒可能有多个采样（多个节点借用同一个服务端锚点），
+    -- 用 at_ms 做主键会丢掉后到的点。
+    seq integer NOT NULL,
+    at_ms bigint NOT NULL,
+    online bigint NOT NULL,
+    high_energy bigint NOT NULL,
+    PRIMARY KEY (session_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS ll_online_samples_timeline
+    ON ll_online_samples (session_id, at_ms);
+
+-- 标题/分区变更记录。B 站没有为这类变更下发时间
+-- （ROOM_CHANGE.sub_session_key 里的 sub_time 是本场开播时间，不是变更时刻），
+-- 因此只保留发生顺序与内容。
+CREATE TABLE IF NOT EXISTS ll_room_changes (
+    session_id uuid NOT NULL REFERENCES ll_sessions ON DELETE CASCADE,
+    seq integer NOT NULL,
+    title text NOT NULL,
+    area text,
+    parent_area text,
+    area_id bigint,
+    parent_area_id bigint,
+    PRIMARY KEY (session_id, seq)
 );
 
 CREATE TABLE IF NOT EXISTS ll_events (
