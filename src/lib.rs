@@ -75,7 +75,9 @@ impl From<tokio_postgres::Error> for ApiError {
     fn from(error: tokio_postgres::Error) -> Self {
         // 数据库错误对外统一 503，但必须留下原始信息，否则线上只能看到
         // 「archive unavailable」而无从定位。
-        eprintln!("database error: {error}");
+        // 打印完整错误链：tokio-postgres 的顶层 Display 常常只有一句
+        // 「db error」，真正原因（SQL 语法、类型不匹配）在 source 里。
+        eprintln!("database error: {error:?}");
         Self::unavailable()
     }
 }

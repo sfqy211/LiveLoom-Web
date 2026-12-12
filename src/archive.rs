@@ -69,7 +69,7 @@ impl Archive {
              -- 多节点并发上传时后到的批次可能数值更小，必须取最大值，
              -- 直接覆盖会让归档终点倒退。
              ON CONFLICT (session_id) DO UPDATE
-                SET observed_until_ms=GREATEST(s.observed_until_ms, excluded.observed_until_ms)",
+                SET observed_until_ms=GREATEST(ll_sessions.observed_until_ms, excluded.observed_until_ms)",
             &[&id, &batch.streamer_uid, &batch.room_id, &batch.streamer_name, &batch.title, &batch.live_start_ms, &observed_until],
         ).await?;
 
@@ -210,11 +210,21 @@ impl Archive {
             // jsonb 参数必须先绑定到具名变量：直接写 &Value::Array(..) 是临时值，
             // 引用在下一条语句前就失效，tokio-postgres 会报参数序列化失败。
             let samples = Value::Array(samples);
+            // 按内容去重：多节点可能采到同一个 (at_ms, online, high_energy)，
+            // 重复上报同一份 summary 也会产生相同内容。seq 只是插入顺序，
+            // 不能用来判重。
             tx.execute(
                 "INSERT INTO ll_online_samples (session_id,seq,at_ms,online,high_energy)
                  SELECT $1, seq, at_ms, online, high_energy
                  FROM jsonb_to_recordset($2)
                  AS incoming(seq integer, at_ms bigint, online bigint, high_energy bigint)
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM ll_online_samples existing
+                     WHERE existing.session_id = $1
+                       AND existing.at_ms = incoming.at_ms
+                       AND existing.online = incoming.online
+                       AND existing.high_energy = incoming.high_energy
+                 )
                  ON CONFLICT (session_id,seq) DO NOTHING",
                 &[&id, &samples],
             )
