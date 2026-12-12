@@ -2,6 +2,10 @@
 
 对应 [产品需求基线](REQUIREMENTS.md)。本版交付面向受邀录制节点的文本归档，公开页面面向错过直播、想按主播和日期回看内容的观众。
 
+录制节点是独立仓库 [LiveLoom-Recorder](https://github.com/sfqy211/LiveLoom-Recorder)，与本服务通过
+[`liveloom-contract`](https://crates.io/crates/liveloom-contract) 交换数据。本文档描述两者协作的完整链路，
+标注「Recorder」的部分属于另一个仓库。
+
 ## 首个里程碑
 
 两台 Recorder 观察同一场 B 站直播。甲先连接，中途断开，乙补回一部分空白。两台机器都能先落盘、稍后上传。观众无需登录即可按主播和开播日期找到这一场，看到一份按 B 站时间排列的文本。

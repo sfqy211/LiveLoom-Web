@@ -7,13 +7,16 @@ target/
 compose.override.yaml
 .DS_Store
 var/
-recorder-data/
 __pycache__/
 
-# Recorder 本地状态里含 B 站 Cookie 与登录凭据，绝不入库。
-# login 默认写到 <state>/bili-cookie.txt；本地联调还用 acc-*/ run-*/ 目录。
+# 本仓库不再包含 Recorder，但本地跑录制节点时可能把状态目录放在这里。
+# 这些目录含 B 站 Cookie 与登录凭据，绝不入库。
+recorder-data*/
 acc-*/
 run-*/
 bili-cookie.txt
 cookie.txt
 login-qr.png
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
