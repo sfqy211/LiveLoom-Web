@@ -76,6 +76,9 @@ impl Archive {
             .events
             .iter()
             .map(|event| {
+                // payload 必须原样保留整条共享事件；显式 to_value 而不是让
+                // json! 宏推断，避免字段被当成引用或省略。
+                let payload = serde_json::to_value(event)?;
                 Ok(json!({
                     "message_id": event.id,
                     "event_type": event.event_type,
@@ -84,7 +87,7 @@ impl Archive {
                     "uid": event.uid as i64,
                     "username": event.username,
                     "event_ts_ms": timeline::event_millis(event.timestamp)?,
-                    "payload": event,
+                    "payload": payload,
                 }))
             })
             .collect::<Result<Vec<_>, ApiError>>()?;
@@ -110,6 +113,151 @@ impl Archive {
             &[&id, &events],
         )
         .await?;
+        // 场次边界：下播/切断事件带服务端时间，据此确认场次已结束。
+        // 注意 `observed_until_ms` 只表示「录到这里」，不等于下播时间。
+        let mut ended = false;
+        let mut live_end_ms: Option<i64> = None;
+        let mut end_source: Option<&str> = None;
+        for event in &batch.events {
+            let ts = timeline::event_millis(event.timestamp)?;
+            match event.event_type.as_str() {
+                "preparing" => {
+                    ended = true;
+                    live_end_ms = Some(ts);
+                    end_source = Some("preparing_send_time");
+                }
+                "liveCutoff" => {
+                    ended = true;
+                    // 切断之后主播可能重开，保留较晚的那个终点。
+                    if live_end_ms.is_none_or(|prev| ts > prev) {
+                        live_end_ms = Some(ts);
+                        end_source = Some("cutoff");
+                    }
+                }
+                _ => {}
+            }
+        }
+        if ended {
+            tx.execute(
+                "UPDATE ll_sessions SET ended=true,
+                    live_end_ms=COALESCE(GREATEST(live_end_ms, $2), $2),
+                    end_source=COALESCE($3, end_source)
+                 WHERE session_id=$1",
+                &[&id, &live_end_ms, &end_source],
+            )
+            .await?;
+        }
+
+        // 汇总：状态类数据的最终值与房间变更序列。
+        let summary = &batch.summary;
+        if summary.watched.is_some() || summary.likes.is_some() {
+            // 累计值取最大：多节点重复上报时，较大的那个更新。
+            // 参数先解包成 Option<i64> 再取引用，避免 &&Option<i64> 的多重借用
+            // 让 tokio-postgres 无法推断 ToSql 实现。
+            let watched = summary.watched.map(|value| value as i64);
+            let likes = summary.likes.map(|value| value as i64);
+            // 分两句写，避免「没采到的数据」被写成 0：
+            //   - 有值时才更新，且取较大者（多节点重复上报，累计值单调递增）
+            //   - 没值时保持 NULL，前端能区分「没采到」与「真的是 0」
+            // $2 必须显式标类型：GREATEST 里 PostgreSQL 推断不出无类型参数，
+            // 会报「error serializing parameter」。
+            if watched.is_some() {
+                tx.execute(
+                    "UPDATE ll_sessions
+                     SET watched=GREATEST(COALESCE(watched,0), $2::bigint)
+                     WHERE session_id=$1",
+                    &[&id, &watched],
+                )
+                .await?;
+            }
+            if likes.is_some() {
+                tx.execute(
+                    "UPDATE ll_sessions
+                     SET likes=GREATEST(COALESCE(likes,0), $2::bigint)
+                     WHERE session_id=$1",
+                    &[&id, &likes],
+                )
+                .await?;
+            }
+        }
+        if !summary.online.is_empty() {
+            // 同一毫秒可能有多个采样点（多节点借用同一服务端锚点），
+            // seq 从已有条数续接，不能用 at_ms 去重否则会丢数据。
+            let existing: i64 = tx
+                .query_one(
+                    "SELECT count(*) FROM ll_online_samples WHERE session_id=$1",
+                    &[&id],
+                )
+                .await?
+                .get(0);
+            let samples = summary
+                .online
+                .iter()
+                .enumerate()
+                .map(|(offset, sample)| {
+                    json!({
+                        "seq": (existing + offset as i64 + 1) as i32,
+                        "at_ms": sample.at_ms,
+                        "online": sample.online as i64,
+                        "high_energy": sample.count as i64,
+                    })
+                })
+                .collect::<Vec<_>>();
+            // jsonb 参数必须先绑定到具名变量：直接写 &Value::Array(..) 是临时值，
+            // 引用在下一条语句前就失效，tokio-postgres 会报参数序列化失败。
+            let samples = Value::Array(samples);
+            tx.execute(
+                "INSERT INTO ll_online_samples (session_id,seq,at_ms,online,high_energy)
+                 SELECT $1, seq, at_ms, online, high_energy
+                 FROM jsonb_to_recordset($2)
+                 AS incoming(seq integer, at_ms bigint, online bigint, high_energy bigint)
+                 ON CONFLICT (session_id,seq) DO NOTHING",
+                &[&id, &samples],
+            )
+            .await?;
+        }
+        if !summary.room_changes.is_empty() {
+            // 变更记录按「内容」去重，不能按 seq：多节点各自从 1 开始编号，
+            // 同一串变更会被插成多份。这里只在整场记录仍为空时写入完整序列，
+            // 后续批次的重复上报直接忽略——变更序列本身就是从开播起累积的。
+            let existing: i64 = tx
+                .query_one(
+                    "SELECT count(*) FROM ll_room_changes WHERE session_id=$1",
+                    &[&id],
+                )
+                .await?
+                .get(0);
+            if existing == 0 {
+                let changes = summary
+                    .room_changes
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, change)| {
+                        // 字段必须与 jsonb_to_recordset 的列类型一致：
+                        // text 列接受 JSON string 或 null，bigint 同理。
+                        json!({
+                            "seq": (offset + 1) as i32,
+                            "title": change.title,
+                            "area": change.area,
+                            "parent_area": change.parent_area,
+                            "area_id": change.area_id.map(|v| v as i64),
+                            "parent_area_id": change.parent_area_id.map(|v| v as i64),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let changes = Value::Array(changes);
+                tx.execute(
+                    "INSERT INTO ll_room_changes (session_id,seq,title,area,parent_area,area_id,parent_area_id)
+                     SELECT $1, seq, title, area, parent_area, area_id, parent_area_id
+                     FROM jsonb_to_recordset($2)
+                     AS incoming(seq integer, title text, area text, parent_area text, area_id bigint, parent_area_id bigint)
+                     ON CONFLICT (session_id,seq) DO NOTHING",
+                    &[&id, &changes],
+                )
+                .await?;
+            }
+        }
+
         tx.execute(
             "INSERT INTO ll_batches (batch_id, session_id, digest, node_id) VALUES ($1,$2,$3,$4)",
             &[&batch.batch_id, &id, &digest, &node_id],
