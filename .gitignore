@@ -9,3 +9,11 @@ compose.override.yaml
 var/
 recorder-data/
 __pycache__/
+
+# Recorder 本地状态里含 B 站 Cookie 与登录凭据，绝不入库。
+# login 默认写到 <state>/bili-cookie.txt；本地联调还用 acc-*/ run-*/ 目录。
+acc-*/
+run-*/
+bili-cookie.txt
+cookie.txt
+login-qr.png

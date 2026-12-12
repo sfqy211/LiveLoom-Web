@@ -195,10 +195,18 @@ async fn require_admin(
 async fn ingest(
     State(state): State<Arc<Archive>>,
     Extension(credential): Extension<nodes::NodeDigest>,
-    batch: Result<Json<Batch>, JsonRejection>,
+    payload: Result<Json<Value>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let batch = match batch {
-        Ok(Json(batch)) => batch,
+    // 先按原始 JSON 严格解析，再交给归档：共享事件的 `#[serde(flatten)]` 会
+    // 静默丢弃未知键，这里要求载荷与共享契约的规范序列化逐值相等。
+    let batch = match payload {
+        Ok(Json(value)) => match Batch::from_value_checked(value) {
+            Ok(batch) => batch,
+            Err(reason) => {
+                nodes::active_node(&state.connect().await?, credential).await?;
+                return Ok((StatusCode::UNPROCESSABLE_ENTITY, reason).into_response());
+            }
+        },
         Err(rejection) => {
             nodes::active_node(&state.connect().await?, credential).await?;
             return Ok(rejection.into_response());

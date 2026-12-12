@@ -1,9 +1,7 @@
 use crate::ApiError;
-use liveloom_contract::{Batch, Interval};
+use danmaku_kit::timeline as kit;
+use liveloom_contract::Batch;
 use std::collections::HashMap;
-
-const MIN_MS: i64 = 1_230_768_000_000;
-const MAX_MS: i64 = 253_402_300_799_999;
 
 fn decimal_id(value: &str) -> bool {
     !value.starts_with('0')
@@ -24,97 +22,133 @@ pub(crate) fn validate(batch: &Batch) -> Result<(), ApiError> {
     if !bounded_text(&batch.streamer_name, 512) || !bounded_text(&batch.title, 2048) {
         return Err(ApiError::invalid("invalid streamer_name or title"));
     }
-    if !(MIN_MS..=MAX_MS).contains(&batch.live_start_ms) {
+    if !kit::is_valid_unix_millis(batch.live_start_ms) {
         return Err(ApiError::invalid("live_start_ms must be Unix milliseconds"));
     }
-    if batch.events.is_empty() && batch.coverage.is_empty() {
-        return Err(ApiError::invalid("batch has no events or coverage"));
-    }
-    for interval in &batch.coverage {
-        if interval.start_ms < batch.live_start_ms
-            || interval.start_ms >= interval.end_ms
-            || interval.end_ms > MAX_MS
-        {
-            return Err(ApiError::invalid("invalid coverage interval"));
-        }
+    if batch.events.is_empty() {
+        return Err(ApiError::invalid("batch has no events"));
     }
     let mut by_id = HashMap::new();
     for event in &batch.events {
-        if !bounded_text(&event.message_id, 512)
-            || !bounded_text(&event.text, 131072)
-            || !(batch.live_start_ms..=MAX_MS).contains(&event.event_ts_ms)
+        // 事件时间来自共享契约，单位是秒；落库前统一换成毫秒。
+        let event_ts_ms = kit::secs_to_millis(event.timestamp as i64)
+            .ok_or_else(|| ApiError::invalid("event timestamp out of range"))?;
+        if !bounded_text(&event.id, 512)
+            || !bounded_text(&event.content, 131072)
+            || event_ts_ms < batch.live_start_ms
         {
             return Err(ApiError::invalid("invalid event"));
         }
-        if let Some(previous) = by_id.insert(&event.message_id, event) {
-            if previous != event {
+        // 同一 message id 出现不同内容即冲突：共享事件没有实现 PartialEq，
+        // 用规范序列化做逐字节比较。
+        let canonical = serde_json::to_vec(event)?;
+        match by_id.insert(event.id.clone(), canonical.clone()) {
+            Some(previous) if previous != canonical => {
                 return Err(ApiError::conflict("message_id has conflicting content"));
             }
+            _ => {}
         }
     }
     Ok(())
 }
 
-pub(crate) fn merge(mut coverage: Vec<Interval>) -> Vec<Interval> {
-    coverage.sort_unstable_by_key(|item| (item.start_ms, item.end_ms));
-    let mut merged: Vec<Interval> = Vec::new();
-    for interval in coverage {
-        if let Some(last) = merged.last_mut() {
-            if interval.start_ms <= last.end_ms {
-                last.end_ms = last.end_ms.max(interval.end_ms);
-                continue;
-            }
-        }
-        merged.push(interval);
-    }
-    merged
-}
-
-pub(crate) fn gaps(start: i64, observed_until: i64, merged: &[Interval]) -> Vec<Interval> {
-    let mut gaps = Vec::new();
-    let mut cursor = start;
-    for interval in merged {
-        if cursor < interval.start_ms {
-            gaps.push(Interval {
-                start_ms: cursor,
-                end_ms: interval.start_ms,
-            });
-        }
-        cursor = interval.end_ms;
-    }
-    if cursor < observed_until {
-        gaps.push(Interval {
-            start_ms: cursor,
-            end_ms: observed_until,
-        });
-    }
-    gaps
+/// 事件时间（Unix 秒）→ 归档用的 Unix 毫秒。
+pub(crate) fn event_millis(timestamp: u64) -> Result<i64, ApiError> {
+    kit::secs_to_millis(timestamp as i64)
+        .ok_or_else(|| ApiError::invalid("event timestamp out of range"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use danmaku_kit::DanmakuEvent;
+    use liveloom_contract::session_id;
+    use serde_json::json;
 
-    fn span(start_ms: i64, end_ms: i64) -> Interval {
-        Interval { start_ms, end_ms }
+    const START: i64 = 1_800_000_000_000;
+
+    fn event(id: &str, timestamp: u64) -> DanmakuEvent {
+        serde_json::from_value(json!({
+            "id": id, "roomId": 100, "type": "danmaku", "username": "观众",
+            "content": "正文", "timestamp": timestamp, "avatar": null, "medal": null,
+            "wealthLevel": null, "uid": 42, "color": 16777215, "guardLevel": 0,
+            "isAdmin": false, "dmType": 0, "price": null, "giftName": null, "count": null,
+            "backgroundColor": null, "backgroundBottomColor": null,
+            "backgroundPriceColor": null, "messageFontColor": null,
+            "backgroundImage": null, "emots": null, "emoticonOptions": null,
+            "replyUid": null, "replyUsername": null,
+        }))
+        .unwrap()
+    }
+
+    fn batch(events: Vec<DanmakuEvent>) -> Batch {
+        Batch {
+            protocol_version: liveloom_contract::PROTOCOL_VERSION,
+            batch_id: uuid::Uuid::new_v4(),
+            streamer_uid: "42".into(),
+            room_id: "100".into(),
+            streamer_name: "主播".into(),
+            title: "标题".into(),
+            live_start_ms: START,
+            events,
+        }
     }
 
     #[test]
-    fn adjacent_duplicates_and_overlaps_form_one_interval() {
-        let coverage = merge(vec![
-            span(5, 8),
-            span(3, 6),
-            span(10, 12),
-            span(8, 10),
-            span(5, 8),
-        ]);
-        assert_eq!(coverage, [span(3, 12)]);
-        assert_eq!(gaps(0, 15, &coverage), [span(0, 3), span(12, 15)]);
+    fn accepts_events_at_or_after_the_live_start() {
+        assert!(validate(&batch(vec![event("a", 1_800_000_001)])).is_ok());
     }
 
     #[test]
-    fn event_only_session_has_no_confirmed_connection_interval() {
-        assert_eq!(gaps(0, 8, &[]), [span(0, 8)]);
-        assert!(gaps(0, 8, &[span(0, 8)]).is_empty());
+    fn rejects_events_before_the_live_start() {
+        let error = validate(&batch(vec![event("a", 1_799_999_999)])).unwrap_err();
+        assert_eq!(error.1, "invalid event");
+    }
+
+    #[test]
+    fn rejects_conflicting_content_for_one_id() {
+        let mut second = event("a", 1_800_000_001);
+        second.content = "另一个正文".into();
+        let error = validate(&batch(vec![event("a", 1_800_000_001), second])).unwrap_err();
+        assert_eq!(error.1, "message_id has conflicting content");
+    }
+
+    #[test]
+    fn accepts_duplicate_identical_events() {
+        assert!(validate(&batch(vec![
+            event("a", 1_800_000_001),
+            event("a", 1_800_000_001)
+        ]))
+        .is_ok());
+    }
+
+    /// 同一 dmid 在两个节点上必然带同一个 B 站时间；时间不同说明 payload 被改过，
+    /// 属于冲突而不是重复。
+    #[test]
+    fn rejects_same_id_with_a_different_timestamp() {
+        let error = validate(&batch(vec![
+            event("a", 1_800_000_001),
+            event("a", 1_800_000_002),
+        ]))
+        .unwrap_err();
+        assert_eq!(error.1, "message_id has conflicting content");
+    }
+
+    #[test]
+    fn rejects_empty_batches() {
+        assert_eq!(
+            validate(&batch(vec![])).unwrap_err().1,
+            "batch has no events"
+        );
+    }
+
+    #[test]
+    fn session_id_is_stable_for_the_same_anchor() {
+        assert_eq!(
+            session_id("42", START, 0),
+            session_id("42", START, 0),
+            "同一主播同一开播时间的场次 ID 必须稳定"
+        );
+        assert_ne!(session_id("42", START, 0), session_id("42", START + 1, 0));
     }
 }

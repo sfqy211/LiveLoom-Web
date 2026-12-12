@@ -4,17 +4,20 @@ CREATE TABLE IF NOT EXISTS ll_sessions (
     room_id text NOT NULL,
     streamer_name text NOT NULL,
     title text NOT NULL,
+    -- 开播锚点，来自 B 站 live_time（Unix 毫秒）
     live_start_ms bigint NOT NULL,
-    observed_until_ms bigint NOT NULL,
-    coverage jsonb NOT NULL DEFAULT '[]'
+    -- 最晚一条归档事件的时间 +1ms（Unix 毫秒），同样来自 B 站事件时间
+    observed_until_ms bigint NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS ll_events (
     session_id uuid NOT NULL REFERENCES ll_sessions ON DELETE CASCADE,
+    -- message_id 就是共享内核 DanmakuEvent::id
     message_id text NOT NULL,
+    -- 由 payload.timestamp（Unix 秒）换算出的事件时间，供排序与缺口计算
     event_ts_ms bigint NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('danmaku', 'subtitle')),
-    text text NOT NULL,
+    -- 完整的共享内核 DanmakuEvent，公开归档原样发布
+    payload jsonb NOT NULL,
     PRIMARY KEY (session_id, message_id)
 );
 

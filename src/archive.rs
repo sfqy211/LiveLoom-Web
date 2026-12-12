@@ -1,7 +1,7 @@
 use crate::{archive_lock, nodes, timeline, ApiError, Archive};
 use axum::http::StatusCode;
-use liveloom_contract::{session_id, Batch, Interval};
-use serde_json::Value;
+use liveloom_contract::{session_id, Batch};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio_postgres::Transaction;
 use uuid::Uuid;
@@ -54,48 +54,64 @@ impl Archive {
         }
         let row = tx
             .query_opt(
-                "SELECT room_id, coverage, observed_until_ms FROM ll_sessions WHERE session_id=$1",
+                "SELECT room_id, observed_until_ms FROM ll_sessions WHERE session_id=$1",
                 &[&id],
             )
             .await?;
-        let mut coverage: Vec<Interval> = Vec::new();
         let mut observed_until = batch.live_start_ms;
         if let Some(row) = row {
             if row.get::<_, String>("room_id") != batch.room_id {
                 return Err(ApiError::conflict("room_id conflicts with session"));
             }
-            coverage = serde_json::from_value(row.get::<_, Value>("coverage"))?;
             observed_until = row.get("observed_until_ms");
         }
-        coverage.extend(batch.coverage);
-        let coverage = timeline::merge(coverage);
-        if let Some(last) = coverage.last() {
-            observed_until = observed_until.max(last.end_ms);
-        }
-        if let Some(last) = batch.events.iter().map(|event| event.event_ts_ms).max() {
+        // 归档的终点只由 B 站事件时间决定：最晚一条消息的时间 +1ms。
+        // 没有覆盖区间，也就没有各节点本机时钟参与。
+        if let Some(last) = batch
+            .events
+            .iter()
+            .filter_map(|event| timeline::event_millis(event.timestamp).ok())
+            .max()
+        {
             observed_until = observed_until.max(last + 1);
         }
         tx.execute(
-            "INSERT INTO ll_sessions (session_id, streamer_uid, room_id, streamer_name, title, live_start_ms, observed_until_ms, coverage)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-             ON CONFLICT (session_id) DO UPDATE SET observed_until_ms=excluded.observed_until_ms, coverage=excluded.coverage",
-            &[&id, &batch.streamer_uid, &batch.room_id, &batch.streamer_name, &batch.title, &batch.live_start_ms, &observed_until, &serde_json::to_value(coverage)?],
+            "INSERT INTO ll_sessions (session_id, streamer_uid, room_id, streamer_name, title, live_start_ms, observed_until_ms)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
+             ON CONFLICT (session_id) DO UPDATE SET observed_until_ms=excluded.observed_until_ms",
+            &[&id, &batch.streamer_uid, &batch.room_id, &batch.streamer_name, &batch.title, &batch.live_start_ms, &observed_until],
         ).await?;
 
-        let events = serde_json::to_value(batch.events)?;
-        let conflict = tx.query_opt(
-            "SELECT 1 FROM jsonb_to_recordset($2) AS incoming(message_id text, event_ts_ms bigint, kind text, text text)
+        // 事件整条存进 jsonb：公开归档就是共享内核的 DanmakuEvent，网页端
+        // 与客户端渲染同一个对象。event_ts_ms 单独成列，供排序使用。
+        let events = batch
+            .events
+            .iter()
+            .map(|event| {
+                Ok(json!({
+                    "message_id": event.id,
+                    "event_ts_ms": timeline::event_millis(event.timestamp)?,
+                    "payload": event,
+                }))
+            })
+            .collect::<Result<Vec<_>, ApiError>>()?;
+        let events = Value::Array(events);
+        let conflict = tx
+            .query_opt(
+                "SELECT 1 FROM jsonb_to_recordset($2) AS incoming(message_id text, payload jsonb)
              JOIN ll_events e ON e.session_id=$1 AND e.message_id=incoming.message_id
-             WHERE (e.event_ts_ms, e.kind, e.text) IS DISTINCT FROM (incoming.event_ts_ms, incoming.kind, incoming.text)
-             LIMIT 1", &[&id, &events],
-        ).await?;
+             WHERE e.payload IS DISTINCT FROM incoming.payload
+             LIMIT 1",
+                &[&id, &events],
+            )
+            .await?;
         if conflict.is_some() {
             return Err(ApiError::conflict("message_id has conflicting content"));
         }
         tx.execute(
-            "INSERT INTO ll_events (session_id,message_id,event_ts_ms,kind,text)
-             SELECT $1, message_id,event_ts_ms,kind,text FROM jsonb_to_recordset($2)
-             AS incoming(message_id text,event_ts_ms bigint,kind text,text text)
+            "INSERT INTO ll_events (session_id,message_id,event_ts_ms,payload)
+             SELECT $1, message_id, event_ts_ms, payload FROM jsonb_to_recordset($2)
+             AS incoming(message_id text, event_ts_ms bigint, payload jsonb)
              ON CONFLICT (session_id,message_id) DO NOTHING",
             &[&id, &events],
         )

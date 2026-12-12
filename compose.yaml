@@ -61,23 +61,7 @@ services:
       timeout: 3s
       retries: 12
 
-  recorder:
-    profiles: ["recorder"]
-    build:
-      context: .
-      target: recorder
-    command: ["capture", "--socket", "/run/liveloom/ingest.sock"]
-    restart: unless-stopped
-    stop_signal: SIGINT
-    environment:
-      LIVELOOM_NODE_TOKEN: ${LIVELOOM_NODE_TOKEN:-}
-      LIVELOOM_RECORDER_ROOM: ${LIVELOOM_RECORDER_ROOM:-}
-    volumes:
-      - recorder:/data
-      - ingest:/run/liveloom:ro
-
 volumes:
   database:
   archive:
-  recorder:
   ingest:

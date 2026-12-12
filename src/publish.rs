@@ -1,5 +1,4 @@
-use crate::{archive_lock, timeline, Archive};
-use liveloom_contract::Interval;
+use crate::{archive_lock, Archive};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{collections::HashSet, ffi::OsString, io::ErrorKind, path::Path, path::PathBuf};
@@ -38,8 +37,6 @@ impl From<&Row> for Summary {
 struct Detail<'a> {
     #[serde(flatten)]
     summary: &'a Summary,
-    coverage: Vec<Interval>,
-    gaps: Vec<Interval>,
     events: Vec<Value>,
 }
 
@@ -112,22 +109,19 @@ impl Archive {
         for row in rows {
             let summary = Summary::from(&row);
             if dirty.contains(&summary.session_id) {
-                let coverage: Vec<Interval> = serde_json::from_value(row.get("coverage"))?;
-                let gaps =
-                    timeline::gaps(summary.live_start_ms, summary.observed_until_ms, &coverage);
-                let events = tx.query(
-                    "SELECT message_id, event_ts_ms, kind, text FROM ll_events WHERE session_id=$1
-                     ORDER BY event_ts_ms, message_id COLLATE \"C\"", &[&summary.session_id],
-                ).await?.into_iter().map(|row| json!({
-                    "message_id": row.get::<_, String>(0),
-                    "event_ts_ms": row.get::<_, i64>(1),
-                    "kind": row.get::<_, String>(2),
-                    "text": row.get::<_, String>(3),
-                })).collect();
+                // 归档事件就是共享内核的 DanmakuEvent，原样发布给网页端。
+                let events: Vec<Value> = tx
+                    .query(
+                        "SELECT payload FROM ll_events WHERE session_id=$1
+                         ORDER BY event_ts_ms, message_id COLLATE \"C\"",
+                        &[&summary.session_id],
+                    )
+                    .await?
+                    .into_iter()
+                    .map(|row| row.get::<_, Value>(0))
+                    .collect();
                 let detail = Detail {
                     summary: &summary,
-                    coverage,
-                    gaps,
                     events,
                 };
                 replace_json(

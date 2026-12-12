@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
-import { day, time, uuidPattern, loadIndex, loadDetail, MissingSession } from "./archive"
-import type { Interval, Session, SessionDetail } from "./archive"
+import { day, eventMillis, time, uuidPattern, loadIndex, loadDetail, MissingSession } from "./archive"
+import type { Session, SessionDetail } from "./archive"
 import "./style.css"
 
 type Resource<T> = { status: "loading" | "missing" | "failed" } | { status: "ready"; data: T }
@@ -70,30 +70,23 @@ function SessionRow({ session }: { session: Session }) {
   </a>
 }
 
-function intervalLabel(interval: Interval, start: number) {
-  const stamp = (ms: number) => day(ms) === day(start) ? time(ms) : day(ms) + " " + time(ms)
-  return stamp(interval.start_ms) + " 至 " + stamp(interval.end_ms)
-}
-
-function Coverage({ session }: { session: SessionDetail }) {
-  const duration = session.observed_until_ms - session.live_start_ms
-  const tracks = [
-    { name: "已覆盖", className: "covered", ranges: session.coverage },
-    { name: "缺口", className: "gap", ranges: session.gaps },
-  ]
-  return <section aria-labelledby="coverage-title"><div className="section-line"><h2 id="coverage-title">录制覆盖</h2></div>
-    {duration > 0 && <div className="track" aria-hidden="true">{tracks.flatMap(track => track.ranges.map(range => {
-      const start = Math.max(0, (range.start_ms - session.live_start_ms) / duration)
-      const end = Math.min(1, (range.end_ms - session.live_start_ms) / duration)
-      if (end <= start) return null
-      return <span key={[track.className, range.start_ms, range.end_ms].join("-")} className={track.className} style={{ left: 100 * start + "%", width: 100 * (end - start) + "%" }} />
-    }))}</div>}
-    <div className="period"><span>开播 {time(session.live_start_ms)}</span>
-      <span>观测至 {day(session.live_start_ms) !== day(session.observed_until_ms) && day(session.observed_until_ms) + " "}{time(session.observed_until_ms)}</span></div>
-    <div className="intervals">{tracks.map(track => <details key={track.className}>
-      <summary><i aria-hidden="true" className={track.className} />{track.name} <span>{track.ranges.length} 段</span></summary>
-      {track.ranges.length ? <ul>{track.ranges.map(interval => <li key={interval.start_ms + "-" + interval.end_ms}>{intervalLabel(interval, session.live_start_ms)}</li>)}</ul> : <p>暂无{track.name}区间记录。</p>}
-    </details>)}</div>
+/**
+ * 归档范围：只展示开播时间与首末条记录时间。
+ *
+ * 不再有「录制覆盖 / 缺口」——那类数据来自各节点本机时钟，多节点之间无法
+ * 对齐。归档唯一的真相是「场次 ID + B 站事件时间」，所以这里只呈现能由
+ * 事件本身证明的信息。
+ */
+function Span({ session }: { session: SessionDetail }) {
+  const first = session.events[0]
+  const last = session.events[session.events.length - 1]
+  const stamp = (ms: number) => day(ms) === day(session.live_start_ms) ? time(ms) : day(ms) + " " + time(ms)
+  return <section aria-labelledby="span-title"><div className="section-line"><h2 id="span-title">记录范围</h2></div>
+    <div className="period">
+      <span>开播 {stamp(session.live_start_ms)}</span>
+      {first && <span>首条记录 {stamp(eventMillis(first))}</span>}
+      {last && <span>末条记录 {stamp(eventMillis(last))}</span>}
+    </div>
   </section>
 }
 
@@ -101,14 +94,28 @@ function EventTimeline({ session }: { session: SessionDetail }) {
   const [limit, setLimit] = useState(100)
   const events = session.events.slice(0, limit)
   return <section aria-labelledby="timeline-title"><div className="section-line"><h2 id="timeline-title">事件时间线</h2><span>{session.events.length.toLocaleString()} 条记录</span></div>
-    {events.length ? <ol className="events">{events.map((event, i) =>
-      <Fragment key={event.message_id}>
-        {(i === 0 || day(event.event_ts_ms) !== day(events[i - 1].event_ts_ms)) && <li className="event-date">{day(event.event_ts_ms)}</li>}
-        <li className="event"><time dateTime={new Date(event.event_ts_ms).toISOString()}>{time(event.event_ts_ms)}</time>
-          <span className={"kind " + event.kind}>{event.kind === "danmaku" ? "弹幕" : "字幕"}</span><span className="text">{event.text}</span></li>
-      </Fragment>)}</ol> : <div className="notice"><p>本场尚无弹幕或字幕记录。</p></div>}
+    {events.length ? <ol className="events">{events.map((event, i) => {
+      // 归档事件就是共享内核的 DanmakuEvent：时间在 timestamp（Unix 秒），
+      // 正文在 content，事件类型在 type。日期分组按北京时间。
+      const at = eventMillis(event)
+      return <Fragment key={event.id}>
+        {(i === 0 || day(at) !== day(eventMillis(events[i - 1]))) && <li className="event-date">{day(at)}</li>}
+        <li className="event"><time dateTime={new Date(at).toISOString()}>{time(at)}</time>
+          <span className={"kind " + event.type}>{eventTypeLabel(event.type)}</span>
+          <span className="text">{event.username && <span className="author">{event.username}：</span>}{event.content}</span></li>
+      </Fragment>
+    })}</ol> : <div className="notice"><p>本场尚无弹幕记录。</p></div>}
     {limit < session.events.length && <button className="more" onClick={() => setLimit(limit + 100)}>显示更多记录</button>}
   </section>
+}
+
+/** 事件类型的中文标签；未知类型直接显示原值，避免新增事件被静默吞掉。 */
+function eventTypeLabel(type: string) {
+  const labels: Record<string, string> = {
+    danmaku: "弹幕", gift: "礼物", guard: "舰长", superChat: "醒目留言",
+    entry: "进场", like: "点赞", live: "开播", preparing: "下播",
+  }
+  return labels[type] ?? type
 }
 
 function DetailPage({ id }: { id: string }) {
@@ -125,7 +132,7 @@ function DetailPage({ id }: { id: string }) {
     {state.status !== "ready" ? <><h1>场次详情</h1><Feedback status={state.status} retry={() => setRevision(revision + 1)} /></>
       : session && <><h1 className="detail-title">{session.title || "未命名直播"}</h1>
         <div className="meta"><strong>{session.streamer_name || "主播 " + session.streamer_uid}</strong><span>房间 {session.room_id}</span><span>{day(session.live_start_ms)} 开播</span></div>
-        <Coverage session={session} /><EventTimeline session={session} /></>}
+        <Span session={session} /><EventTimeline session={session} /></>}
   </>
 }
 

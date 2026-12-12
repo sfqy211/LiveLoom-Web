@@ -45,17 +45,50 @@ async fn serve(url: &str, dir: &Path) -> Server {
     }
 }
 
-fn event(id: &str, ts: i64, text: &str) -> Value {
-    json!({"message_id": id, "event_ts_ms": START + ts, "kind": "danmaku", "text": text})
+/// 构造一条与共享内核 `DanmakuEvent` 完全同形的归档事件。
+///
+/// `timestamp` 是 Unix 秒，与客户端 `danmaku-received` 收到的一致。
+/// `offset_ms` 必须是 1000 的整数倍：事件时间只有秒精度，非整秒的偏移
+/// 会被截断，调用方要按整秒来表达。
+fn event(id: &str, offset_ms: i64, text: &str) -> Value {
+    assert_eq!(
+        offset_ms % 1000,
+        0,
+        "共享事件的时间单位是秒，偏移必须是整秒"
+    );
+    json!({
+        "id": id,
+        "roomId": 100,
+        "type": "danmaku",
+        "username": "观众",
+        "content": text,
+        "timestamp": (START + offset_ms) / 1000,
+        "avatar": null,
+        "medal": null,
+        "wealthLevel": null,
+        "uid": 42,
+        "color": 16777215,
+        "guardLevel": 0,
+        "isAdmin": false,
+        "dmType": 0,
+        "price": null,
+        "giftName": null,
+        "count": null,
+        "backgroundColor": null,
+        "backgroundBottomColor": null,
+        "backgroundPriceColor": null,
+        "messageFontColor": null,
+        "backgroundImage": null,
+        "emots": null,
+        "emoticonOptions": null,
+        "replyUid": null,
+        "replyUsername": null,
+    })
 }
 
-fn interval(from: i64, to: i64) -> Value {
-    json!({"start_ms": START + from, "end_ms": START + to})
-}
-
-fn batch(coverage: Vec<Value>, events: Vec<Value>) -> Value {
+fn batch(events: Vec<Value>) -> Value {
     json!({"batch_id":Uuid::new_v4(),"streamer_uid":"42","room_id":"100","streamer_name":"主播",
-           "title":"测试","live_start_ms":START,"coverage":coverage,"events":events})
+           "title":"测试","live_start_ms":START,"events":events})
 }
 
 async fn upload(client: &Client, server: &Server, token: &str, batch: &Value) -> reqwest::Response {
@@ -183,11 +216,11 @@ async fn concurrent_archive_and_recovery() {
     let detail_path = dir.join(format!("sessions/{id}.json"));
     let index_path = dir.join("index.json");
     assert_eq!(read_json(&index_path).await, json!({"sessions":[]}));
-    let a = batch(vec![interval(5, 10)], vec![event("same", 6, "你好")]);
-    let b = batch(
-        vec![interval(9, 15), interval(20, 22)],
-        vec![event("same", 6, "你好"), event("second", 21, "好")],
-    );
+    let a = batch(vec![event("same", 6_000, "你好")]);
+    let b = batch(vec![
+        event("same", 6_000, "你好"),
+        event("second", 21_000, "好"),
+    ]);
     let unauth = client
         .post(format!("{}/api/v1/batches", server.base))
         .json(&a)
@@ -199,7 +232,7 @@ async fn concurrent_archive_and_recovery() {
         upload(&client, &server, ADMIN, &a).await.status(),
         StatusCode::UNAUTHORIZED
     );
-    for pointer in ["", "/events/0", "/coverage/0"] {
+    for pointer in ["", "/events/0"] {
         let mut forbidden = a.clone();
         forbidden.pointer_mut(pointer).unwrap()["cookie"] = json!("local-only");
         assert_eq!(
@@ -224,15 +257,12 @@ async fn concurrent_archive_and_recovery() {
     let detail = read_json(&detail_path).await;
     assert_eq!(detail["session_id"], id.to_string());
     assert_eq!(detail["event_count"], 2);
-    assert_eq!(
-        detail["coverage"],
-        json!([interval(5, 15), interval(20, 22)])
-    );
-    assert_eq!(detail["gaps"], json!([interval(0, 5), interval(15, 20)]));
-    let conflicting = batch(
-        vec![interval(0, 30)],
-        vec![event("new", 1, "新"), event("same", 6, "不同")],
-    );
+    // 归档终点由最晚一条 B 站事件决定：`second` 落在 21 秒，因此是 21 秒 +1ms。
+    assert_eq!(detail["observed_until_ms"], START + 21_001);
+    let conflicting = batch(vec![
+        event("new", 1_000, "新"),
+        event("same", 6_000, "不同"),
+    ]);
     assert_eq!(
         upload(&client, &server, &token_a, &conflicting)
             .await
@@ -252,7 +282,7 @@ async fn concurrent_archive_and_recovery() {
     let old_dir = dir.join("old");
     fs::rename(&sessions_dir, &old_dir).await.unwrap();
     fs::write(&sessions_dir, b"occupied").await.unwrap();
-    let event_only = batch(vec![], vec![event("latest", 29, "晚到")]);
+    let event_only = batch(vec![event("latest", 29_000, "晚到")]);
     assert_eq!(
         upload(&client, &server, &token_a, &event_only)
             .await
@@ -281,11 +311,8 @@ async fn concurrent_archive_and_recovery() {
     .await
     .unwrap();
     let recovered = read_json(&detail_path).await;
-    assert_eq!(
-        recovered["gaps"],
-        json!([interval(0, 5), interval(15, 20), interval(22, 30)])
-    );
-    assert_eq!(recovered["observed_until_ms"], START + 30);
+    // 晚到的事件落在 29 秒，把归档终点推到 29 秒 +1ms。
+    assert_eq!(recovered["observed_until_ms"], START + 29_001);
     let retry = upload(&client, &server, &token_a, &event_only)
         .await
         .json::<Value>()
@@ -312,7 +339,7 @@ async fn concurrent_archive_and_recovery() {
         assert_eq!(revoked, &node_a);
         assert!(listing.contains(&node_b));
     }
-    let after_revoke = batch(vec![], vec![event("after-revoke", 21, "节点 B 继续上传")]);
+    let after_revoke = batch(vec![event("after-revoke", 21_000, "节点 B 继续上传")]);
     for blocked in [&a, &after_revoke] {
         assert_eq!(
             upload(&client, &other, &token_a, blocked).await.status(),

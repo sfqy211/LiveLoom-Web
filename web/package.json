@@ -7,9 +7,11 @@
     "dev": "vite --base ./",
     "build": "tsc --noEmit && vite build --base ./",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "vendor:kit": "node scripts/vendor-kit.mjs"
   },
   "dependencies": {
+    "@danmaku-kit/ui": "file:vendor/danmaku-kit-ui-0.1.0.tgz",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
