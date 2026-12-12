@@ -702,3 +702,158 @@ async fn orders_events_by_time_then_message_id() {
     assert_eq!(page["next"], Value::Null);
     test_db.drop_schema().await;
 }
+
+/// 下播时间来自 B 站服务端，并据此确认场次已结束。
+///
+/// `observed_until_ms` 只表示「录到这里」，不等于下播时间——主播可能在下播前
+/// 沉默很久。真正的结束时刻来自 `PREPARING.send_time` 或 `CUT_OFF_V2.timestamp`。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn session_end_comes_from_server_time() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "结束时间节点").await;
+
+    let end_ts = START / 1000 + 3_600;
+    let events = vec![
+        event("a", 1_000, "直播中"),
+        json!({
+            "id": format!("preparing-100-{end_ts}"),
+            "roomId": 100,
+            "type": "preparing",
+            "username": "",
+            "content": "下播了",
+            "timestamp": end_ts,
+            "uid": 0,
+            "color": 16_777_215,
+            "guardLevel": 0,
+            "isAdmin": false,
+            "dmType": 0,
+        }),
+    ];
+    let response = upload(&client, &server, &token, &batch(events)).await;
+    let status = response.status();
+    let body = response.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "upload failed: {body}");
+    let id: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let id = id["session_id"].as_str().unwrap().to_string();
+
+    let detail: Value = client
+        .get(format!("{}/api/v1/sessions/{id}", server.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["ended"], true);
+    assert_eq!(detail["live_end_ms"], end_ts * 1000);
+    assert_eq!(detail["end_source"], "preparing_send_time");
+    test_db.drop_schema().await;
+}
+
+/// 场次汇总：看过人数与点赞数只保留最终值，在线人数保留时间序列，
+/// 标题变更按发生顺序记录。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn summary_is_stored_per_session() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "汇总节点").await;
+
+    let mut body = batch(vec![event("a", 1_000, "直播中")]);
+    body["summary"] = json!({
+        "watched": 4515,
+        "likes": 3227,
+        "online": [
+            {"at_ms": START + 1_000, "online": 5000, "count": 1084},
+            {"at_ms": START + 31_000, "online": 4800, "count": 1002},
+        ],
+        "room_changes": [
+            {"title": "新标题", "area": "虚拟主播", "parent_area": "虚拟主播",
+             "area_id": 371, "parent_area_id": 9}
+        ]
+    });
+    let response = upload(&client, &server, &token, &body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let id = response.json::<Value>().await.unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let detail: Value = client
+        .get(format!("{}/api/v1/sessions/{id}", server.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["watched"], 4515);
+    assert_eq!(detail["likes"], 3227);
+    // 未收到下播事件，场次仍是进行中
+    assert_eq!(detail["ended"], false);
+    assert_eq!(detail["live_end_ms"], Value::Null);
+
+    let online: Value = client
+        .get(format!("{}/api/v1/sessions/{id}/online", server.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(online["samples"].as_array().unwrap().len(), 2);
+    assert_eq!(online["samples"][0]["online"], 5000);
+
+    let changes: Value = client
+        .get(format!("{}/api/v1/sessions/{id}/room-changes", server.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let changes = changes["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["title"], "新标题");
+    assert_eq!(changes[0]["area_id"], 371);
+    test_db.drop_schema().await;
+}
+
+/// 没有下播事件时不能靠「最后一条事件时间」推断结束，也不能拿本机时钟顶替。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn quiet_session_is_not_marked_ended() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "静默节点").await;
+
+    let response = upload(&client, &server, &token, &batch(vec![event("a", 1_000, "直播中")])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let id = response.json::<Value>().await.unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let detail: Value = client
+        .get(format!("{}/api/v1/sessions/{id}", server.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["ended"], false);
+    assert_eq!(detail["live_end_ms"], Value::Null);
+    // 没采到就是 null，不能是 0
+    assert_eq!(detail["watched"], Value::Null);
+    assert_eq!(detail["likes"], Value::Null);
+    test_db.drop_schema().await;
+}

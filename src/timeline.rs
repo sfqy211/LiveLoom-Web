@@ -91,6 +91,7 @@ mod tests {
             title: "标题".into(),
             live_start_ms: START,
             events,
+            summary: liveloom_contract::SessionSummary::default(),
         }
     }
 
