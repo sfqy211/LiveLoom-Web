@@ -51,6 +51,64 @@ pub struct Batch {
     /// 事件时间在 `DanmakuEvent::timestamp`，单位是秒。
     pub live_start_ms: i64,
     pub events: Vec<DanmakuEvent>,
+    /// 房间状态快照与场次元信息汇总。
+    ///
+    /// 这些数据在 B 站 payload 里**没有时间字段**，不属于事件流，只在场次维度
+    /// 保留最终值。缺省时不影响旧节点上传。
+    #[serde(default)]
+    pub summary: SessionSummary,
+}
+
+/// 场次汇总：状态类数据的最终值与房间变更记录。
+///
+/// 都是「整场只有一个值」的数据，不是事件。时间戳缺省表示「未采到」。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SessionSummary {
+    /// 累计看过人数（`WATCHED_CHANGE.num` 的最终值）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watched: Option<u64>,
+    /// 点赞总数（`LIKE_INFO_V3_UPDATE.click_count` 的最终值，累计值不是增量）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub likes: Option<u64>,
+    /// 在线人数时间序列。
+    ///
+    /// `at_ms` 不是本机时钟：它借用同场次里最近一条服务端事件的时间，
+    /// 各节点采到的点因此落在同一条服务端时间轴上。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub online: Vec<OnlineSample>,
+    /// 标题/分区变更记录。
+    ///
+    /// B 站没有为这类变更下发时间（`ROOM_CHANGE.sub_session_key` 里的
+    /// `sub_time` 是本场开播时间，不是变更时刻），因此只按发生顺序记录内容。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub room_changes: Vec<RoomChange>,
+}
+
+/// 在线人数采样点。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OnlineSample {
+    /// Unix 毫秒，借用同场次最近一条服务端事件的时间。
+    pub at_ms: i64,
+    /// 当前在线观众数（`ONLINE_RANK_COUNT.online_count`）
+    pub online: u64,
+    /// 当前高能用户数（`ONLINE_RANK_COUNT.count`）
+    pub count: u64,
+}
+
+/// 一次标题/分区变更。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RoomChange {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_area: Option<String>,
+    /// 二级分区 ID，用于判断「分区是否真的变了」（名称可能重名）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_id: Option<u64>,
+    /// 一级分区 ID
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_area_id: Option<u64>,
 }
 
 fn default_protocol_version() -> u32 {
