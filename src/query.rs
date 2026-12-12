@@ -56,7 +56,20 @@ pub struct SessionSummary {
     pub streamer_name: String,
     pub title: String,
     pub live_start_ms: i64,
+    /// 最晚一条事件时间 +1ms。表示「录到这里」，不是「主播几点下播」。
     pub observed_until_ms: i64,
+    /// 本场是否已确认结束（收到下播或切断）。
+    ///
+    /// 未结束时，下面的汇总统计都不该展示——数据还在增长。
+    pub ended: bool,
+    /// 下播时间，Unix 毫秒。来自 B 站服务端；缺失时为 null，不用本机时钟顶替。
+    pub live_end_ms: Option<i64>,
+    /// 下播时间的来源：preparing_send_time / cutoff，便于排查。
+    pub end_source: Option<String>,
+    /// 累计看过人数。仅 ended 为 true 时有效。
+    pub watched: Option<i64>,
+    /// 点赞总数（累计值）。仅 ended 为 true 时有效。
+    pub likes: Option<i64>,
     pub event_count: i64,
 }
 
@@ -90,6 +103,40 @@ pub struct EventListResponse {
     pub total: i64,
     /// 是否因为达到 2000 条硬上限而截断。
     pub truncated: bool,
+}
+
+/// 在线人数采样点。
+#[derive(Debug, Serialize)]
+pub struct OnlineSampleResponse {
+    /// Unix 毫秒。借用同场次最近一条服务端事件的时间，不是本机时钟。
+    pub at_ms: i64,
+    pub online: i64,
+    pub high_energy: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OnlineSamplesResponse {
+    pub session_id: Uuid,
+    pub samples: Vec<OnlineSampleResponse>,
+}
+
+/// 一次标题/分区变更。
+///
+/// B 站没有为这类变更下发时间，因此只有发生顺序，没有时间戳。
+#[derive(Debug, Serialize)]
+pub struct RoomChangeResponse {
+    pub seq: i32,
+    pub title: String,
+    pub area: Option<String>,
+    pub parent_area: Option<String>,
+    pub area_id: Option<i64>,
+    pub parent_area_id: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RoomChangesResponse {
+    pub session_id: Uuid,
+    pub changes: Vec<RoomChangeResponse>,
 }
 
 /// 把 `YYYY-MM-DD` 解析成北京时间当天的毫秒区间 `[start, end)`。
@@ -155,7 +202,8 @@ async fn fetch_summary(
     let row = db
         .query_opt(
             "SELECT s.session_id, s.streamer_uid, s.room_id, s.streamer_name, s.title,
-                    s.live_start_ms, s.observed_until_ms,
+                    s.live_start_ms, s.observed_until_ms, s.ended, s.live_end_ms,
+                    s.end_source, s.watched, s.likes,
                     (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
              FROM ll_sessions s WHERE s.session_id=$1",
             &[&session_id],
@@ -169,7 +217,12 @@ async fn fetch_summary(
         title: row.get(4),
         live_start_ms: row.get(5),
         observed_until_ms: row.get(6),
-        event_count: row.get(7),
+        ended: row.get(7),
+        live_end_ms: row.get(8),
+        end_source: row.get(9),
+        watched: row.get(10),
+        likes: row.get(11),
+        event_count: row.get(12),
     }))
 }
 
@@ -195,7 +248,8 @@ pub async fn list_sessions(
     let rows = db
         .query(
             "SELECT s.session_id, s.streamer_uid, s.room_id, s.streamer_name, s.title,
-                    s.live_start_ms, s.observed_until_ms,
+                    s.live_start_ms, s.observed_until_ms, s.ended, s.live_end_ms,
+                    s.end_source, s.watched, s.likes,
                     (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
              FROM ll_sessions s
              WHERE ($1::text IS NULL OR s.streamer_uid = $1 OR s.streamer_name ILIKE '%' || $1 || '%')
@@ -215,7 +269,12 @@ pub async fn list_sessions(
             title: row.get(4),
             live_start_ms: row.get(5),
             observed_until_ms: row.get(6),
-            event_count: row.get(7),
+            ended: row.get(7),
+            live_end_ms: row.get(8),
+            end_source: row.get(9),
+            watched: row.get(10),
+            likes: row.get(11),
+            event_count: row.get(12),
         })
         .collect();
     Ok(Json(SessionListResponse { sessions }))
@@ -235,6 +294,77 @@ pub async fn session_detail(
     Ok(Json(SessionDetailResponse {
         summary,
         event_counts,
+    }))
+}
+
+/// `GET /api/v1/sessions/{id}/online`
+///
+/// 在线人数曲线。B 站的下发数据里没有时间字段，采样点的 `at_ms` 借用同场次
+/// 最近一条服务端事件的时间，所以多节点采集的数据仍落在同一条时间轴上。
+pub async fn session_online(
+    State(state): State<Arc<Archive>>,
+    Path(id): Path<String>,
+) -> Result<Json<OnlineSamplesResponse>, ApiError> {
+    let session_id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found("unknown session"))?;
+    let db = state.connect().await?;
+    if fetch_summary(&db, session_id).await?.is_none() {
+        return Err(ApiError::not_found("unknown session"));
+    }
+    let rows = db
+        .query(
+            "SELECT at_ms, online, high_energy FROM ll_online_samples
+             WHERE session_id=$1 ORDER BY at_ms",
+            &[&session_id],
+        )
+        .await?;
+    let samples = rows
+        .into_iter()
+        .map(|row| OnlineSampleResponse {
+            at_ms: row.get(0),
+            online: row.get(1),
+            high_energy: row.get(2),
+        })
+        .collect();
+    Ok(Json(OnlineSamplesResponse {
+        session_id,
+        samples,
+    }))
+}
+
+/// `GET /api/v1/sessions/{id}/room-changes`
+///
+/// 标题/分区变更记录。没有时间戳：B 站的 `ROOM_CHANGE` 里
+/// `sub_session_key` 的 `sub_time` 是本场开播时间，不是变更时刻。
+pub async fn session_room_changes(
+    State(state): State<Arc<Archive>>,
+    Path(id): Path<String>,
+) -> Result<Json<RoomChangesResponse>, ApiError> {
+    let session_id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found("unknown session"))?;
+    let db = state.connect().await?;
+    if fetch_summary(&db, session_id).await?.is_none() {
+        return Err(ApiError::not_found("unknown session"));
+    }
+    let rows = db
+        .query(
+            "SELECT seq, title, area, parent_area, area_id, parent_area_id
+             FROM ll_room_changes WHERE session_id=$1 ORDER BY seq",
+            &[&session_id],
+        )
+        .await?;
+    let changes = rows
+        .into_iter()
+        .map(|row| RoomChangeResponse {
+            seq: row.get(0),
+            title: row.get(1),
+            area: row.get(2),
+            parent_area: row.get(3),
+            area_id: row.get(4),
+            parent_area_id: row.get(5),
+        })
+        .collect();
+    Ok(Json(RoomChangesResponse {
+        session_id,
+        changes,
     }))
 }
 

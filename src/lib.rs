@@ -72,7 +72,10 @@ impl ApiError {
 }
 
 impl From<tokio_postgres::Error> for ApiError {
-    fn from(_: tokio_postgres::Error) -> Self {
+    fn from(error: tokio_postgres::Error) -> Self {
+        // 数据库错误对外统一 503，但必须留下原始信息，否则线上只能看到
+        // 「archive unavailable」而无从定位。
+        eprintln!("database error: {error}");
         Self::unavailable()
     }
 }
@@ -120,6 +123,7 @@ impl Archive {
         tx.batch_execute(include_str!("schema.sql")).await?;
         // 把旧结构（payload 单列）的事件表迁移到提列结构。幂等，可重复执行。
         tx.batch_execute(include_str!("migrate-events.sql")).await?;
+        tx.batch_execute(include_str!("migrate-summary.sql")).await?;
         tx.commit().await?;
         Ok(state)
     }
@@ -220,7 +224,9 @@ pub fn router(state: Arc<Archive>) -> Router {
     let public = Router::new()
         .route("/api/v1/sessions", get(query::list_sessions))
         .route("/api/v1/sessions/{id}", get(query::session_detail))
-        .route("/api/v1/sessions/{id}/events", get(query::session_events));
+        .route("/api/v1/sessions/{id}/events", get(query::session_events))
+        .route("/api/v1/sessions/{id}/online", get(query::session_online))
+        .route("/api/v1/sessions/{id}/room-changes", get(query::session_room_changes));
     Router::new()
         .route("/health", get(health))
         .merge(public)
