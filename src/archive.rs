@@ -1,21 +1,9 @@
-use crate::{archive_lock, nodes, timeline, ApiError, Archive};
+use crate::{archive_lock, events, nodes, timeline, ApiError, Archive};
 use axum::http::StatusCode;
 use liveloom_contract::{session_id, Batch};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tokio_postgres::Transaction;
 use uuid::Uuid;
-
-async fn mark_dirty(tx: &Transaction<'_>, id: Uuid) -> Result<(), ApiError> {
-    tx.execute(
-        "INSERT INTO ll_dirty_sessions VALUES ($1) ON CONFLICT DO NOTHING",
-        &[&id],
-    )
-    .await?;
-    tx.execute("UPDATE ll_publication SET index_dirty = TRUE", &[])
-        .await?;
-    Ok(())
-}
 
 impl Archive {
     pub(crate) async fn ingest(
@@ -83,13 +71,19 @@ impl Archive {
         ).await?;
 
         // 事件整条存进 jsonb：公开归档就是共享内核的 DanmakuEvent，网页端
-        // 与客户端渲染同一个对象。event_ts_ms 单独成列，供排序使用。
+        // 与客户端渲染同一个对象。事件类型、归类、发送者与时间单独成列，
+        // 供过滤、排序与按用户查询使用。
         let events = batch
             .events
             .iter()
             .map(|event| {
                 Ok(json!({
                     "message_id": event.id,
+                    "event_type": event.event_type,
+                    "category": events::category_of(&event.event_type),
+                    // uid 来自共享内核的 u64，B 站 uid 远小于 i64::MAX。
+                    "uid": event.uid as i64,
+                    "username": event.username,
                     "event_ts_ms": timeline::event_millis(event.timestamp)?,
                     "payload": event,
                 }))
@@ -109,9 +103,10 @@ impl Archive {
             return Err(ApiError::conflict("message_id has conflicting content"));
         }
         tx.execute(
-            "INSERT INTO ll_events (session_id,message_id,event_ts_ms,payload)
-             SELECT $1, message_id, event_ts_ms, payload FROM jsonb_to_recordset($2)
-             AS incoming(message_id text, event_ts_ms bigint, payload jsonb)
+            "INSERT INTO ll_events (session_id,message_id,event_type,category,uid,username,event_ts_ms,payload)
+             SELECT $1, message_id, event_type, category, uid, username, event_ts_ms, payload
+             FROM jsonb_to_recordset($2)
+             AS incoming(message_id text, event_type text, category text, uid bigint, username text, event_ts_ms bigint, payload jsonb)
              ON CONFLICT (session_id,message_id) DO NOTHING",
             &[&id, &events],
         )
@@ -121,7 +116,6 @@ impl Archive {
             &[&batch.batch_id, &id, &digest, &node_id],
         )
         .await?;
-        mark_dirty(&tx, id).await?;
         tx.commit().await?;
         Ok((id, false))
     }
@@ -146,7 +140,6 @@ impl Archive {
             &[&id],
         )
         .await?;
-        mark_dirty(&tx, id).await?;
         tx.commit().await?;
         Ok(())
     }
