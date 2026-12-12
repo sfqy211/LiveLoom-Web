@@ -15,7 +15,7 @@ LiveLoom（万象）的直播文本归档平台。由 Rust 归档服务、Postgr
 
 ```text
 LiveLoom-Web/
-├── src/            Rust 归档服务（HTTP API + 静态归档生成）
+├── src/            Rust 归档服务（HTTP API，数据库为唯一事实来源）
 ├── contract/       上传协议（liveloom-contract，发布到 crates.io）
 ├── web/            React 静态展示站
 ├── deploy/         nginx 配置
@@ -31,13 +31,15 @@ LiveLoom-Web/
 Recorder（独立仓库）
     ↓ POST /api/v1/batches（Unix socket 或 HTTPS）
 归档服务（本仓库 src/）
-    ↓ 写 PostgreSQL，生成 archive/*.json
-静态展示站（本仓库 web/）
-    ↓ 只读 JSON
+    ↓ 写 PostgreSQL
+前端静态站（本仓库 web/）
+    ↓ 经 nginx 反代调用 /api/v1/*
 访客
 ```
 
-前端只读 API 生成的静态 JSON，API 停止后已发布的归档仍然可读。
+**数据库是唯一事实来源。** 归档不写静态 JSON：查询全部走 API，前端是同源静态站，
+`/api/` 由 nginx 反向代理到归档服务。API 不可用时前端拿不到数据，这是刻意的取舍——
+静态文件会把弹幕里的用户信息暴露成公开可下载的资源。
 
 ## 上传协议
 
@@ -147,8 +149,12 @@ Invoke-RestMethod -Method Delete -Uri "$api/nodes/<节点 ID>" -Headers $headers
 | `DELETE /api/v1/nodes/{id}` | 撤销节点上传权限 |
 | `DELETE /api/v1/sessions/{id}` | 撤回归档并阻止旧批次再次发布 |
 | `GET /health` | 服务运行状态 |
-| `archive/index.json` | 场次索引，供静态首页列出主播和场次 |
-| `archive/sessions/{id}.json` | 场次元数据与 `events` |
+| `GET /api/v1/sessions` | 场次列表，支持 `streamer`（名称子串或 UID）、`date`（YYYY-MM-DD，北京时间）、`limit` |
+| `GET /api/v1/sessions/{id}` | 场次元数据 + 各栏目事件计数（chat / gift / activity） |
+| `GET /api/v1/sessions/{id}/events` | 事件列表，支持 `category` 过滤与游标分页（`after=<ts_ms>:<message_id>`） |
+
+公开接口全部只读、无需认证。事件按栏目分组返回，每个栏目单次最多 2000 条；触顶时
+响应带 `truncated: true`。分页用 `(event_ts_ms, message_id)` 游标，不用 OFFSET。
 
 ## 前端
 
