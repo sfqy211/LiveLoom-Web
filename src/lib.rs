@@ -6,7 +6,7 @@ mod timeline;
 
 use anyhow::{ensure, Context};
 use axum::{
-    extract::{rejection::JsonRejection, Path, Request, State},
+    extract::{rejection::JsonRejection, DefaultBodyLimit, Path, Request, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -231,6 +231,9 @@ async fn health(State(state): State<Arc<Archive>>) -> Result<Json<Value>, ApiErr
 pub fn router(state: Arc<Archive>) -> Router {
     let upload = Router::new()
         .route("/api/v1/batches", post(ingest))
+        // axum 默认 body 上限 2MB，一批 512KB 的事件加上 JSON 开销可能逼近它。
+        // 提到 16MB 留足余量，同时仍然是一道防止超大载荷的闸门。
+        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .route_layer(middleware::from_fn(require_node));
     let admin = Router::new()
         .route("/api/v1/sessions/{id}", delete(withdraw))
