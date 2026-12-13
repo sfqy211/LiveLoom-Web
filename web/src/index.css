@@ -1,0 +1,752 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@danmaku-kit/ui/styles.css";
+@import "@fontsource-variable/onest";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ==========================================================================
+   万象台 · 设计系统
+   顺序：调色板 → 语义 token → Tailwind 主题映射 → 基础层 → 内容层材质
+   规则：组件只用语义 token（text-label / bg-material …），不写裸色值。
+   三层材质：
+   - 控制层  .chrome-*。浮在滚动内容之上的顶栏、按钮、输入框、分段控件、弹层。
+             半透明填充 + 背景模糊 + 极淡内描边，不用实时折射。
+   - 内容层  .material。承载正文的卡片，半透明、无背景模糊，长列表不糊也不卡。
+   - 壁纸    .wallpaper。固定的彩色光晕，给控制层提供可透出的底色。
+   ========================================================================== */
+
+/* ---------- 1. 调色板：苹果系统色，明暗成对 ---------- */
+:root {
+  --system-red: oklch(65.4% 0.232 28.7);
+  --system-orange: oklch(76.5% 0.175 62.6);
+  --system-yellow: oklch(86.5% 0.177 90.4);
+  --system-green: oklch(73% 0.194 147.4);
+  --system-mint: oklch(74.8% 0.13 189);
+  --system-teal: oklch(70% 0.111 212.7);
+  --system-cyan: oklch(70.7% 0.133 233.9);
+  --system-blue: oklch(60.3% 0.218 257.4);
+  --system-indigo: oklch(52.9% 0.191 278.3);
+  --system-purple: oklch(61.5% 0.213 312.4);
+  --system-pink: oklch(65% 0.238 17.9);
+  --system-brown: oklch(63.2% 0.064 72.8);
+}
+.dark {
+  --system-red: oklch(66.3% 0.224 28.3);
+  --system-orange: oklch(78.2% 0.171 67.2);
+  --system-yellow: oklch(88.5% 0.181 94.8);
+  --system-green: oklch(75.6% 0.208 147);
+  --system-mint: oklch(85.1% 0.114 198);
+  --system-teal: oklch(77.1% 0.118 212);
+  --system-cyan: oklch(81.7% 0.119 227.7);
+  --system-blue: oklch(62.4% 0.206 255.5);
+  --system-indigo: oklch(55.6% 0.203 278.1);
+  --system-purple: oklch(65.6% 0.227 312.4);
+  --system-pink: oklch(65.8% 0.232 16);
+  --system-brown: oklch(66.5% 0.064 73);
+}
+
+/* ---------- 2. 语义 token：按用途命名，全部满足 WCAG AA（正文 ≥ 4.5:1） ----------
+   苹果系统蓝 #007AFF 配白字只有 4.0:1，所以拆成三个：
+   --tint 文字与图标、--tint-fill 填充按钮、--system-blue 图表与装饰。
+   苹果的次级 / 三级标签灰在白底上只有 4.6:1 和 3.3:1，三级的不达标，
+   所以这里整体压深一档：三级文字在白底、材质卡片和页面底色上都不低于 4.5:1。 */
+:root {
+  --background: oklch(96.3% 0.007 286.3);
+  --label: oklch(22.7% 0.004 286.1);
+  --label-secondary: oklch(46% 0.006 286.2);
+  /* 在填充色（--fill / --fill-strong）上只有 4.0:1 和 3.3:1：放在填充色上的文字用 secondary */
+  --label-tertiary: oklch(54% 0.007 286.2);
+  --label-disabled: oklch(83.1% 0.007 286.2);
+  --card: oklch(100% 0 0);
+  --fill: oklch(92.3% 0.007 286.3);
+  --fill-strong: oklch(86.2% 0.007 286.3);
+  --separator: oklch(0% 0 0 / 0.08);
+  --row-hover: oklch(0% 0 0 / 0.045);
+  --row-active: oklch(0% 0 0 / 0.08);
+  --tint: oklch(52.2% 0.177 255.8);
+  --tint-fill: oklch(56.3% 0.193 256.2);
+  --tint-foreground: oklch(100% 0 0);
+  --success: oklch(52.5% 0.14 147.9);
+  --danger: oklch(55.3% 0.225 27.3);
+  /* 语义色的不透明填充变体：配白色文字，明暗两个模式通用。 */
+  --danger-fill: oklch(55.3% 0.225 27.3);
+  --warning: oklch(55.2% 0.192 35.3);
+  --border: oklch(0% 0 0 / 0.08);
+  --input: oklch(0% 0 0 / 0.12);
+  --ring: var(--tint);
+
+  /* 内容层材质 */
+  --material-fill: oklch(100% 0 0 / 0.74);
+  --material-fill-raised: oklch(100% 0 0 / 0.92);
+  --material-hairline: oklch(0% 0 0 / 0.05);
+  --material-rim: oklch(100% 0 0 / 0.9);
+  --material-inset: oklch(0% 0 0 / 0.035);
+
+  /* 共享弹幕组件的配色：跟随本系统的文字层级 */
+  --danmaku-text-light: var(--label);
+  --danmaku-entry-text-light: var(--label-secondary);
+  --danmaku-muted-light: var(--label-tertiary);
+  --danmaku-count-light: var(--label-secondary);
+  --danmaku-menu-bg-light: oklch(100% 0 0 / 0.92);
+  --danmaku-menu-text-light: var(--label);
+  --danmaku-menu-border-light: var(--border);
+  --danmaku-menu-hover-light: var(--row-hover);
+}
+.dark {
+  --background: oklch(22% 0.008 285.7);
+  --label: oklch(96.3% 0.007 286.3);
+  --label-secondary: oklch(75.2% 0.006 286.3);
+  --label-tertiary: oklch(68.1% 0.007 286.2);
+  /* 禁用态不要求正文对比度，但压在深色玻璃栏上要比 40% 再亮一点才看得见「这里有个按钮」 */
+  --label-disabled: oklch(55% 0.004 286.3);
+  --card: oklch(29.4% 0.004 286.2);
+  --fill: oklch(34.9% 0.003 286.2);
+  --fill-strong: oklch(40.2% 0.003 286.3);
+  --separator: oklch(100% 0 0 / 0.1);
+  --row-hover: oklch(100% 0 0 / 0.06);
+  --row-active: oklch(100% 0 0 / 0.1);
+  --tint: oklch(70% 0.16 251.8);
+  /* 深色下的语义色要更亮：在页面底色、卡片、较亮的玻璃上都不低于 4.5:1。 */
+  --success: oklch(75.6% 0.208 147);
+  --danger: oklch(73.5% 0.15 27);
+  --warning: oklch(78.2% 0.171 67.2);
+  --border: oklch(100% 0 0 / 0.1);
+  --input: oklch(100% 0 0 / 0.16);
+
+  --material-fill: oklch(29.4% 0.004 286.2 / 0.66);
+  --material-fill-raised: oklch(31% 0.006 286.2 / 0.9);
+  --material-hairline: oklch(100% 0 0 / 0.08);
+  --material-rim: oklch(100% 0 0 / 0.08);
+  --material-inset: oklch(0% 0 0 / 0.22);
+
+  --danmaku-menu-bg-dark: oklch(26% 0.012 286 / 0.96);
+  --danmaku-menu-border-dark: var(--border);
+  --danmaku-menu-hover-dark: var(--row-hover);
+  /* 正文的暗色配色：kit 自带纯白和一组偏暗的灰，纯白违反「文字不用纯白」，
+     暗灰在深色材质上也不到 4.5:1，所以接到本系统的文字层级上。 */
+  --danmaku-text-dark: var(--label);
+  --danmaku-entry-text-dark: var(--label-secondary);
+  --danmaku-muted-dark: var(--label-tertiary);
+  --danmaku-count-dark: var(--label-secondary);
+  --danmaku-focus-ring: var(--ring);
+}
+
+/* ---------- 2a. 共享弹幕组件的可读性修正 ----------
+   kit 的画面是为桌面悬浮窗调的：勋章编号 11px，白字压在 B 站下发的分档色上，
+   实测紫 / 蓝 / 绿 / 浅蓝四档只有 1.87–3.22:1，全部不达标。价格胶囊 0.79em ≈ 12px 也偏小。
+   归档是长文阅读，两处都要抬高，明暗各用一套办法：
+   - 浅色：勋章文字改用近黑的正文色，四档底色上是 5.28–9.12:1；底色不动，
+     因为颜色本身是等级信息。
+   - 深色：底色是浅的，近黑字会和深色材质一起糊掉，所以反过来——把分档底压暗到 55%，
+     白字压在上面是 6.4–8.2:1，色相不变，仍然看得出是哪一档。
+   - 价格胶囊只抬字号，底色与文字色仍由 kit 的 --dm-chip-* 决定。 */
+/* 粉丝牌：一套样式，明暗通用。
+   底色是 B 站下发的等级分档色（点亮）或中性灰（未点亮），本身就是信息，不去改它；
+   统一乘 0.62 压暗一档，白字压在任何一档上都够读（5.9–9.5:1），也不必为明暗各写一套。 */
+.danmaku-medal-badge {
+  color: #fff !important;
+  filter: brightness(0.62);
+}
+.danmaku-medal-badge .danmaku-medal-level {
+  color: inherit;
+}
+.danmaku-price-chip {
+  /* 0.79em ≈ 12px 在 15px 正文上偏小；抬到 0.88em（≈ 13px） */
+  font-size: 0.88em;
+}
+
+/* ---------- 2b. 控制层：顶栏、按钮、输入框、分段控件 ----------
+   控制层只有两种材质：玻璃栏和栏内的实心药丸。不做实时折射——那需要一张烘焙的背景位移图，
+   在深色下极容易变成一圈发亮的白边，屏上有七八个玻璃面时还会拖慢滚动。
+   这里用「半透明填充 + 背景模糊 + 极淡内描边」达到同样的层次，一层 CSS 就够，没有运行时开销。
+   浅色下亮边是必要的层次；深色下把内描边压到 4%，避免反光。 */
+:root {
+  --chrome-fill: oklch(100% 0 0 / 0.62);
+  --chrome-fill-pressed: oklch(100% 0 0 / 0.88);
+  --chrome-edge: oklch(100% 0 0 / 0.7);
+  --chrome-hairline: oklch(0% 0 0 / 0.07);
+  --chrome-blur: 24px;
+  --chrome-shadow: 0 1px 2px oklch(40% 0.04 260 / 0.06), 0 10px 28px -14px oklch(40% 0.06 260 / 0.22);
+}
+.dark {
+  --chrome-fill: oklch(24% 0.006 286 / 0.52);
+  --chrome-fill-pressed: oklch(32% 0.008 286 / 0.62);
+  --chrome-edge: oklch(100% 0 0 / 0.04);
+  --chrome-hairline: oklch(100% 0 0 / 0.04);
+  --chrome-shadow: 0 1px 2px oklch(0% 0 0 / 0.35), 0 10px 28px -14px oklch(0% 0 0 / 0.55);
+}
+
+/* 玻璃面：栏、卡片。::before 负责填充和模糊，内容在它之上。 */
+.chrome-surface {
+  position: relative;
+  isolation: isolate;
+  box-shadow:
+    inset 0 0 0 0.5px var(--chrome-edge),
+    var(--chrome-shadow);
+}
+.chrome-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background-color: var(--chrome-fill);
+  -webkit-backdrop-filter: blur(var(--chrome-blur)) saturate(1.6);
+  backdrop-filter: blur(var(--chrome-blur)) saturate(1.6);
+  transition: background-color var(--duration-state) var(--ease-out-quart);
+}
+/* 顶栏固定在内容之上，糊化要更重一点，滚过的文字才不会透出来 */
+.chrome-surface--bar {
+  --chrome-blur: 30px;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --chrome-fill: oklch(100% 0 0 / 0.94);
+  }
+  .dark {
+    --chrome-fill: oklch(24% 0.006 286 / 0.94);
+  }
+}
+
+/* 栏内的控件：实心药丸。高度 36 / 44 / 52，md 是默认的 44（触控目标）。 */
+.chrome-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background-color: var(--chrome-pill, transparent);
+  color: var(--chrome-button-fg, var(--label));
+  font-family: inherit;
+  font-size: var(--text-subhead);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--duration-state) var(--ease-out-quart),
+    scale var(--duration-press) var(--ease-out-quart);
+}
+.chrome-button[data-size="sm"] {
+  height: 36px;
+  min-width: 36px;
+  padding: 0 12px;
+  font-size: var(--text-footnote);
+}
+.chrome-button[data-size="lg"] {
+  height: 52px;
+  padding: 0 20px;
+  font-size: var(--text-body);
+}
+.chrome-button[data-icon-only] {
+  width: 44px;
+  padding: 0;
+}
+.chrome-button[data-icon-only][data-size="sm"] {
+  width: 36px;
+}
+.chrome-button[data-icon-only][data-size="lg"] {
+  width: 52px;
+}
+.chrome-button:disabled {
+  cursor: default;
+  color: var(--label-disabled);
+}
+.chrome-button:not(:disabled):active {
+  scale: 0.96;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chrome-button:not(:disabled):hover {
+    background-color: color-mix(in oklab, var(--chrome-pill, var(--label)) 8%, transparent);
+  }
+}
+.chrome-button__icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+.chrome-button__icon > svg {
+  width: 100%;
+  height: 100%;
+}
+.chrome-button[data-size="lg"] .chrome-button__icon {
+  width: 22px;
+  height: 22px;
+}
+
+/* 有底的药丸（日期、清除这类栏内控件） */
+.chrome-button--filled {
+  --chrome-pill: var(--fill);
+}
+.dark .chrome-button--filled {
+  --chrome-pill: oklch(100% 0 0 / 0.06);
+}
+/* 主操作：不透明强调色 + 白字 */
+.chrome-button--primary {
+  --chrome-pill: var(--tint-fill);
+  --chrome-button-fg: var(--tint-foreground);
+}
+.chrome-button--primary:not(:disabled):hover {
+  background-color: color-mix(in oklab, var(--tint-fill) 88%, var(--label));
+}
+/* 栏内的文字项（站名、返回）：平时无底，悬停和按下才浮出一层 */
+.chrome-button--bare {
+  --chrome-pill: transparent;
+  padding: 0 10px;
+}
+.chrome-button--bare:not(:disabled):hover {
+  background-color: var(--row-hover);
+}
+.chrome-button--bare:not(:disabled):active {
+  background-color: var(--row-active);
+}
+
+/* 搜索输入框：药丸形状，聚焦时描边变成强调色 */
+.chrome-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  min-width: 0;
+  padding: 0 10px 0 14px;
+  border-radius: 999px;
+  background-color: var(--chrome-field, var(--fill));
+  box-shadow: inset 0 0 0 1px var(--chrome-hairline);
+  transition: box-shadow var(--duration-state) var(--ease-out-quart);
+}
+/* 深色下用比栏更暗的内凹填充：栏本身是 24% 的中性深灰，6% 白叠上去会变亮，
+   看起来像一块发白的膏药。压到比栏暗一档，层级才和浅色一致（浅色下输入框也比栏暗）。 */
+.dark .chrome-input {
+  --chrome-field: oklch(0% 0 0 / 0.28);
+}
+.chrome-input:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--tint);
+}
+.chrome-input__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--label-secondary);
+}
+.chrome-input__icon > svg {
+  width: 100%;
+  height: 100%;
+}
+.chrome-input input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  /* ≥ 16px：iOS Safari 聚焦小于 16px 的输入框时会自动放大页面 */
+  font-size: var(--text-body);
+}
+.chrome-input input::placeholder {
+  color: var(--label-secondary);
+}
+.chrome-input input::-webkit-search-cancel-button,
+.chrome-input input::-webkit-search-decoration {
+  -webkit-appearance: none;
+}
+.chrome-input__clear {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--label-secondary);
+  cursor: pointer;
+}
+.chrome-input__clear:hover {
+  background-color: var(--row-hover);
+  color: var(--label);
+}
+.chrome-input__clear > svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* 分段控件：一条药丸轨道，选中的那格浮起一块实心滑块。
+   滑块用 transform 位移，切换时滑动而不是跳变；减弱动态效果时直接到位。 */
+.chrome-segmented {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: 4px;
+  border-radius: 999px;
+  background-color: var(--chrome-field, var(--fill));
+  box-shadow: inset 0 0 0 1px var(--chrome-hairline);
+}
+.dark .chrome-segmented {
+  --chrome-field: oklch(100% 0 0 / 0.06);
+}
+.chrome-segmented[data-size="sm"] {
+  padding: 3px;
+}
+.chrome-segmented__thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  z-index: 0;
+  width: calc((100% - 8px) / var(--segmented-count));
+  border-radius: 999px;
+  background-color: var(--card);
+  box-shadow:
+    0 1px 2px oklch(0% 0 0 / 0.12),
+    0 0 0 0.5px oklch(0% 0 0 / 0.04);
+  transform: translateX(calc(100% * var(--segmented-index)));
+  transition: transform var(--duration-enter) var(--ease-out-quart);
+  pointer-events: none;
+}
+.dark .chrome-segmented__thumb {
+  background-color: oklch(100% 0 0 / 0.12);
+  box-shadow: 0 1px 2px oklch(0% 0 0 / 0.3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chrome-segmented__thumb {
+    transition: none;
+  }
+}
+.chrome-segmented__item {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  min-width: 0;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--label-secondary);
+  font: inherit;
+  font-size: var(--text-subhead);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-state) var(--ease-out-quart);
+}
+.chrome-segmented[data-size="sm"] .chrome-segmented__item {
+  height: 30px;
+  padding: 0 12px;
+  font-size: var(--text-footnote);
+}
+.chrome-segmented__item[aria-selected="true"] {
+  color: var(--label);
+  font-weight: 600;
+}
+.chrome-segmented__item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* ---------- 3. Tailwind 主题映射 ---------- */
+@theme {
+  /* 字体：苹果设备上是系统 SF；其他平台用自托管的 Onest 顶替拉丁字形，中文走系统字体。 */
+  --font-sans:
+    "Onest Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Segoe UI",
+    sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-heading: var(--font-sans);
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 字号阶梯：7 档，约 1.2–1.3 倍率。中英混排不用负字距，负字距只给拉丁大标题。 */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1.45;
+  --text-caption--letter-spacing: 0.012em;
+  --text-footnote: 0.8125rem;
+  --text-footnote--line-height: 1.5;
+  --text-footnote--letter-spacing: 0.01em;
+  --text-subhead: 0.9375rem;
+  --text-subhead--line-height: 1.5;
+  --text-body: 1.0625rem;
+  --text-body--line-height: 1.55;
+  --text-title-3: 1.3125rem;
+  --text-title-3--line-height: 1.3;
+  --text-title-3--font-weight: 600;
+  --text-title-2: 1.625rem;
+  --text-title-2--line-height: 1.25;
+  --text-title-2--font-weight: 600;
+  --text-large-title: 2.125rem;
+  --text-large-title--line-height: 1.18;
+  --text-large-title--font-weight: 700;
+
+  /* Tailwind 默认字号名对齐到同一阶梯：shadcn 组件内部的 text-sm 等不会引入额外字号。 */
+  --text-xs: var(--text-footnote);
+  --text-xs--line-height: 1.5;
+  --text-sm: var(--text-subhead);
+  --text-sm--line-height: 1.5;
+  --text-base: var(--text-body);
+  --text-base--line-height: 1.55;
+  --text-lg: var(--text-title-3);
+  --text-lg--line-height: 1.3;
+  --text-xl: var(--text-title-2);
+  --text-xl--line-height: 1.25;
+
+  --radius: 1.25rem;
+
+  /* 动效：按压即时反馈、状态确认、浮层进入、跨屏过渡 */
+  --duration-press: 80ms;
+  --duration-state: 150ms;
+  --duration-enter: 250ms;
+  --duration-transition: 400ms;
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --default-transition-duration: var(--duration-state);
+  --default-transition-timing-function: var(--ease-out-quart);
+
+  --shadow-float: 0 1px 2px oklch(40% 0.04 260 / 0.08), 0 12px 32px -12px oklch(40% 0.06 260 / 0.28);
+  --shadow-card: 0 1px 2px oklch(40% 0.04 260 / 0.05), 0 8px 24px -16px oklch(40% 0.04 260 / 0.18);
+  --shadow-popover: 0 2px 6px oklch(40% 0.04 260 / 0.1), 0 24px 48px -16px oklch(40% 0.06 260 / 0.35);
+}
+.dark {
+  --shadow-float: 0 1px 2px oklch(0% 0 0 / 0.4), 0 12px 32px -12px oklch(0% 0 0 / 0.6);
+  --shadow-card: 0 1px 2px oklch(0% 0 0 / 0.3), 0 8px 24px -16px oklch(0% 0 0 / 0.5);
+  --shadow-popover: 0 2px 6px oklch(0% 0 0 / 0.4), 0 24px 48px -16px oklch(0% 0 0 / 0.7);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--label);
+  --color-label: var(--label);
+  --color-label-secondary: var(--label-secondary);
+  --color-label-tertiary: var(--label-tertiary);
+  --color-label-disabled: var(--label-disabled);
+  --color-card: var(--card);
+  --color-card-foreground: var(--label);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--label);
+  --color-primary: var(--tint);
+  --color-primary-fill: var(--tint-fill);
+  --color-primary-foreground: var(--tint-foreground);
+  --color-secondary: var(--fill);
+  --color-secondary-foreground: var(--label);
+  --color-muted: var(--fill);
+  --color-muted-foreground: var(--label-secondary);
+  --color-accent: var(--row-hover);
+  --color-accent-foreground: var(--label);
+  --color-destructive: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-separator: var(--separator);
+  --color-fill: var(--fill);
+  --color-fill-strong: var(--fill-strong);
+  --color-row-hover: var(--row-hover);
+  --color-row-active: var(--row-active);
+  /* 语义色的短别名：primary / destructive 之外，页面里直接写 text-tint、text-danger。 */
+  --color-tint: var(--tint);
+  --color-danger: var(--danger);
+  --color-material: var(--material-fill);
+  --color-material-raised: var(--material-fill-raised);
+  --color-system-red: var(--system-red);
+  --color-system-orange: var(--system-orange);
+  --color-system-yellow: var(--system-yellow);
+  --color-system-green: var(--system-green);
+  --color-system-mint: var(--system-mint);
+  --color-system-teal: var(--system-teal);
+  --color-system-cyan: var(--system-cyan);
+  --color-system-blue: var(--system-blue);
+  --color-system-indigo: var(--system-indigo);
+  --color-system-purple: var(--system-purple);
+  --color-system-pink: var(--system-pink);
+  --color-system-brown: var(--system-brown);
+  --color-chart-1: var(--system-blue);
+  --color-chart-2: var(--system-teal);
+  --color-chart-3: var(--system-indigo);
+  --color-chart-4: var(--system-pink);
+  --color-chart-5: var(--system-orange);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  --shadow-float: var(--shadow-float);
+  --shadow-card: var(--shadow-card);
+  --shadow-popover: var(--shadow-popover);
+}
+
+/* ---------- 4. 基础层 ---------- */
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    margin: 0;
+    min-height: 100svh;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-heading);
+    text-wrap: balance;
+  }
+
+  /* 键盘焦点：2px 实线、对比度 ≥ 3:1（WCAG 2.4.13 的外观要求）。 */
+  :where(:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--tint) 24%, transparent);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--label) 22%, transparent) transparent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* ---------- 5. 内容层材质 ---------- */
+@layer components {
+  /* 磨砂材质：内容层。半透明、无背景模糊，正文在它上面始终清晰。 */
+  .material {
+    background-color: var(--material-fill);
+    box-shadow:
+      inset 0 0 0 1px var(--material-hairline),
+      inset 0 1px 0 var(--material-rim),
+      var(--shadow-card);
+  }
+
+  .material-raised {
+    background-color: var(--material-fill-raised);
+  }
+
+  /* 材质内部的凹槽：时间线列表、输入区、代码块 */
+  .material-inset {
+    background-color: var(--material-inset);
+    box-shadow: inset 0 0 0 1px var(--material-hairline);
+  }
+
+  /* 用户要求降低透明度时，内容层改成不透明（玻璃组件库自己对这一项也有处理） */
+  @media (prefers-reduced-transparency: reduce) {
+    .material,
+    .material-raised {
+      background-color: var(--card);
+    }
+  }
+
+  .ui-label {
+    font-weight: 500;
+    letter-spacing: 0.02em;
+  }
+
+  .eyebrow {
+    font-size: var(--text-caption);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--label-secondary);
+  }
+}
+
+/* ---------- 6. 壁纸：给玻璃提供可以折射的光色 ----------
+   它自己不动，只随滚动做很轻的视差（位移由 Wallpaper 组件写进 --scroll）。
+   「减弱动态效果」时不做视差。 */
+:root {
+  --wallpaper-a: color-mix(in oklab, var(--system-blue) 26%, transparent);
+  --wallpaper-b: color-mix(in oklab, var(--system-teal) 22%, transparent);
+  --wallpaper-c: color-mix(in oklab, var(--system-purple) 18%, transparent);
+  --wallpaper-d: color-mix(in oklab, var(--system-orange) 16%, transparent);
+}
+.dark {
+  --wallpaper-a: color-mix(in oklab, var(--system-blue) 34%, transparent);
+  --wallpaper-b: color-mix(in oklab, var(--system-teal) 26%, transparent);
+  --wallpaper-c: color-mix(in oklab, var(--system-purple) 28%, transparent);
+  --wallpaper-d: color-mix(in oklab, var(--system-orange) 18%, transparent);
+}
+
+.wallpaper {
+  position: fixed;
+  /* 底部多留一段，视差把壁纸往上推时才不会露出底色 */
+  inset: 0 0 -20rem;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--background);
+  background-image:
+    radial-gradient(64rem 48rem at 8% -4%, var(--wallpaper-a), transparent 72%),
+    radial-gradient(56rem 44rem at 96% 4%, var(--wallpaper-b), transparent 70%),
+    radial-gradient(60rem 52rem at 82% 92%, var(--wallpaper-c), transparent 72%),
+    radial-gradient(52rem 44rem at 4% 78%, var(--wallpaper-d), transparent 70%);
+  /* 位移上限 12rem，比底部预留的 20rem 小，任何时候都不会露出底色。
+     写成 -1 * min(...) 而不是 min(负数, 负数)：后者在部分引擎里单位换算会算错，
+     位移会一路涨到几千像素，滚过长页面时把壁纸推出视口。 */
+  transform: translate3d(0, calc(-1 * min(var(--scroll, 0) * 0.08px, 12rem)), 0);
+}
+
+/* 一层很淡的颗粒，打散大面积渐变的色带。 */
+.wallpaper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.6 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.05;
+}
+.dark .wallpaper::after {
+  filter: invert(1);
+  opacity: 0.045;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wallpaper {
+    transform: none;
+  }
+}

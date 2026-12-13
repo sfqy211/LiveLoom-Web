@@ -2,12 +2,33 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f8f7f2" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="万象台：B 站直播的公开文字归档，按主播和开播日期回看弹幕、礼物与在线人数。" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f2f7" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1013" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>直播归档 · 万象台</title>
+    <script>
+      // 在首帧绘制前套用已保存的主题，避免深色模式下先闪一下浅色。
+      // 玻璃组件库靠 <html data-theme> 强制主题；没有保存过选择时不设，让它跟随系统。
+      (function () {
+        try {
+          var stored = localStorage.getItem("liveloom-theme");
+          var dark = stored
+            ? stored === "dark"
+            : window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (stored) document.documentElement.setAttribute("data-theme", stored);
+          if (dark) document.documentElement.classList.add("dark");
+          document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        } catch (error) {
+          /* 隐私模式下 localStorage 不可用：跟随系统即可 */
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="./src/main.tsx"></script>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
