@@ -1,8 +1,8 @@
 # LiveLoom Web / 万象台
 
 B 站直播的公开文字归档。Rust 归档服务 + PostgreSQL + React 静态站，录制端是独立仓库
-[LiveLoom Recorder](https://github.com/sfqy211/LiveLoom-Recorder)。访客按主播和北京时间找场次，
-顺着时间线读当时的弹幕。
+[LiveLoom Recorder](https://github.com/sfqy211/LiveLoom-Recorder)。访客先从首页搜主播（名字 / UID / 直播间号），
+在名录里看他的场次，再顺着时间线读当时的弹幕。
 
 - 文档站：<https://sfqy211.github.io/LiveLoom-Docs/>
 - 产品需求：[REQUIREMENTS.md](REQUIREMENTS.md)
@@ -16,6 +16,8 @@ B 站直播的公开文字归档。Rust 归档服务 + PostgreSQL + React 静态
 ```text
 LiveLoom-Web/
 ├── src/            Rust 归档服务（axum + sqlx，数据库为唯一事实来源）
+│                   profiles.rs 维护主播的「所属社团 / 分区」
+│                   auth.rs 管理员密码登录与会话（HttpOnly cookie）
 ├── contract/       上传协议（liveloom-contract，发布到 crates.io）
 ├── tests/          服务端集成测试（默认 ignore，需一次性 Postgres）
 ├── deploy/         nginx 配置（静态站 + /api 反代 + SPA 路径回退）
@@ -29,19 +31,26 @@ LiveLoom-Web/
         ├── index.css              设计系统：调色板 → 语义 token → 材质
         ├── routes/                文件路由
         │   ├── __root.tsx         外壳：文档头、壁纸、main、页脚、404、错误页
-        │   ├── index.tsx          目录页接线（URL ↔ 筛选）
-        │   ├── sessions.$sessionId.tsx   详情页接线（?category=）
+        │   ├── index.tsx          首页：全站统计 + 边打边搜（选中候选直接进主播详情）
+        │   ├── streamers.tsx      主播名录接线（?q= 搜索；命中唯一一位时跳详情）
+        │   ├── streamers_.$uid.tsx      主播详情接线（?range= / ?day= / ?page=）
+        │   ├── admin.tsx          管理面板（登录 / 主播归属 / 场次撤回）
+        │   ├── sessions_.$sessionId.tsx  场次详情接线（?category=）
         │   └── showcase.tsx       开发用组件总览（不进生产包）
         ├── components/
         │   ├── ui/                无头交互组件（Radix + shadcn）
         │   ├── danmaku/           一条事件的渲染：图片防盗链、财富等级、外链
-        │   ├── directory/         目录页：按日期分组、行、状态文案
+        │   ├── overview/          首页：统计卡、24 小时热度图、搜索
+        │   ├── streamers/         主播名录与详情：活跃度点阵、时间段筛选、场次卡片
+        │   ├── admin/            管理面板：登录、主播归属维护、场次撤回/恢复
         │   ├── session/           详情页：头部、数据条、在线图、分区变更
         │   ├── session/timeline/  窗口级虚拟滚动、日期分隔、系统事件标记
         │   └── wallpaper.tsx      背景光晕（静态，随滚动做轻微视差）
         ├── lib/
         │   ├── api/               数据层：zod 校验、错误映射、TanStack Query hooks
         │   ├── format.ts          北京时间、数量、时长、日期标签
+        │   ├── nav.ts             主导航项
+        │   ├── search-params.ts   URL 上 search 参数的纯字符串读写
         │   └── theme.ts           明暗主题
         └── test/                  测试垫片与 MSW 假响应
 ```
@@ -88,7 +97,19 @@ npm run lint
 - **时间是北京时间。** 场次按 `live_start_ms` 的北京日期分组，前端展示一律固定时区，
   与访客所在时区无关。
 - **事件是 Unix 秒。** 毫秒只出现在传输层的开播锚点与内部排序。
-- **路径路由。** 页面是 `/`、`/sessions/{id}`；nginx 必须把未知路径回退到 `index.html`。
+- **路径路由。** 页面是 `/`、`/streamers`、`/streamers/{uid}`、`/sessions/{id}`、`/admin`；
+  nginx 必须把未知路径回退到 `index.html`。
+- **公开站点只读。** 所有维护动作都在 `/admin`，需要管理员登录。前端不保存任何凭据。
+- **公开导航只有首页和主播名录。** 场次不单列：每场直播属于某位主播，从主播详情的
+  时间段筛选里进去。首页搜索是边打边搜，选中候选直接进主播详情。
+- **管理员认证是会话 cookie，不是前端令牌。** 密码来自 `LIVELOOM_ADMIN_TOKEN` 环境变量，
+  `POST /api/v1/admin/login` 换一个 HttpOnly + SameSite=Strict 的会话（服务端只存 SHA-256，
+  12 小时过期，进程重启即失效）。千万不要再把管理令牌注入前端构建——那等于发给每个访客。
+- **主播归属是「人」的属性**（`ll_streamer_profiles`）：社团 `org` 与分区 `division` 各自独立，
+  `org` 为空就是「未分类」，未分类也允许有分区。写入口
+  `PUT /api/v1/admin/streamers/{uid}/profile`（需管理员会话）。
+- **撤回是软删**（`ll_sessions.withdrawn_at_ms`）：公开查询全部过滤已撤回的场次，
+  管理端仍然看得见并能恢复；`ll_withdrawals` 仍然是「这一场不许再上传」的墓碑。
 - **共享包走 npm。** `@danmaku-kit/ui` 发布在 npm 上，直接装；改共享包时在
   [DanmakuKit](https://github.com/sfqy211/DanmakuKit) 里改、升版本、发布，再在 `web/` 下升级依赖。
   不要再用本地 tgz 或 `file:` 依赖。
