@@ -8,59 +8,6 @@ import { formatArchiveDay } from "@danmaku-kit/ui/display"
 import { Classification } from "./Classification"
 import { streamerName } from "./presenters"
 
-export interface StreamerAvatarProps {
-  streamer: Pick<StreamerSummary, "streamer_uid" | "streamer_name" | "avatar_url">
-  /** 尺寸档：详情页用 md，小角落用 sm。 */
-  size?: "sm" | "md"
-  className?: string
-}
-
-/** 名字的首字：中文取第一个字，拉丁取首字母（大写）。 */
-function initial(name: string): string {
-  const trimmed = name.trim()
-  if (!trimmed) return "?"
-  const first = Array.from(trimmed)[0] ?? "?"
-  return /[a-z]/i.test(first) ? first.toUpperCase() : first
-}
-
-/**
- * 主播头像。归档里的头像是从 B 站房间信息抓来的外链：
- * 可能缺失、也可能失效，缺失或失败时退回首字方块。
- */
-export function StreamerAvatar({ streamer, size = "md", className }: StreamerAvatarProps) {
-  const [failed, setFailed] = useState(false)
-  const box = size === "sm" ? "size-9 rounded-lg text-footnote" : "size-12 rounded-xl text-body"
-  const name = streamerName(streamer as StreamerSummary)
-
-  if (streamer.avatar_url && !failed) {
-    return (
-      <img
-        src={streamer.avatar_url}
-        alt=""
-        aria-hidden="true"
-        loading="lazy"
-        decoding="async"
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className={cn("shrink-0 object-cover", box, className)}
-      />
-    )
-  }
-
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "grid shrink-0 place-items-center bg-fill/70 font-medium text-label-secondary",
-        box,
-        className,
-      )}
-    >
-      {initial(name)}
-    </span>
-  )
-}
-
 /**
  * 卡片上的两种时间：
  * - 在播：从服务端给的「已播毫秒」起跳，每 30 秒本地加一次；

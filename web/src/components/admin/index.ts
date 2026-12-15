@@ -1,2 +1,2 @@
-export { AdminLogin, type AdminLoginProps } from "./AdminLogin"
-export { AdminDashboard, type AdminDashboardProps } from "./AdminDashboard"
+export { AdminLogin } from "./AdminLogin"
+export { AdminDashboard } from "./AdminDashboard"

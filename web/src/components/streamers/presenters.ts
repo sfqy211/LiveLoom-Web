@@ -2,8 +2,7 @@
  * 主播名录的展示规则：搜索结果怎么归类、场次怎么读、各种状态的文案。
  * 全部是纯函数，组件只负责把它们画出来。
  */
-import { ApiError, STREAMER_LIST_LIMIT, type StreamerSummary } from "@/lib/api"
-import { formatCount, formatDay, formatDayLabel } from "@/lib/format"
+import { ApiError, type StreamerSummary } from "@/lib/api"
 
 /** 搜索词的形态：去掉首尾空白，空串表示「不筛选」。 */
 export function normalizeQuery(value: string): string | undefined {
@@ -25,32 +24,6 @@ export function classifyQuery(query: string | undefined): QueryKind {
 /** 名录里的一位主播该显示什么名字：空名字给一个占位，不出现空白行。 */
 export function streamerName(streamer: StreamerSummary): string {
   return streamer.streamer_name.trim() || `UID ${streamer.streamer_uid}`
-}
-
-/** 最近一场的标题，空标题给占位。 */
-export function lastTitle(streamer: StreamerSummary): string {
-  return streamer.title.trim() || "未填写标题的直播"
-}
-
-/** 一位主播的累计数据，按「多少场 · 多少条事件」的顺序写。 */
-export function streamerMetrics(streamer: StreamerSummary): string[] {
-  return [
-    `${formatCount(streamer.session_count)} 场`,
-    `${formatCount(streamer.event_count)} 条事件`,
-    `最近 ${formatDayLabel(formatDay(streamer.last_live_start_ms))}`,
-  ]
-}
-
-export function isAtStreamerLimit(streamers: readonly StreamerSummary[]): boolean {
-  return streamers.length >= STREAMER_LIST_LIMIT
-}
-
-/** 搜到一个人时说明「按什么认出来的」，让访客知道 UID、房间号也能用。 */
-export function describeMatchedQuery(query: string | undefined): string | undefined {
-  const kind = classifyQuery(query)
-  if (kind === "numeric") return "按 UID 或直播间号匹配"
-  if (kind === "name") return "按主播名匹配"
-  return undefined
 }
 
 export function describeStreamerEmpty(query: string | undefined): string {

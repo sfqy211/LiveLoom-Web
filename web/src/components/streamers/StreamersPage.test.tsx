@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
 import { STREAMERS, streamerProfileFixture, taxonomyFixture } from "@/test/fixtures/api-overview"
 import { sessions } from "@/test/fixtures/api-sessions"
-import { classifyQuery, describeStreamerEmpty, streamerMetrics } from "./presenters"
+import { classifyQuery, describeStreamerEmpty } from "./presenters"
 import { groupStreamers } from "./groups"
 import type { StreamerSummary } from "@/lib/api"
 import { parseSearch, stringifySearch } from "@/lib/search-params"
@@ -98,15 +98,6 @@ describe("classifyQuery", () => {
     expect(classifyQuery("夜航星233")).toBe("name")
     expect(classifyQuery(undefined)).toBe("empty")
     expect(classifyQuery("   ")).toBe("empty")
-  })
-})
-
-describe("streamerMetrics", () => {
-  it("按场次、事件、最近开播的顺序写", () => {
-    const metrics = streamerMetrics(STREAMERS[0])
-    expect(metrics[0]).toBe("42 场")
-    expect(metrics[1]).toContain("条事件")
-    expect(metrics[2]).toMatch(/^最近 /)
   })
 })
 

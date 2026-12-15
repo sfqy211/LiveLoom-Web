@@ -1,9 +1,8 @@
-import { formatArchiveDay, formatArchiveDateTime, formatArchiveTime } from "@danmaku-kit/ui/display"
+import { formatArchiveDay, formatArchiveTime } from "@danmaku-kit/ui/display"
 
 /** 归档时间固定按北京时间展示，规则由共享包提供，和客户端、Recorder 看到的是同一刻。 */
 export const formatDay = formatArchiveDay
 export const formatTime = formatArchiveTime
-export const formatDateTime = formatArchiveDateTime
 
 /** 数量的中文紧凑写法：9,865 → "9,865"；22,575,735 → "2257.6 万"。 */
 export function formatCount(value: number): string {
