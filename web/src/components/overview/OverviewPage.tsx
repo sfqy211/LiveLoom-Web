@@ -30,13 +30,19 @@ export function OverviewPage({ onOpenStreamer, range, onRangeChange, nav }: Over
   return (
     <>
       <TopBar nav={nav} status />
-      <PageContainer>
+      {/*
+        首页是一个「一屏看全」的仪表盘：顶栏、搜索、四格统计、曲线四块，
+        在视口高度里均匀分布，而不是全堆在顶部、下面留一大片空白。
+        `min-h-[calc(100svh-3.5rem)]` 减去顶栏高度，`justify-between` 把它们摊开；
+        屏幕矮的时候仍然按内容自然滚动，不会被压扁。
+      */}
+      <PageContainer className="flex min-h-[calc(100svh-3.5rem)] flex-col pb-6">
         <h1 className="sr-only">按主播找回每一场直播</h1>
         <div className="mx-auto w-full max-w-2xl">
           <StreamerSearch onOpenStreamer={onOpenStreamer} />
         </div>
 
-        <div className="mt-3 flex flex-col gap-2">
+        <div className="mt-4 flex flex-1 flex-col gap-3">
           {overview.isError && errorCopy ? (
             <StateView
               state="error"
@@ -58,6 +64,7 @@ export function OverviewPage({ onOpenStreamer, range, onRangeChange, nav }: Over
                 range={range}
                 onRangeChange={onRangeChange}
                 onRetry={() => void overview.refetch()}
+                className="flex-1"
               />
             </>
           )}

@@ -4,6 +4,8 @@ import { cn } from "@/lib/utils"
 export interface ClassificationProps {
   org: string | null
   division: string | null
+  /** `xs` 比 caption 再小一档，只用在信息最密的卡片里。 */
+  size?: "xs" | "sm"
   className?: string
 }
 
@@ -15,12 +17,13 @@ export interface ClassificationProps {
  * - 没有社团：明确写「未分类」，不空着——空着会让人以为数据没加载出来；
  *   这时如果仍有分区，把它一起写出来（未分类也允许有分区）。
  */
-export function Classification({ org, division, className }: ClassificationProps) {
+export function Classification({ org, division, size = "sm", className }: ClassificationProps) {
   const unclassified = !org
   return (
     <span
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-caption",
+        "inline-flex max-w-full items-center gap-1 rounded-sm",
+        size === "xs" ? "px-1 py-px text-[10px]" : "px-1.5 py-0.5 text-caption",
         unclassified ? "bg-fill text-label-tertiary" : "bg-tint/10 text-tint",
         className,
       )}

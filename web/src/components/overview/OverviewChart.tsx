@@ -118,7 +118,7 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
       margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
       // 文字等价信息在图下面，图本身对读屏软件隐藏
       accessibilityLayer={false}
-      className="h-60 w-full text-label-secondary sm:h-64"
+      className="size-full text-label-secondary"
     >
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1" className="text-chart-1">

@@ -1,7 +1,7 @@
 import type { StreamerSummary } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { Link } from "@tanstack/react-router"
-import { Film, Radio } from "lucide-react"
+import { Film } from "lucide-react"
 import { useEffect, useState } from "react"
 import { formatCount, formatDayLabel } from "@/lib/format"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
@@ -171,21 +171,31 @@ export function StreamerTile({ streamer }: StreamerTileProps) {
         <div className="flex gap-2 p-2">
           <span className="relative size-16 shrink-0 overflow-hidden rounded-md bg-fill">
             <Cover streamer={streamer} />
-            {streamer.live ? (
-              <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-0.5 bg-success/90 py-px text-[10px] font-medium text-white">
-                <Radio className="size-2.5" aria-hidden="true" />
-                直播中
-              </span>
-            ) : null}
           </span>
           <div className="flex min-w-0 flex-1 flex-col">
-            <p className="truncate text-footnote font-semibold leading-tight text-label">{name}</p>
+            {/* 名字一行；直播状态放这一行的最右，标签压到最小一档 */}
+            <p className="flex items-start gap-1">
+              <span className="min-w-0 flex-1 truncate text-footnote font-semibold leading-tight text-label">
+                {name}
+              </span>
+              <span
+                className={cn(
+                  "mt-px shrink-0 rounded-sm px-1 py-px text-[10px] leading-tight",
+                  streamer.live
+                    ? "bg-success/15 font-medium text-success"
+                    : "text-label-tertiary",
+                )}
+              >
+                {streamer.live ? "直播中" : "未开播"}
+              </span>
+            </p>
             <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5">
               <Classification
                 org={streamer.org}
                 division={streamer.division}
                 aria-hidden="true"
                 className="max-w-full"
+                size="xs"
               />
             </p>
             <p className="mt-auto truncate text-caption text-label-tertiary">
