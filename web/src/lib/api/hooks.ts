@@ -51,7 +51,6 @@ import type {
   Overview,
   RoomChange,
   SessionDetail,
-  SessionSummary,
   StreamerProfileResponse,
   StreamerSummary,
   StreamerTaxonomy,
@@ -132,7 +131,7 @@ function flattenPages(data: InfiniteData<EventPage, Cursor> | undefined): Danmak
   return events
 }
 
-/** useSessionList 的筛选条件（不含 limit，条数由 hook 决定）。 */
+/** 场次列表的筛选条件（不含 limit，条数由 hook 决定）。 */
 export interface SessionListFilter {
   streamer?: string
   /** 精确主播 UID。主播名录里锁定某一位时用。 */
@@ -146,23 +145,6 @@ export interface SessionListFilter {
 
 /** 场次分页每页条数。默认值也用于「要不要显示翻页」的判断。 */
 export const SESSION_PAGE_SIZE = 30
-
-/**
- * 场次列表。只关心数组本身的页面（目录、主播锁定）用这个；
- * 需要总条数和翻页的页面用 [`useSessionPage`]。
- */
-export function useSessionList(params: SessionListFilter): UseQueryResult<SessionSummary[], ApiError> {
-  return useQuery<SessionPage, ApiError, SessionSummary[]>({
-    queryKey: sessionKeys.list(params),
-    queryFn: ({ signal }) => fetchSessionList(params, signal),
-    placeholderData: keepPreviousData,
-    // 列表本身只要 sessions；total 留给需要翻页的页面
-    select: (page) => page.sessions,
-    refetchInterval: (query) =>
-      query.state.data?.sessions.some((session) => !session.ended) ? SESSION_LIST_POLL_MS : false,
-    retry,
-  })
-}
 
 /**
  * 场次分页。返回值里带 total，页面据此判断要不要显示「上一页 / 下一页」。

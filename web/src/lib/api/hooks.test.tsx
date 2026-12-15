@@ -17,14 +17,11 @@ import {
   roomChanges,
   sessionDetail,
   sessionId,
-  sessions,
   UNKNOWN_SESSION_ID,
 } from "@/test/fixtures/api-sessions"
 import {
-  SESSION_LIST_POLL_MS,
   useSessionDetail,
   useSessionEvents,
-  useSessionList,
   useSessionOnline,
   useSessionRoomChanges,
 } from "."
@@ -257,122 +254,6 @@ describe("useSessionEvents", () => {
 
     expect(result.current.error?.kind).toBe("missing")
     expect(result.current.events).toEqual([])
-  })
-})
-
-describe("useSessionList", () => {
-  it("loads the list for the given filters and keeps blank filters out of the request", async () => {
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions, total: sessions.length })))
-
-    const { result } = renderHook(() => useSessionList({}), { wrapper: createWrapper() })
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(result.current.data).toEqual(sessions)
-
-    expect(requestsTo(mock.requests, "/api/v1/sessions")[0].search).toBe("?limit=200")
-  })
-
-  it("keeps the previous list on screen while the filters are changing", async () => {
-    const filtered = sessions.filter((session) => session.streamer_name === "夜航星")
-    // 闸门在渲染之前就建好：带筛选的那个请求不管什么时候到，都会停在这里等放行
-    let release: () => void = () => undefined
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    mock.reset(
-      http.get(API_PATH.list, async ({ request }) => {
-        if (new URL(request.url).searchParams.has("streamer")) {
-          await gate
-          return responses.ok({ sessions: filtered, total: filtered.length })
-        }
-        return responses.ok({ sessions, total: sessions.length })
-      }),
-    )
-
-    const { result, rerender } = renderHook((filters: { streamer?: string }) => useSessionList(filters), {
-      wrapper: createWrapper(),
-      initialProps: {},
-    })
-    await waitFor(() => expect(result.current.data).toEqual(sessions))
-
-    rerender({ streamer: "夜航星" })
-
-    // 新结果还没回来：旧列表仍在，只是标记成了占位数据
-    expect(result.current.data).toEqual(sessions)
-    expect(result.current.isPlaceholderData).toBe(true)
-    expect(result.current.isFetching).toBe(true)
-    expect(result.current.isSuccess).toBe(true)
-
-    release()
-    await waitFor(() => expect(result.current.isPlaceholderData).toBe(false))
-
-    expect(result.current.data).toEqual(filtered)
-    expect(requestsTo(mock.requests, "/api/v1/sessions")[1].searchParams.get("streamer")).toBe("夜航星")
-  })
-
-  it("polls on a 15 second beat while a session is still being recorded, then stops", async () => {
-    vi.useFakeTimers()
-    const ended = sessions.map((session) => ({ ...session, ended: true }))
-    let served = 0
-    // 第一次返回录制中的一场，第二次（也就是第一次轮询）返回全部结束
-    mock.reset(
-      http.get(API_PATH.list, () => responses.ok({ sessions: (served += 1) === 1 ? sessions : ended, total: (served += 1) === 1 ? sessions : ended.length })),
-    )
-    const clock = createClock()
-
-    const { result } = renderHook(() => useSessionList({}), { wrapper: createWrapper() })
-
-    await clock.advanceTo(0, () => result.current.isSuccess === true)
-    expect(result.current.data).toEqual(sessions)
-    expect(mock.requests).toHaveLength(1)
-
-    // 没到间隔不轮询，到了才轮询
-    await clock.advanceTo(SESSION_LIST_POLL_MS - 1)
-    expect(mock.requests).toHaveLength(1)
-    await clock.advanceTo(SESSION_LIST_POLL_MS, () => result.current.data?.every((session) => session.ended) === true)
-    expect(mock.requests).toHaveLength(2)
-
-    // 已经没有录制中的场次：之后再也不会轮询
-    await clock.advanceTo(8 * SESSION_LIST_POLL_MS)
-    expect(mock.requests).toHaveLength(2)
-  })
-
-  it("does not poll when every session has already ended", async () => {
-    vi.useFakeTimers()
-    const ended = sessions.map((session) => ({ ...session, ended: true }))
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: ended, total: ended.length })))
-    const clock = createClock()
-
-    const { result } = renderHook(() => useSessionList({}), { wrapper: createWrapper() })
-
-    await clock.advanceTo(0, () => result.current.isSuccess === true)
-    expect(result.current.data).toHaveLength(ended.length)
-
-    await clock.advanceTo(4 * SESSION_LIST_POLL_MS)
-    expect(mock.requests).toHaveLength(1)
-  })
-
-  it("does not poll an empty list", async () => {
-    vi.useFakeTimers()
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: [], total: 0 })))
-    const clock = createClock()
-
-    const { result } = renderHook(() => useSessionList({ streamer: "查无此人" }), { wrapper: createWrapper() })
-
-    await clock.advanceTo(0, () => result.current.isSuccess === true)
-    expect(result.current.data).toEqual([])
-
-    await clock.advanceTo(4 * SESSION_LIST_POLL_MS)
-    expect(mock.requests).toHaveLength(1)
-  })
-
-  it("exposes the error kind for the page to explain", async () => {
-    mock.reset(http.get(API_PATH.list, () => responses.badGateway()))
-
-    const { result } = renderHook(() => useSessionList({}), { wrapper: createWrapper() })
-    await waitFor(() => expect(result.current.isError).toBe(true))
-
-    expect(result.current.error?.kind).toBe("http")
-    expect(result.current.error?.status).toBe(502)
   })
 })
 
