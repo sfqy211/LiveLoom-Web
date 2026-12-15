@@ -46,6 +46,51 @@ pub struct SessionListQuery {
     pub limit: Option<i64>,
 }
 
+/// 首页统计的查询参数。
+#[derive(Debug, Deserialize)]
+pub struct OverviewQuery {
+    /// 时间跨度：`24h`（默认）/ `7d` / `30d`。
+    pub range: Option<String>,
+}
+
+/// 首页曲线的跨度与桶宽。
+///
+/// 24 小时按小时分桶，7 天按 6 小时，30 天按天——保持每张图 28~30 个点，
+/// 再多横轴就挤成一团，再少曲线就看不出形状。
+struct WindowSpec {
+    label: &'static str,
+    span_ms: i64,
+    bucket_ms: i64,
+    /// 桶的数量。
+    buckets: i64,
+}
+
+impl WindowSpec {
+    fn parse(range: Option<&str>) -> Self {
+        match range {
+            Some("7d") => Self {
+                label: "7d",
+                span_ms: 7 * 86_400_000,
+                bucket_ms: 6 * 3_600_000,
+                buckets: 28,
+            },
+            Some("30d") => Self {
+                label: "30d",
+                span_ms: 30 * 86_400_000,
+                bucket_ms: 86_400_000,
+                buckets: 30,
+            },
+            // 默认 24 小时；非法值也退回这里，不把访客挡在报错页外面
+            _ => Self {
+                label: "24h",
+                span_ms: 24 * 3_600_000,
+                bucket_ms: 3_600_000,
+                buckets: 24,
+            },
+        }
+    }
+}
+
 /// 主播详情的查询参数。
 #[derive(Debug, Deserialize)]
 pub struct StreamerProfileQuery {
@@ -232,6 +277,8 @@ pub struct OverviewTotals {
     pub streamers: i64,
     /// 全部事件条数。
     pub events: i64,
+    /// 全部弹幕事件条数（只数 `danmaku`，不含进场与礼物）。
+    pub chats: i64,
     /// 累计看过人数，只累加真的采到值的场次（缺失的场次不当作 0）。
     pub watched: i64,
     /// 累计点赞数，口径同 `watched`。
@@ -270,6 +317,11 @@ pub struct OverviewBucket {
 /// 统计窗口：以最近一条事件为终点往回数若干小时。
 #[derive(Debug, Serialize)]
 pub struct OverviewWindow {
+    /// 当前跨度：`24h` / `7d` / `30d`。前端据此高亮切换按钮。
+    pub range: String,
+    /// 每桶的宽度（毫秒）。24h 是一小时，7d 是六小时，30d 是一天。
+    pub bucket_ms: i64,
+    /// 跨度换算成小时（24 / 168 / 720），前端写「最近 N 小时」时用。
     pub hours: i64,
     pub start_ms: i64,
     pub end_ms: i64,
@@ -277,7 +329,7 @@ pub struct OverviewWindow {
     pub events: i64,
     /// 紧邻的前一个等长窗口里的事件总数，用来算变化。
     pub previous_events: i64,
-    /// 窗口内事件最多的那一小时；窗口里一条事件都没有时为 null。
+    /// 窗口内事件最多的那一格；窗口里一条事件都没有时为 null。
     pub peak: Option<OverviewBucket>,
     pub buckets: Vec<OverviewBucket>,
 }
@@ -567,16 +619,17 @@ pub async fn list_sessions(
     Ok(Json(SessionListResponse { sessions, total }))
 }
 
-/// `GET /api/v1/overview`
+/// `GET /api/v1/overview?range=24h|7d|30d`
 ///
-/// 首页的全量统计：累计数字 + 最近 24 小时的录制热度。
-/// 时间窗口的终点取库里最近一条事件的时间、向上取整到小时，而不是服务器时钟：
-/// 归档停摆时曲线会是「最后活跃的那 24 小时」，而不是一整段空白的 24 小时。
+/// 首页的全量统计：累计数字 + 一段时间的采集热度曲线。
+///
+/// 时间窗口的终点取库里最近一条事件的时间、向上取整到桶宽，而不是服务器时钟：
+/// 归档停摆时曲线会是「最后活跃的那 24 小时」，而不是一整段空白。
 pub async fn overview(
     State(state): State<Arc<Archive>>,
+    Query(query): Query<OverviewQuery>,
 ) -> Result<Json<OverviewResponse>, ApiError> {
-    const HOUR_MS: i64 = 3_600_000;
-    const WINDOW_HOURS: i64 = 24;
+    let spec = WindowSpec::parse(query.range.as_deref());
 
     let db = state.connect().await?;
     let row = db
@@ -586,6 +639,9 @@ pub async fn overview(
                     (SELECT count(*) FROM ll_events e
                      JOIN ll_sessions s ON s.session_id = e.session_id
                      WHERE s.withdrawn_at_ms IS NULL),
+                    (SELECT count(*) FROM ll_events e
+                     JOIN ll_sessions s ON s.session_id = e.session_id
+                     WHERE s.withdrawn_at_ms IS NULL AND e.event_type = 'danmaku'),
                     (SELECT coalesce(sum(watched),0)::bigint FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
                     (SELECT count(watched) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
                     (SELECT coalesce(sum(likes),0)::bigint FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
@@ -600,20 +656,23 @@ pub async fn overview(
         sessions: row.get(0),
         streamers: row.get(1),
         events: row.get(2),
-        watched: row.get(3),
-        watched_sessions: row.get(4),
-        likes: row.get(5),
-        live_sessions: row.get(6),
-        live_streamers: row.get(7),
-        first_live_start_ms: row.get(8),
+        chats: row.get(3),
+        watched: row.get(4),
+        watched_sessions: row.get(5),
+        likes: row.get(6),
+        live_sessions: row.get(7),
+        live_streamers: row.get(8),
+        first_live_start_ms: row.get(9),
     };
-    let last_event_ms: Option<i64> = row.get(9);
+    let last_event_ms: Option<i64> = row.get(10);
 
     let Some(last_event_ms) = last_event_ms else {
         return Ok(Json(OverviewResponse {
             totals,
             window: OverviewWindow {
-                hours: WINDOW_HOURS,
+                range: spec.label.to_string(),
+                bucket_ms: spec.bucket_ms,
+                hours: spec.span_ms / 3_600_000,
                 start_ms: 0,
                 end_ms: 0,
                 events: 0,
@@ -624,11 +683,11 @@ pub async fn overview(
         }));
     };
 
-    // 窗口终点：最近一条事件所在小时的下一小时整点，让最后一段是完整的一小时。
-    let end_ms = (last_event_ms / HOUR_MS + 1) * HOUR_MS;
-    let start_ms = end_ms - WINDOW_HOURS * HOUR_MS;
+    // 窗口终点：最近一条事件所在桶的下一格整点，让最后一段是完整的一桶。
+    let end_ms = (last_event_ms / spec.bucket_ms + 1) * spec.bucket_ms;
+    let start_ms = end_ms - spec.buckets * spec.bucket_ms;
 
-    // 按小时聚合事件，按类型分列。一条 SQL 拿完，避免为每条曲线各查一次。
+    // 按桶聚合事件，按类型分列。一条 SQL 拿完，避免为每条曲线各查一次。
     let event_rows = db
         .query(
             "SELECT ((e.event_ts_ms - $1) / $2)::bigint AS bucket,
@@ -641,16 +700,17 @@ pub async fn overview(
              WHERE s.withdrawn_at_ms IS NULL
                AND e.event_ts_ms >= $1 AND e.event_ts_ms < $3
              GROUP BY bucket",
-            &[&start_ms, &HOUR_MS, &end_ms],
+            &[&start_ms, &spec.bucket_ms, &end_ms],
         )
         .await?;
-    let mut events_per_bucket = vec![0i64; WINDOW_HOURS as usize];
-    let mut entries_per_bucket = vec![0i64; WINDOW_HOURS as usize];
-    let mut chats_per_bucket = vec![0i64; WINDOW_HOURS as usize];
-    let mut gifts_per_bucket = vec![0i64; WINDOW_HOURS as usize];
+    let len = spec.buckets as usize;
+    let mut events_per_bucket = vec![0i64; len];
+    let mut entries_per_bucket = vec![0i64; len];
+    let mut chats_per_bucket = vec![0i64; len];
+    let mut gifts_per_bucket = vec![0i64; len];
     for row in event_rows {
         let bucket: i64 = row.get(0);
-        if let Some(index) = usize::try_from(bucket).ok().filter(|index| *index < WINDOW_HOURS as usize) {
+        if let Some(index) = usize::try_from(bucket).ok().filter(|index| *index < len) {
             events_per_bucket[index] = row.get(1);
             entries_per_bucket[index] = row.get(2);
             chats_per_bucket[index] = row.get(3);
@@ -658,7 +718,7 @@ pub async fn overview(
         }
     }
 
-    // 每小时的平均在线人数。采样点的时间来自 B 站服务端事件，和事件在同一根时间轴上。
+    // 每桶的平均在线人数。采样点的时间来自 B 站服务端事件，和事件在同一根时间轴上。
     let online_rows = db
         .query(
             // avg(bigint) 在 PostgreSQL 里是 numeric，tokio-postgres 不能直接读成 f64；
@@ -669,20 +729,19 @@ pub async fn overview(
              WHERE s.withdrawn_at_ms IS NULL
                AND o.at_ms >= $1 AND o.at_ms < $3
              GROUP BY bucket",
-            &[&start_ms, &HOUR_MS, &end_ms],
+            &[&start_ms, &spec.bucket_ms, &end_ms],
         )
         .await?;
-    let mut online_per_bucket: Vec<Option<i64>> = vec![None; WINDOW_HOURS as usize];
+    let mut online_per_bucket: Vec<Option<i64>> = vec![None; len];
     for row in online_rows {
         let bucket: i64 = row.get(0);
         let average: f64 = row.get(1);
-        if let Some(index) = usize::try_from(bucket).ok().filter(|index| *index < WINDOW_HOURS as usize) {
+        if let Some(index) = usize::try_from(bucket).ok().filter(|index| *index < len) {
             online_per_bucket[index] = Some(average.round() as i64);
         }
     }
 
-    // 每个小时里处于「已开播、还没结束」状态的场次数。
-    // 场次数量是场次表的规模（不是事件规模），取回来在内存里算比写窗口函数直观。
+    // 每桶里处于「已开播、还没结束」状态的场次数。
     let session_rows = db
         .query(
             "SELECT live_start_ms, coalesce(live_end_ms, observed_until_ms)
@@ -697,11 +756,11 @@ pub async fn overview(
         .map(|row| (row.get(0), row.get(1)))
         .collect();
 
-    let mut buckets = Vec::with_capacity(WINDOW_HOURS as usize);
+    let mut buckets = Vec::with_capacity(len);
     let mut peak: Option<OverviewBucket> = None;
-    for index in 0..WINDOW_HOURS {
-        let bucket_start = start_ms + index * HOUR_MS;
-        let bucket_end = bucket_start + HOUR_MS;
+    for index in 0..spec.buckets {
+        let bucket_start = start_ms + index * spec.bucket_ms;
+        let bucket_end = bucket_start + spec.bucket_ms;
         let active = spans
             .iter()
             .filter(|(start, end)| *start < bucket_end && *end > bucket_start)
@@ -735,7 +794,7 @@ pub async fn overview(
             "SELECT count(*) FROM ll_events e
              JOIN ll_sessions s ON s.session_id = e.session_id
              WHERE s.withdrawn_at_ms IS NULL AND e.event_ts_ms >= $1 AND e.event_ts_ms < $2",
-            &[&(start_ms - WINDOW_HOURS * HOUR_MS), &start_ms],
+            &[&(start_ms - spec.span_ms), &start_ms],
         )
         .await?
         .get(0);
@@ -744,7 +803,9 @@ pub async fn overview(
     Ok(Json(OverviewResponse {
         totals,
         window: OverviewWindow {
-            hours: WINDOW_HOURS,
+            range: spec.label.to_string(),
+            bucket_ms: spec.bucket_ms,
+            hours: spec.span_ms / 3_600_000,
             start_ms,
             end_ms,
             events: window_events,
@@ -1332,5 +1393,44 @@ pub async fn admin_list_sessions(
         sessions,
         total: counts.get(0),
         withdrawn: counts.get(1),
+    }))
+}
+
+/// `GET /api/v1/status`
+///
+/// 顶栏上「节点状态」那一格的数据：站点与归档服务的连通情况。
+///
+/// 这个接口自己去查数据库，所以 HTTP 200 本身就意味着「API 活着」；
+/// 只要数据库也通，就返回 `online: true` 与统计数字。数据库不通时这个
+/// 请求会以 503 结束，前端据此显示「离线」——不需要额外的探针。
+#[derive(Debug, Serialize)]
+pub struct StatusResponse {
+    /// 归档服务与数据库都可用。
+    pub online: bool,
+    /// 最近一次查询数据库用了多久（毫秒）。给「12ms」那个数字用。
+    pub latency_ms: i64,
+    /// 当前仍在录制中的场次数，顶栏上顺带提一句。
+    pub live_sessions: i64,
+    /// 收录过的主播数。
+    pub streamers: i64,
+}
+
+pub async fn status(
+    State(state): State<Arc<Archive>>,
+) -> Result<Json<StatusResponse>, ApiError> {
+    let started = std::time::Instant::now();
+    let db = state.connect().await?;
+    let row = db
+        .query_one(
+            "SELECT (SELECT count(*) FROM ll_sessions WHERE NOT ended AND withdrawn_at_ms IS NULL),
+                    (SELECT count(DISTINCT streamer_uid) FROM ll_sessions WHERE withdrawn_at_ms IS NULL)",
+            &[],
+        )
+        .await?;
+    Ok(Json(StatusResponse {
+        online: true,
+        latency_ms: started.elapsed().as_millis() as i64,
+        live_sessions: row.get(0),
+        streamers: row.get(1),
     }))
 }

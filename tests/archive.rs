@@ -1594,3 +1594,63 @@ async fn overview_buckets_split_events_by_kind_and_online() {
     assert_eq!(bucket["online_avg"], 5000);
     test_db.drop_schema().await;
 }
+
+/// 首页曲线支持 24h / 7d / 30d 三种跨度；非法值退回 24h。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn overview_supports_multiple_ranges() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "跨度节点").await;
+    assert_eq!(
+        upload(
+            &client,
+            &server,
+            &token,
+            &batch(vec![event("a", 1_000, "x")])
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+
+    for (range, label, buckets, bucket_ms) in [
+        ("24h", "24h", 24, 3_600_000_i64),
+        ("7d", "7d", 28, 21_600_000),
+        ("30d", "30d", 30, 86_400_000),
+    ] {
+        let window = get_json(
+            &client,
+            &format!("{}/api/v1/overview?range={range}", server.base),
+        )
+        .await["window"]
+            .clone();
+        assert_eq!(window["range"], label);
+        assert_eq!(window["buckets"].as_array().unwrap().len(), buckets);
+        assert_eq!(window["bucket_ms"], bucket_ms);
+        assert_eq!(
+            window["end_ms"].as_i64().unwrap() - window["start_ms"].as_i64().unwrap(),
+            buckets as i64 * bucket_ms
+        );
+    }
+
+    // 非法跨度退回 24h，不报错
+    let fallback = get_json(&client, &format!("{}/api/v1/overview?range=nope", server.base)).await;
+    assert_eq!(fallback["window"]["range"], "24h");
+    test_db.drop_schema().await;
+}
+
+/// 节点状态：服务可用时返回 online 与耗时。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn status_reports_online_with_latency() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let body = get_json(&client, &format!("{}/api/v1/status", server.base)).await;
+    assert_eq!(body["online"], true);
+    assert!(body["latency_ms"].as_i64().unwrap() >= 0);
+    test_db.drop_schema().await;
+}

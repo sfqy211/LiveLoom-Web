@@ -269,6 +269,7 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route("/api/v1/admin/me", get(auth::me));
     // 公开只读查询：不需要认证。
     let public = Router::new()
+        .route("/api/v1/status", get(query::status))
         .route("/api/v1/overview", get(query::overview))
         .route("/api/v1/streamers", get(query::list_streamers))
         .route("/api/v1/streamers/taxonomy", get(query::streamer_taxonomy))
