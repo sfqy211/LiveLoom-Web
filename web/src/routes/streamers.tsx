@@ -16,19 +16,6 @@ function StreamersRoute() {
   const filters = Route.useSearch()
   const navigate = Route.useNavigate()
 
-  const onQueryCommit = useCallback(
-    (query: string | undefined) => {
-      void navigate({
-        to: "/streamers",
-        // 只改搜索词，保留当前社团 / 分区筛选：两者是叠加的，不是互斥的
-        search: (prev) => ({ ...prev, q: query }),
-        // 边打字边收窄：替换当前历史记录，后退不会一格格退字
-        replace: true,
-      })
-    },
-    [navigate],
-  )
-
   const onOpenStreamer = useCallback(
     (uid: string) => {
       // 打开某一位是明确的步骤：后退应该能回到名录
@@ -44,7 +31,6 @@ function StreamersRoute() {
   return (
     <StreamersPage
       filters={filters}
-      onQueryCommit={onQueryCommit}
       onOpenStreamer={onOpenStreamer}
       nav={<SiteNav items={SITE_NAV} />}
     />

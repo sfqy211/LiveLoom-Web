@@ -1,30 +1,13 @@
-import {
-  ChromeButton,
-  PageContainer,
-  PageHeader,
-  SearchField,
-  StateView,
-  TopBar,
-} from "@/components/glass"
+import { ChromeButton, PageContainer, PageHeader, StateView, TopBar } from "@/components/glass"
 import { Loader2, RotateCcw } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, type ReactNode } from "react"
 import { useStreamerList, type StreamersSearch } from "@/lib/api"
 import { StreamerCatalog } from "./StreamerCatalog"
-import {
-  describeMatchedQuery,
-  describeStreamerEmpty,
-  describeStreamerError,
-  normalizeQuery,
-} from "./presenters"
-
-/** 输入停顿多久才把关键词写进 URL。和目录页同一档。 */
-const QUERY_DEBOUNCE_MS = 300
+import { describeStreamerEmpty, describeStreamerError } from "./presenters"
 
 export interface StreamersPageProps {
-  /** URL 上当前的搜索词与锁定的主播，已经过校验。 */
+  /** URL 上当前的筛选条件，已经过校验。 */
   filters: StreamersSearch
-  /** 把搜索词写进 URL；undefined 表示去掉。 */
-  onQueryCommit: (query: string | undefined) => void
   /** 打开某一位主播的详情页。 */
   onOpenStreamer: (uid: string) => void
   /** 站内导航。 */
@@ -55,7 +38,6 @@ function RefreshingLabel() {
  */
 export function StreamersPage({
   filters,
-  onQueryCommit,
   onOpenStreamer,
   nav,
 }: StreamersPageProps) {
@@ -68,43 +50,6 @@ export function StreamersPage({
   // 不新建数组：effect 的依赖里有它，每次渲染都是新引用会让自动锁定反复触发
   const streamers = useMemo(() => list.data ?? [], [list.data])
   const busy = list.isPlaceholderData && list.isFetching
-
-  // ---- 搜索框：本地受控，每一击键立刻回显；停顿之后才写 URL ----
-  const [keyword, setKeyword] = useState(filters.q ?? "")
-  const [seen, setSeen] = useState(filters.q)
-  if (filters.q !== seen) {
-    // URL 变了（后退、前进、首页跳进来）：以 URL 为准
-    setSeen(filters.q)
-    setKeyword(filters.q ?? "")
-  }
-
-  const timer = useRef<number | undefined>(undefined)
-  const commit = useCallback(
-    (value: string | undefined) => {
-      if (value === filters.q) return
-      // 换了搜索词就不再锁定旧的主播：锁定的是「当前搜索找到的那一位」
-      onQueryCommit(value)
-    },
-    [filters.q, onQueryCommit],
-  )
-
-  const nextKeyword = normalizeQuery(keyword)
-  useEffect(() => {
-    if (nextKeyword === filters.q) return
-    timer.current = window.setTimeout(() => commit(nextKeyword), QUERY_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer.current)
-  }, [nextKeyword, filters.q, commit])
-
-  const commitNow = (value: string) => {
-    window.clearTimeout(timer.current)
-    commit(normalizeQuery(value))
-  }
-
-  const clearSearch = () => {
-    window.clearTimeout(timer.current)
-    setKeyword("")
-    onQueryCommit(undefined)
-  }
 
   // ---- 搜索命中唯一一位时，直接进他的详情页 ----
   // 名录本身不承载单人视图：那一位的场次、活跃度都在 /streamers/{uid}。
@@ -132,12 +77,9 @@ export function StreamersPage({
         title={title}
         description={description}
         action={
-          <>
-            <ChromeButton variant="filled" icon={<RotateCcw />} onClick={() => void list.refetch()}>
-              重试
-            </ChromeButton>
-            {filters.q ? <ChromeButton onClick={clearSearch}>清空搜索</ChromeButton> : null}
-          </>
+          <ChromeButton variant="filled" icon={<RotateCcw />} onClick={() => void list.refetch()}>
+            重试
+          </ChromeButton>
         }
       />
     )
@@ -147,17 +89,12 @@ export function StreamersPage({
         state="empty"
         title={filters.q ? "没有找到这位主播" : "还没有收录主播"}
         description={describeStreamerEmpty(filters.q)}
-        action={filters.q ? <ChromeButton onClick={clearSearch}>清空搜索</ChromeButton> : undefined}
+        action={undefined}
       />
     )
   } else {
     content = (
       <>
-        {filters.q ? (
-          <p className="text-footnote text-label-tertiary">
-            {describeMatchedQuery(filters.q)}，找到 {streamers.length} 位
-          </p>
-        ) : null}
         <StreamerCatalog streamers={streamers} busy={busy} />
       </>
     )
@@ -165,19 +102,8 @@ export function StreamersPage({
 
   return (
     <>
-      <TopBar
-        nav={nav}
-        controls={
-          <SearchField
-            value={keyword}
-            onChange={setKeyword}
-            onSubmit={commitNow}
-            aria-label="搜索主播"
-            placeholder="主播名、UID 或直播间号"
-            className="min-w-0 flex-1 sm:w-72 sm:flex-none"
-          />
-        }
-      />
+      {/* 名录页不放搜索框：搜索是首页的职责，这里只需要浏览与筛选 */}
+      <TopBar nav={nav} />
       <PageContainer>
         <PageHeader
           title="主播名录"

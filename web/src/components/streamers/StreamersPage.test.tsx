@@ -1,9 +1,9 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router"
 import { routeTree } from "@/routeTree.gen"
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { HttpResponse, http } from "msw"
+import { http } from "msw"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
 import { STREAMERS, streamerProfileFixture, taxonomyFixture } from "@/test/fixtures/api-overview"
@@ -89,7 +89,6 @@ async function renderStreamers(
   return { router }
 }
 
-const searchBox = () => screen.getByRole("searchbox", { name: "搜索主播" })
 const streamerRequests = () => requestsTo(mock.requests, "/api/v1/streamers")
 
 describe("classifyQuery", () => {
@@ -194,64 +193,6 @@ describe("StreamersPage · 分类折叠视图", () => {
   })
 })
 
-describe("StreamersPage · 三种搜索方式", () => {
-  it.each([
-    { label: "主播名", query: "夜航", expected: "夜航星" },
-    { label: "UID", query: "433351", expected: "夜航星" },
-    { label: "直播间号", query: "5050", expected: "夜航星" },
-  ])("用$label都能找到那一位，并直接进他的详情页", async ({ query, expected }) => {
-    const user = userEvent.setup()
-    const { router } = await renderStreamers()
-    await screen.findByRole("link", { name: /夜航星/ })
-
-    await user.type(searchBox(), query)
-
-    await waitFor(() =>
-      expect(streamerRequests().at(-1)?.searchParams.get("q")).toBe(query),
-    )
-    // 命中唯一一位：跳进详情页，不是停在名录里展开
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/streamers/${STREAMERS[0].streamer_uid}`))
-    expect(router.state.location.search).toEqual({ range: "30" })
-    expect(await screen.findByRole("heading", { level: 1, name: expected })).toBeInTheDocument()
-  })
-
-  it("搜不到人时说明没有这位主播，并提供清空搜索", async () => {
-    const user = userEvent.setup()
-    await renderStreamers()
-    await screen.findByRole("link", { name: /夜航星/ })
-
-    await user.type(searchBox(), "查无此人")
-
-    expect(await screen.findByRole("heading", { level: 2, name: "没有找到这位主播" })).toBeInTheDocument()
-    expect(screen.getByText(/没有名字里带「查无此人」的主播/)).toBeInTheDocument()
-
-    await user.click(screen.getByRole("button", { name: "清空搜索" }))
-    expect(await screen.findByRole("link", { name: /夜航星/ })).toBeInTheDocument()
-    expect(searchBox()).toHaveValue("")
-  })
-
-  it("多位候选时停在名录里，不去替访客挑人", async () => {
-    const user = userEvent.setup()
-    const duo = [
-      STREAMERS[0],
-      { ...STREAMERS[2], streamer_uid: "900001", streamer_name: "夜色电台", room_id: "9001" },
-    ]
-    const { router } = await renderStreamers("/streamers", [
-      streamerHandler(duo),
-      taxonomyHandler(),
-      profileHandler(),
-      sessionHandler(),
-    ])
-    await screen.findByRole("link", { name: /夜航星/ })
-
-    await user.type(searchBox(), "夜")
-
-    expect(await screen.findByText("按主播名匹配，找到 2 位")).toBeInTheDocument()
-    expect(router.state.location.pathname).toBe("/streamers")
-    expect(screen.getByRole("link", { name: /夜色电台/ })).toBeInTheDocument()
-  })
-})
-
 describe("StreamersPage · errors", () => {
   it("名录取不到时说明原因并有重试，页头仍然在", async () => {
     await renderStreamers("/streamers", [http.get(API_PATH.streamers, () => responses.badGateway())])
@@ -278,58 +219,6 @@ describe("StreamersPage · 空名录", () => {
   })
 })
 
-describe("StreamersPage · URL 回写", () => {
-  it("搜索词停顿后写进 URL，用的是 replace，后退不会一格格退字", async () => {
-    const user = userEvent.setup()
-    const { router } = await renderStreamers()
-    await screen.findByRole("link", { name: /夜航星/ })
-
-    await user.type(searchBox(), "夜航")
-
-    await waitFor(() => expect(router.state.location.search).toEqual({ q: "夜航" }))
-  })
-
-  it("从首页带 ?q= 进来时搜索框里已经有这个词", async () => {
-    await renderStreamers("/streamers?q=433351")
-
-    expect(searchBox()).toHaveValue("433351")
-  })
-
-  it("URL 被外部改掉时搜索框跟着变", async () => {
-    const { router } = await renderStreamers()
-    await screen.findByRole("link", { name: /夜航星/ })
-
-    // 组件自己管 filters，这里直接改 URL 不会经过它；等价于「后退到另一个词」的路径
-    await act(async () => {
-      await router.navigate({ to: "/streamers", search: {} })
-    })
-    expect(searchBox()).toHaveValue("")
-  })
-})
-
-describe("StreamersPage · 空搜索提示", () => {
-  it("多位候选时结果上方说明按什么匹配的", async () => {
-    // 两位名字里都带「夜」：不会自动锁定，名录保留并说明匹配口径
-    const duo = [
-      STREAMERS[0],
-      { ...STREAMERS[2], streamer_uid: "900001", streamer_name: "夜色电台", room_id: "9001" },
-    ]
-    await renderStreamers("/streamers?q=夜", [streamerHandler(duo), sessionHandler()])
-
-    expect(await screen.findByText("按主播名匹配，找到 2 位")).toBeInTheDocument()
-  })
-})
-
-describe("StreamersPage · HTTP 状态", () => {
-  it("422 时说搜索词没被接受", async () => {
-    await renderStreamers("/streamers?q=的", [
-      http.get(API_PATH.streamers, () => new HttpResponse(null, { status: 422 })),
-      sessionHandler(),
-    ])
-    expect(await screen.findByRole("alert")).toHaveTextContent("搜索词没有被接受")
-  })
-})
-
 describe("groupStreamers", () => {
   const base = {
     room_id: "1",
@@ -339,6 +228,11 @@ describe("groupStreamers", () => {
     last_live_start_ms: 0,
     live: false,
     avatar_url: null,
+    cover_url: null,
+    latest_live_start_ms: 0,
+    live_elapsed_ms: null,
+    online_peak: null,
+    watched: null,
   }
   const make = (
     uid: string,
@@ -387,5 +281,57 @@ describe("groupStreamers", () => {
 
   it("空名录返回空分组", () => {
     expect(groupStreamers([])).toEqual([])
+  })
+})
+
+describe("StreamerTile · 开播与下播", () => {
+  const base = {
+    streamer_uid: "1",
+    streamer_name: "测试主播",
+    room_id: "1",
+    title: "标题",
+    session_count: 3,
+    event_count: 100,
+    first_live_start_ms: 0,
+    last_live_start_ms: 0,
+    avatar_url: null,
+    cover_url: null,
+    latest_live_start_ms: 1_797_000_000_000,
+    online_peak: 500,
+    watched: 1000,
+  }
+
+  it("在播时显示「开播时长」与在线人数", async () => {
+    await renderStreamers("/streamers", [
+      http.get(API_PATH.streamers, () =>
+        responses.ok({
+          streamers: [{ ...base, org: null, division: null, live: true, live_elapsed_ms: 3_600_000 }],
+        }),
+      ),
+      http.get(API_PATH.streamerProfile, () => responses.ok(streamerProfileFixture())),
+      http.get(API_PATH.list, () => responses.ok({ sessions: [], total: 0 })),
+    ])
+
+    const card = await screen.findByRole("link", { name: /测试主播/ })
+    expect(card.textContent).toContain("直播中")
+    expect(card.textContent).toContain("开播时长")
+    expect(card.textContent).toContain("在线")
+    expect(card.textContent).not.toContain("上次开播")
+  })
+
+  it("下播后改显示「距上次」，且不再标「直播中」", async () => {
+    await renderStreamers("/streamers", [
+      http.get(API_PATH.streamers, () =>
+        responses.ok({
+          streamers: [{ ...base, org: null, division: null, live: false, live_elapsed_ms: null }],
+        }),
+      ),
+      http.get(API_PATH.streamerProfile, () => responses.ok(streamerProfileFixture())),
+      http.get(API_PATH.list, () => responses.ok({ sessions: [], total: 0 })),
+    ])
+
+    const card = await screen.findByRole("link", { name: /测试主播/ })
+    expect(card.textContent).not.toContain("直播中")
+    expect(card.textContent).toContain("距上次")
   })
 })

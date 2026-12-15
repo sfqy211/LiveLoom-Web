@@ -31,7 +31,8 @@ export function SiteNav({ items, className }: SiteNavProps) {
             to={item.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "chrome-button chrome-button--bare !h-9 !px-2 !text-footnote sm:!px-3",
+              // 圆角矩形 + 小一号，和站内的卡片、输入框同一套形状语言（不用胶囊）
+              "chrome-button chrome-button--bare !h-8 !rounded-md !px-2.5 !text-footnote",
               active && "!bg-row-active font-semibold !text-label",
               !active && "!text-label-secondary",
             )}

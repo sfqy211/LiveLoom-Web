@@ -25,27 +25,25 @@ export function TopBar({ leading, nav, controls, className }: TopBarProps) {
   return (
     <header
       className={cn(
-        "sticky top-0 z-40 border-b border-separator bg-background/80 backdrop-blur-md",
+        // 更透：底 60% + 轻模糊，滚动时下面的内容隐约可见
+        "sticky top-0 z-40 border-b border-separator bg-background/60 backdrop-blur-sm",
         className,
       )}
     >
-      <div className="mx-auto flex min-h-14 w-full max-w-[1600px] flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 sm:px-5">
-        <div className="flex min-w-0 shrink-0 items-center gap-2">
+      <div className="mx-auto grid min-h-14 w-full max-w-[1600px] grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 py-1.5 sm:px-5">
+        {/* 左：站名 */}
+        <div className="flex min-w-0 items-center gap-2">
           {leading ?? (
             <ChromeLink href="/" variant="bare" icon={<BrandMark className="size-5" />}>
               <span className="text-subhead font-semibold">万象台</span>
             </ChromeLink>
           )}
-          {nav ? <span className="h-5 w-px bg-separator" aria-hidden="true" /> : null}
-          {nav}
         </div>
-        {/* 控件贴右：窄屏整行换下去，宽屏和导航同一行 */}
-        {controls ? (
-          <div className="order-3 flex min-w-0 flex-1 basis-full items-center justify-end gap-2 sm:order-2 sm:basis-0">
-            {controls}
-          </div>
-        ) : null}
-        <div className="order-2 ml-auto shrink-0 sm:order-3">
+        {/* 中：导航居中 */}
+        <div className="flex min-w-0 justify-center">{nav}</div>
+        {/* 右：页面控件 + 主题切换 */}
+        <div className="flex min-w-0 items-center justify-end gap-2">
+          {controls}
           <ThemeToggle />
         </div>
       </div>

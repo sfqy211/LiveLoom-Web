@@ -83,6 +83,11 @@ export const STREAMERS: StreamerSummary[] = [
     org: "夜航社",
     division: "歌势",
     avatar_url: "https://i0.hdslb.com/bfs/face/night.jpg",
+    cover_url: "https://i0.hdslb.com/bfs/live/cover-night.jpg",
+    latest_live_start_ms: beijingMs("2026-12-13", "18:47:06"),
+    live_elapsed_ms: 2 * 3_600_000,
+    online_peak: 9407,
+    watched: 45997,
   },
   {
     streamer_uid: "3546687211572101",
@@ -97,6 +102,11 @@ export const STREAMERS: StreamerSummary[] = [
     org: "赛事组",
     division: "电竞",
     avatar_url: null,
+    cover_url: null,
+    latest_live_start_ms: beijingMs("2026-12-13", "12:45:36"),
+    live_elapsed_ms: 3 * 3_600_000,
+    online_peak: 617_409,
+    watched: null,
   },
   {
     streamer_uid: "3706942363011152",
@@ -112,6 +122,11 @@ export const STREAMERS: StreamerSummary[] = [
     org: null,
     division: "杂谈",
     avatar_url: null,
+    cover_url: null,
+    latest_live_start_ms: beijingMs("2026-12-13", "06:36:52"),
+    live_elapsed_ms: null,
+    online_peak: null,
+    watched: 4626,
   },
 ]
 

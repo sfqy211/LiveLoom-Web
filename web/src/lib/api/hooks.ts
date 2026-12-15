@@ -248,9 +248,10 @@ export function useStreamerList(params: StreamerListParams): UseQueryResult<Stre
     queryKey: streamerKeys.list(params),
     queryFn: ({ signal }) => fetchStreamerList(params, signal),
     placeholderData: keepPreviousData,
-    // 有主播在录的时候名录里的数字还在涨；没有就不轮询
+    // 有人在播时轮询：开播/下播要能及时反映到卡片上（30 秒偏慢，用 15 秒）。
+    // 一个人都没在播就不轮询——纯归档数据不会自己变。
     refetchInterval: (query) =>
-      query.state.data?.some((streamer) => streamer.live) ? OVERVIEW_POLL_MS : false,
+      query.state.data?.some((streamer) => streamer.live) ? SESSION_LIST_POLL_MS : false,
     retry,
   })
 }
