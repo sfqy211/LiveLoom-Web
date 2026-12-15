@@ -118,8 +118,13 @@ CREATE TABLE IF NOT EXISTS ll_streamer_profiles (
     org text,
     -- 所属分区（社团下的分区，或者未分类主播自己的分区）。
     division text,
+    -- 主播头像。录制端开播时从 B 站房间信息里带回来（`face`），老数据为空。
+    avatar_url text,
     updated_at_ms bigint NOT NULL DEFAULT ((EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
 );
+
+-- 已有的库要能原地加上头像列。
+ALTER TABLE ll_streamer_profiles ADD COLUMN IF NOT EXISTS avatar_url text;
 
 -- 软撤回。以前撤回是直接 DELETE 行，管理员在界面上点错就永久丢失；
 -- 现在只打一个时间戳，公开查询过滤掉它，管理员可以恢复。

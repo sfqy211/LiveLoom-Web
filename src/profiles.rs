@@ -24,6 +24,9 @@ pub struct ProfileRequest {
     /// 分区名。未分类的主播同样可以填。
     #[serde(default)]
     pub division: Option<String>,
+    /// 头像地址。录制端抓到会自动写；也允许管理员手填一个地址。
+    #[serde(default)]
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -31,6 +34,7 @@ pub struct ProfileResponse {
     pub streamer_uid: String,
     pub org: Option<String>,
     pub division: Option<String>,
+    pub avatar_url: Option<String>,
 }
 
 /// 把请求里的标签规整成「有值或 None」。
@@ -69,6 +73,9 @@ pub(crate) async fn set_profile(
     }
     let org = clean_label(request.org.as_deref(), "org")?;
     let division = clean_label(request.division.as_deref(), "division")?;
+    // 头像只接受 http(s)：写进 <img src> 的东西不做协议校验会留下注入面。
+    let avatar_url = clean_label(request.avatar_url.as_deref(), "avatar_url")?
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
 
     let db = state.connect().await?;
     // 只允许给已经收录的主播打标签：UID 打错时不该在库里留下一条孤立的归属记录。
@@ -80,18 +87,19 @@ pub(crate) async fn set_profile(
         return Err(ApiError::not_found("unknown streamer"));
     }
 
-    if org.is_none() && division.is_none() {
+    if org.is_none() && division.is_none() && avatar_url.is_none() {
         // 全空 = 回到未分类：删掉记录比留一条空行更干净，
         // 也让「未分类」在数据库里只有一个表示法（没有行）。
         db.execute("DELETE FROM ll_streamer_profiles WHERE streamer_uid=$1", &[&uid])
             .await?;
     } else {
         db.execute(
-            "INSERT INTO ll_streamer_profiles (streamer_uid, org, division, updated_at_ms)
-             VALUES ($1,$2,$3, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
+            "INSERT INTO ll_streamer_profiles (streamer_uid, org, division, avatar_url, updated_at_ms)
+             VALUES ($1,$2,$3,$4, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
              ON CONFLICT (streamer_uid) DO UPDATE
-                SET org=excluded.org, division=excluded.division, updated_at_ms=excluded.updated_at_ms",
-            &[&uid, &org, &division],
+                SET org=excluded.org, division=excluded.division,
+                    avatar_url=excluded.avatar_url, updated_at_ms=excluded.updated_at_ms",
+            &[&uid, &org, &division, &avatar_url],
         )
         .await?;
     }
@@ -100,6 +108,7 @@ pub(crate) async fn set_profile(
         streamer_uid: uid.to_string(),
         org,
         division,
+        avatar_url,
     }))
 }
 
@@ -125,17 +134,22 @@ pub(crate) async fn get_profile(
     }
     let row = db
         .query_opt(
-            "SELECT org, division FROM ll_streamer_profiles WHERE streamer_uid=$1",
+            "SELECT org, division, avatar_url FROM ll_streamer_profiles WHERE streamer_uid=$1",
             &[&uid],
         )
         .await?;
-    let (org, division) = match row {
-        Some(row) => (row.get::<_, Option<String>>(0), row.get::<_, Option<String>>(1)),
-        None => (None, None),
+    let (org, division, avatar_url) = match row {
+        Some(row) => (
+            row.get::<_, Option<String>>(0),
+            row.get::<_, Option<String>>(1),
+            row.get::<_, Option<String>>(2),
+        ),
+        None => (None, None, None),
     };
     Ok(Json(ProfileResponse {
         streamer_uid: uid.to_string(),
         org: crate::query::normalize_label(org),
         division: crate::query::normalize_label(division),
+        avatar_url,
     }))
 }

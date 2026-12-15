@@ -133,6 +133,8 @@ pub struct StreamerProfile {
     pub org: Option<String>,
     /// 所属分区。
     pub division: Option<String>,
+    /// 主播头像。
+    pub avatar_url: Option<String>,
 }
 
 /// 点阵图里的一天。只回有直播的日子，没有直播的日子由前端留空。
@@ -306,6 +308,8 @@ pub struct StreamerSummary {
     pub org: Option<String>,
     /// 所属分区。未分类的主播也可以有分区。
     pub division: Option<String>,
+    /// 主播头像。没有头像时为 null，前端用名字首字兜底。
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -776,7 +780,8 @@ pub async fn list_streamers(
                     max(s.live_start_ms),
                     bool_or(NOT s.ended),
                     p.org,
-                    p.division
+                    p.division,
+                    p.avatar_url
              FROM (
                  SELECT s.*,
                         (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
@@ -788,7 +793,7 @@ pub async fn list_streamers(
                         OR s.streamer_name ILIKE '%' || $1 || '%')
              ) s
              LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
-             GROUP BY s.streamer_uid, p.org, p.division
+             GROUP BY s.streamer_uid, p.org, p.division, p.avatar_url
              HAVING ($2::text IS NULL OR p.org = $2)
                 AND ($3::text IS NULL OR p.division = $3)
                 AND (NOT $4::boolean OR p.org IS NULL OR btrim(p.org) = '')
@@ -811,6 +816,7 @@ pub async fn list_streamers(
             live: row.get(8),
             org: normalize_label(row.get(9)),
             division: normalize_label(row.get(10)),
+            avatar_url: row.get(11),
         })
         .collect();
     Ok(Json(StreamerListResponse { streamers }))
@@ -912,7 +918,8 @@ pub async fn streamer_profile(
                     max(s.live_start_ms),
                     bool_or(NOT s.ended),
                     max(p.org),
-                    max(p.division)
+                    max(p.division),
+                    max(p.avatar_url)
              FROM ll_sessions s
              LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
              WHERE s.streamer_uid=$1 AND s.withdrawn_at_ms IS NULL",
@@ -940,6 +947,7 @@ pub async fn streamer_profile(
         live: row.get(9),
         org: normalize_label(row.get(10)),
         division: normalize_label(row.get(11)),
+        avatar_url: row.get(12),
     };
 
     // 点阵的右端锚在「最后一场开播那天」，不是服务器今天：归档停更时
