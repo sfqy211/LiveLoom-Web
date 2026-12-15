@@ -167,15 +167,15 @@
   --chrome-fill-pressed: oklch(100% 0 0 / 0.88);
   --chrome-edge: oklch(100% 0 0 / 0.7);
   --chrome-hairline: oklch(0% 0 0 / 0.07);
-  --chrome-blur: 24px;
-  --chrome-shadow: 0 1px 2px oklch(40% 0.04 260 / 0.06), 0 10px 28px -14px oklch(40% 0.06 260 / 0.22);
+  --chrome-blur: 14px;
+  --chrome-shadow: 0 1px 2px oklch(40% 0.04 260 / 0.05);
 }
 .dark {
   --chrome-fill: oklch(24% 0.006 286 / 0.52);
   --chrome-fill-pressed: oklch(32% 0.008 286 / 0.62);
   --chrome-edge: oklch(100% 0 0 / 0.04);
   --chrome-hairline: oklch(100% 0 0 / 0.04);
-  --chrome-shadow: 0 1px 2px oklch(0% 0 0 / 0.35), 0 10px 28px -14px oklch(0% 0 0 / 0.55);
+  --chrome-shadow: 0 1px 2px oklch(0% 0 0 / 0.3);
 }
 
 /* 玻璃面：栏、卡片。::before 负责填充和模糊，内容在它之上。 */
@@ -199,7 +199,8 @@
 }
 /* 顶栏固定在内容之上，糊化要更重一点，滚过的文字才不会透出来 */
 .chrome-surface--bar {
-  --chrome-blur: 30px;
+  /* 信息站里顶栏要一直停在密集内容之上，糊化比控件重一点，但比原来克制 */
+  --chrome-blur: 18px;
 }
 @media (prefers-reduced-transparency: reduce) {
   :root {
@@ -563,7 +564,7 @@
   --text-xl: var(--text-title-2);
   --text-xl--line-height: 1.25;
 
-  --radius: 1.25rem;
+  --radius: 0.625rem;
 
   /* 动效：按压即时反馈、状态确认、浮层进入、跨屏过渡 */
   --duration-press: 80ms;
@@ -576,9 +577,9 @@
   --default-transition-duration: var(--duration-state);
   --default-transition-timing-function: var(--ease-out-quart);
 
-  --shadow-float: 0 1px 2px oklch(40% 0.04 260 / 0.08), 0 12px 32px -12px oklch(40% 0.06 260 / 0.28);
-  --shadow-card: 0 1px 2px oklch(40% 0.04 260 / 0.05), 0 8px 24px -16px oklch(40% 0.04 260 / 0.18);
-  --shadow-popover: 0 2px 6px oklch(40% 0.04 260 / 0.1), 0 24px 48px -16px oklch(40% 0.06 260 / 0.35);
+  --shadow-float: 0 1px 2px oklch(40% 0.04 260 / 0.06), 0 8px 20px -12px oklch(40% 0.06 260 / 0.18);
+  --shadow-card: 0 1px 1px oklch(40% 0.04 260 / 0.04);
+  --shadow-popover: 0 2px 6px oklch(40% 0.04 260 / 0.1), 0 16px 32px -16px oklch(40% 0.06 260 / 0.3);
 }
 .dark {
   --shadow-float: 0 1px 2px oklch(0% 0 0 / 0.4), 0 12px 32px -12px oklch(0% 0 0 / 0.6);
@@ -712,16 +713,18 @@
 /* ---------- 5. 内容层材质 ---------- */
 @layer components {
   /* 磨砂材质：内容层。半透明、无背景模糊，正文在它上面始终清晰。 */
+  /* 卡片：实底 + 一条细描边。不做半透明磨砂——密集内容里
+     半透明会让相邻卡片的边界糊在一起，读起来累。 */
   .material {
-    background-color: var(--material-fill);
-    box-shadow:
-      inset 0 0 0 1px var(--material-hairline),
-      inset 0 1px 0 var(--material-rim),
-      var(--shadow-card);
+    background-color: var(--card);
+    box-shadow: inset 0 0 0 1px var(--border);
   }
 
   .material-raised {
-    background-color: var(--material-fill-raised);
+    background-color: var(--card);
+    box-shadow:
+      inset 0 0 0 1px var(--border),
+      var(--shadow-float);
   }
 
   /* 材质内部的凹槽：时间线列表、输入区、代码块 */
@@ -731,12 +734,7 @@
   }
 
   /* 用户要求降低透明度时，内容层改成不透明（玻璃组件库自己对这一项也有处理） */
-  @media (prefers-reduced-transparency: reduce) {
-    .material,
-    .material-raised {
-      background-color: var(--card);
-    }
-  }
+
 
   .ui-label {
     font-weight: 500;
@@ -752,55 +750,26 @@
   }
 }
 
-/* ---------- 6. 壁纸：给玻璃提供可以折射的光色 ----------
-   它自己不动，只随滚动做很轻的视差（位移由 Wallpaper 组件写进 --scroll）。
-   「减弱动态效果」时不做视差。 */
+/* ---------- 6. 背景：纯色 + 点阵网格 ----------
+   信息站的背景不该抢注意力：一层极淡的底色，加一层 24px 间距的点阵，
+   让大块留白有质感但不干扰读数。深色下点阵压得更暗。
+   不再有彩色光晕——那是「产品官网」的做法，和「密集信息」冲突。 */
 :root {
-  --wallpaper-a: color-mix(in oklab, var(--system-blue) 26%, transparent);
-  --wallpaper-b: color-mix(in oklab, var(--system-teal) 22%, transparent);
-  --wallpaper-c: color-mix(in oklab, var(--system-purple) 18%, transparent);
-  --wallpaper-d: color-mix(in oklab, var(--system-orange) 16%, transparent);
+  --background: oklch(97.4% 0.002 286);
+  --dot: oklch(0% 0 0 / 0.07);
 }
 .dark {
-  --wallpaper-a: color-mix(in oklab, var(--system-blue) 34%, transparent);
-  --wallpaper-b: color-mix(in oklab, var(--system-teal) 26%, transparent);
-  --wallpaper-c: color-mix(in oklab, var(--system-purple) 28%, transparent);
-  --wallpaper-d: color-mix(in oklab, var(--system-orange) 18%, transparent);
+  --background: oklch(17.8% 0.004 286);
+  --dot: oklch(100% 0 0 / 0.055);
 }
 
 .wallpaper {
   position: fixed;
-  /* 底部多留一段，视差把壁纸往上推时才不会露出底色 */
-  inset: 0 0 -20rem;
+  inset: 0;
   z-index: -1;
   pointer-events: none;
   background-color: var(--background);
-  background-image:
-    radial-gradient(64rem 48rem at 8% -4%, var(--wallpaper-a), transparent 72%),
-    radial-gradient(56rem 44rem at 96% 4%, var(--wallpaper-b), transparent 70%),
-    radial-gradient(60rem 52rem at 82% 92%, var(--wallpaper-c), transparent 72%),
-    radial-gradient(52rem 44rem at 4% 78%, var(--wallpaper-d), transparent 70%);
-  /* 位移上限 12rem，比底部预留的 20rem 小，任何时候都不会露出底色。
-     写成 -1 * min(...) 而不是 min(负数, 负数)：后者在部分引擎里单位换算会算错，
-     位移会一路涨到几千像素，滚过长页面时把壁纸推出视口。 */
-  transform: translate3d(0, calc(-1 * min(var(--scroll, 0) * 0.08px, 12rem)), 0);
-}
-
-/* 一层很淡的颗粒，打散大面积渐变的色带。 */
-.wallpaper::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.6 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  opacity: 0.05;
-}
-.dark .wallpaper::after {
-  filter: invert(1);
-  opacity: 0.045;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wallpaper {
-    transform: none;
-  }
+  background-image: radial-gradient(var(--dot) 1px, transparent 1.1px);
+  background-size: 24px 24px;
+  background-position: -1px -1px;
 }

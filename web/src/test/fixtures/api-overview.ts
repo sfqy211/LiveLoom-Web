@@ -82,6 +82,7 @@ export const STREAMERS: StreamerSummary[] = [
     live: false,
     org: "夜航社",
     division: "歌势",
+    avatar_url: "https://i0.hdslb.com/bfs/face/night.jpg",
   },
   {
     streamer_uid: "3546687211572101",
@@ -95,6 +96,7 @@ export const STREAMERS: StreamerSummary[] = [
     live: true,
     org: "赛事组",
     division: "电竞",
+    avatar_url: null,
   },
   {
     streamer_uid: "3706942363011152",
@@ -109,6 +111,7 @@ export const STREAMERS: StreamerSummary[] = [
     // 未分类，但有自己的分区
     org: null,
     division: "杂谈",
+    avatar_url: null,
   },
 ]
 
@@ -146,6 +149,7 @@ export function streamerProfileFixture(
       live: streamer.live,
       org: streamer.org,
       division: streamer.division,
+      avatar_url: streamer.avatar_url,
     },
     days,
     start_day: start,

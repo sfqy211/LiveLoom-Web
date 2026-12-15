@@ -229,11 +229,12 @@ export function useStreamerTaxonomy(): UseQueryResult<StreamerTaxonomy, ApiError
 export function useSetStreamerProfile(): UseMutationResult<
   void,
   ApiError,
-  { uid: string; org: string | null; division: string | null }
+  { uid: string; org: string | null; division: string | null; avatarUrl?: string | null }
 > {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ uid, org, division }) => setStreamerProfile(uid, { org, division }),
+    mutationFn: ({ uid, org, division, avatarUrl }) =>
+      setStreamerProfile(uid, { org, division, avatarUrl: avatarUrl ?? null }),
     onSuccess: () => {
       // 归属会出现在名录、分类汇总、详情页和点阵的天数变体里：
       // 按前缀失效整个 ["streamers"]，不要只清某一天的缓存键。

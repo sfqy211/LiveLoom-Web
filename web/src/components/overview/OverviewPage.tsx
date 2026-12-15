@@ -28,11 +28,11 @@ export function OverviewPage({ onOpenStreamer, nav }: OverviewPageProps) {
       <TopBar nav={nav} />
       <PageContainer>
         <h1 className="sr-only">按主播找回每一场直播</h1>
-        <div className="mx-auto w-full max-w-2xl pt-4 sm:pt-8">
+        <div className="mx-auto w-full max-w-2xl">
           <StreamerSearch onOpenStreamer={onOpenStreamer} />
         </div>
 
-        <div className="mt-10 sm:mt-12">
+        <div className="mt-3">
           {overview.isError && errorCopy ? (
             <StateView
               state="error"

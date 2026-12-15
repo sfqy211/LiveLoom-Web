@@ -25,13 +25,13 @@ export function Classification({ org, division, className }: ClassificationProps
         className,
       )}
     >
-      <span className="truncate">{org ?? "未分类"}</span>
+      <span className="whitespace-nowrap">{org ?? "未分类"}</span>
       {division ? (
         <>
           <span aria-hidden="true" className="text-label-tertiary">
             ·
           </span>
-          <span className="truncate text-label-secondary">{division}</span>
+          <span className="whitespace-nowrap text-label-secondary">{division}</span>
         </>
       ) : null}
     </span>

@@ -335,7 +335,7 @@ describe("管理端凭据", () => {
     )
 
     const client = createApiClient()
-    await client.setStreamerProfile("42", { org: "社团", division: "分区" })
+    await client.setStreamerProfile("42", { org: "社团", division: "分区", avatarUrl: null })
     expect(seen).toEqual([null])
   })
 
@@ -365,7 +365,9 @@ describe("管理端凭据", () => {
     mock.reset(http.put(API_PATH.adminProfile, () => responses.notFound()))
 
     const client = createApiClient()
-    await expect(client.setStreamerProfile("999", { org: null, division: null })).rejects.toMatchObject({
+    await expect(
+      client.setStreamerProfile("999", { org: null, division: null, avatarUrl: null }),
+    ).rejects.toMatchObject({
       kind: "missing",
     })
   })

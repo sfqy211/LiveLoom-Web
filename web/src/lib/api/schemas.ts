@@ -320,6 +320,7 @@ export const streamerProfileSchema = z.object({
   live: z.boolean(),
   org: z.nullable(z.string()),
   division: z.nullable(z.string()),
+  avatar_url: z.nullable(z.string()),
 })
 
 export type StreamerProfile = z.output<typeof streamerProfileSchema>
@@ -463,6 +464,8 @@ export const streamerSummarySchema = z.object({
   org: z.nullable(z.string()),
   /** 所属分区。未分类的主播也可以有。 */
   division: z.nullable(z.string()),
+  /** 主播头像。没有时为 null，界面用名字首字兜底。 */
+  avatar_url: z.nullable(z.string()),
 })
 
 export type StreamerSummary = z.output<typeof streamerSummarySchema>

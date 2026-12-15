@@ -40,7 +40,7 @@ export function StateView({
       <div
         role="status"
         aria-label="正在加载"
-        className={cn("material rounded-3xl p-5 sm:p-6", className)}
+        className={cn("material rounded-2xl p-4", className)}
       >
         <span className="sr-only">正在加载</span>
         <div className="flex flex-col gap-4" aria-hidden="true">
@@ -61,7 +61,7 @@ export function StateView({
   return (
     <div
       role={state === "error" ? "alert" : "status"}
-      className={cn("material rounded-3xl px-6 py-12 sm:py-16", className)}
+      className={cn("material rounded-2xl px-5 py-10", className)}
     >
       <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-center">
         <Heading className="flex items-center gap-2 text-body font-semibold text-label">

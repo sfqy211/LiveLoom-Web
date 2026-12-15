@@ -29,21 +29,6 @@ function StreamersRoute() {
     [navigate],
   )
 
-  const onFilterChange = useCallback(
-    (next: { org?: string; division?: string; scope?: "unclassified" }) => {
-      void navigate({
-        to: "/streamers",
-        search: (prev) => ({
-          q: prev.q,
-          org: next.org,
-          division: next.division,
-          scope: next.scope,
-        }),
-      })
-    },
-    [navigate],
-  )
-
   const onOpenStreamer = useCallback(
     (uid: string) => {
       // 打开某一位是明确的步骤：后退应该能回到名录
@@ -61,7 +46,6 @@ function StreamersRoute() {
       filters={filters}
       onQueryCommit={onQueryCommit}
       onOpenStreamer={onOpenStreamer}
-      onFilterChange={onFilterChange}
       nav={<SiteNav items={SITE_NAV} />}
     />
   )

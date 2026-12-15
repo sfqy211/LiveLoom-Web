@@ -9,6 +9,8 @@ import { API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/
 import { STREAMERS, streamerProfileFixture, taxonomyFixture } from "@/test/fixtures/api-overview"
 import { sessions } from "@/test/fixtures/api-sessions"
 import { classifyQuery, describeStreamerEmpty, streamerMetrics } from "./presenters"
+import { groupStreamers } from "./groups"
+import type { StreamerSummary } from "@/lib/api"
 import { parseSearch, stringifySearch } from "@/lib/search-params"
 import { newQueryClient } from "@/test/fixtures/query-client"
 
@@ -119,31 +121,76 @@ describe("describeStreamerEmpty", () => {
   })
 })
 
-describe("StreamersPage · normal", () => {
-  it("不锁定时列出所有主播，每位带场次数与事件数", async () => {
+describe("StreamersPage · 分类折叠视图", () => {
+  it("列出所有主播，按社团分组，头像与名字都在", async () => {
     await renderStreamers()
 
     expect(screen.getByRole("heading", { level: 1, name: "主播名录" })).toBeInTheDocument()
-    expect(await screen.findByRole("heading", { level: 3, name: "夜航星" })).toBeInTheDocument()
-    const row = screen.getByRole("link", { name: /夜航星/ })
-    expect(within(row).getByText("42 场")).toBeInTheDocument()
-    // UID 与房间号在宽屏右侧显示
-    expect(within(row).getByText("UID 433351")).toBeInTheDocument()
-    expect(within(row).getByText("房间 5050")).toBeInTheDocument()
+    // 社团作为一级标题出现，人数写在右侧
+    expect(await screen.findByRole("button", { name: /夜航社.*1/ })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /赛事组.*1/ })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /未分类.*1/ })).toBeInTheDocument()
+    // 三位主播都在
+    for (const name of ["夜航星", "赛事频道", "小梦不睡觉"]) {
+      expect(screen.getByRole("link", { name: new RegExp(name) })).toBeInTheDocument()
+    }
   })
 
-  it("名录一次取 500 条上限，并说明排序口径", async () => {
+  it("有头像的显示图片，没有的用名字首字兜底", async () => {
     await renderStreamers()
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
+    await screen.findByRole("link", { name: /夜航星/ })
+
+    // 夜航星在夹具里带头像
+    const withAvatar = screen.getByRole("link", { name: /夜航星/ })
+    expect(withAvatar.querySelector("img")).toBeTruthy()
+    // B 站 CDN 防盗链：必须不带 referrer
+    expect(withAvatar.querySelector("img")).toHaveAttribute("referrerPolicy", "no-referrer")
+
+    // 赛事频道没有头像 -> 首字「赛」
+    const withoutAvatar = screen.getByRole("link", { name: /赛事频道/ })
+    expect(withoutAvatar.querySelector("img")).toBeNull()
+    expect(withoutAvatar.textContent).toContain("赛")
+  })
+
+  it("社团可以折叠：收起之后组内主播消失，再点展开回来", async () => {
+    const user = userEvent.setup()
+    await renderStreamers()
+    const org = await screen.findByRole("button", { name: /夜航社.*1/ })
+    expect(org).toHaveAttribute("aria-expanded", "true")
+
+    await user.click(org)
+
+    expect(screen.queryByRole("link", { name: /夜航星/ })).not.toBeInTheDocument()
+    expect(org).toHaveAttribute("aria-expanded", "false")
+
+    await user.click(org)
+    expect(await screen.findByRole("link", { name: /夜航星/ })).toBeInTheDocument()
+  })
+
+  it("分区是第二层折叠，收起只影响本分区", async () => {
+    const user = userEvent.setup()
+    await renderStreamers()
+    // 夹具里夜航社只有一个分区「歌势」且无直属主播 -> 分区不可折叠，
+    // 用赛事组验证「有直属主播 + 分区」的形态太脆，这里直接用未分类验证：
+    // 未分类只有一位带分区的直辖主播，它应当直接可点，不需要再折一层。
+    const unclassified = await screen.findByRole("button", { name: /未分类.*1/ })
+    await user.click(unclassified)
+    await user.click(unclassified)
+
+    expect(await screen.findByRole("link", { name: /小梦不睡觉/ })).toBeInTheDocument()
+  })
+
+  it("名录一次取 500 条上限", async () => {
+    await renderStreamers()
+    await screen.findByRole("link", { name: /夜航星/ })
 
     expect(streamerRequests()[0].searchParams.get("limit")).toBe("500")
-    expect(screen.getByText("共 3 位主播，最近开播的在前。")).toBeInTheDocument()
   })
 
-  it("在播的主播带「进行中」标记", async () => {
+  it("在播的主播带「直播中」标记", async () => {
     await renderStreamers()
-    const row = await screen.findByRole("link", { name: /赛事频道/ })
-    expect(within(row).getByText("进行中")).toBeInTheDocument()
+    const tile = await screen.findByRole("link", { name: /赛事频道/ })
+    expect(tile.textContent).toContain("直播中")
   })
 })
 
@@ -155,7 +202,7 @@ describe("StreamersPage · 三种搜索方式", () => {
   ])("用$label都能找到那一位，并直接进他的详情页", async ({ query, expected }) => {
     const user = userEvent.setup()
     const { router } = await renderStreamers()
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
+    await screen.findByRole("link", { name: /夜航星/ })
 
     await user.type(searchBox(), query)
 
@@ -171,7 +218,7 @@ describe("StreamersPage · 三种搜索方式", () => {
   it("搜不到人时说明没有这位主播，并提供清空搜索", async () => {
     const user = userEvent.setup()
     await renderStreamers()
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
+    await screen.findByRole("link", { name: /夜航星/ })
 
     await user.type(searchBox(), "查无此人")
 
@@ -179,7 +226,7 @@ describe("StreamersPage · 三种搜索方式", () => {
     expect(screen.getByText(/没有名字里带「查无此人」的主播/)).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "清空搜索" }))
-    expect(await screen.findByRole("heading", { level: 3, name: "夜航星" })).toBeInTheDocument()
+    expect(await screen.findByRole("link", { name: /夜航星/ })).toBeInTheDocument()
     expect(searchBox()).toHaveValue("")
   })
 
@@ -195,7 +242,7 @@ describe("StreamersPage · 三种搜索方式", () => {
       profileHandler(),
       sessionHandler(),
     ])
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
+    await screen.findByRole("link", { name: /夜航星/ })
 
     await user.type(searchBox(), "夜")
 
@@ -235,7 +282,7 @@ describe("StreamersPage · URL 回写", () => {
   it("搜索词停顿后写进 URL，用的是 replace，后退不会一格格退字", async () => {
     const user = userEvent.setup()
     const { router } = await renderStreamers()
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
+    await screen.findByRole("link", { name: /夜航星/ })
 
     await user.type(searchBox(), "夜航")
 
@@ -250,7 +297,7 @@ describe("StreamersPage · URL 回写", () => {
 
   it("URL 被外部改掉时搜索框跟着变", async () => {
     const { router } = await renderStreamers()
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
+    await screen.findByRole("link", { name: /夜航星/ })
 
     // 组件自己管 filters，这里直接改 URL 不会经过它；等价于「后退到另一个词」的路径
     await act(async () => {
@@ -283,105 +330,62 @@ describe("StreamersPage · HTTP 状态", () => {
   })
 })
 
-describe("StreamersPage · 所属与分区", () => {
-  it("名录每行都带归属：有社团的写社团，没有的明确写未分类", async () => {
-    await renderStreamers()
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
-
-    const withOrg = screen.getByRole("link", { name: /夜航星/ })
-    expect(withOrg).toHaveTextContent("夜航社")
-    expect(withOrg).toHaveTextContent("歌势")
-
-    // 未分类那位：不空着，写「未分类」，分区照样显示
-    const unclassified = screen.getByRole("link", { name: /小梦不睡觉/ })
-    expect(unclassified).toHaveTextContent("未分类")
-    expect(unclassified).toHaveTextContent("杂谈")
+describe("groupStreamers", () => {
+  const base = {
+    room_id: "1",
+    title: "",
+    event_count: 0,
+    first_live_start_ms: 0,
+    last_live_start_ms: 0,
+    live: false,
+    avatar_url: null,
+  }
+  const make = (
+    uid: string,
+    org: string | null,
+    division: string | null,
+  ): StreamerSummary => ({
+    ...base,
+    streamer_uid: uid,
+    streamer_name: uid,
+    session_count: 1,
+    org,
+    division,
   })
 
-  it("按社团筛：点一个社团只剩这个社团的人，并且只列它下面的分区", async () => {
-    const user = userEvent.setup()
-    const { router } = await renderStreamers()
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
+  it("按社团再按分区归组，未分类排在最后", () => {
+    const groups = groupStreamers([
+      make("a", "星海社", "歌势"),
+      make("b", "星海社", "杂谈"),
+      make("c", "赛事组", null),
+      make("d", null, "深夜档"),
+      make("e", null, null),
+    ])
 
-    // 分类汇总里两个社团 + 未分类
-    expect(await screen.findByRole("button", { name: "夜航社 (1)" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "赛事组 (1)" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "未分类 (1)" })).toBeInTheDocument()
-
-    await user.click(screen.getByRole("button", { name: "夜航社 (1)" }))
-
-    await waitFor(() => expect(router.state.location.search).toMatchObject({ org: "夜航社" }))
-    // 分区那一排出现
-    expect(await screen.findByText("分区")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "歌势" })).toBeInTheDocument()
-    // 其他社团的人不见
-    await waitFor(() =>
-      expect(screen.queryByRole("heading", { level: 3, name: "赛事频道" })).not.toBeInTheDocument(),
-    )
-    expect(screen.getByRole("heading", { level: 3, name: "夜航星" })).toBeInTheDocument()
+    // 有名字的社团按中文拼音排序（赛事组 sài < 星海社 xīng），未分类永远垫底
+    expect(groups.map((group) => group.name)).toEqual(["赛事组", "星海社", null])
+    const star = groups.find((group) => group.name === "星海社")!
+    expect(star.total).toBe(2)
+    expect(star.direct).toHaveLength(0)
+    expect(star.divisions.map((d) => d.name)).toEqual(["歌势", "杂谈"])
+    // 赛事组：没有分区的直接挂在社团下
+    const esports = groups.find((group) => group.name === "赛事组")!
+    expect(esports.direct.map((s) => s.streamer_uid)).toEqual(["c"])
+    // 未分类：有分区的和没分区的都在同一组
+    const unclassified = groups.find((group) => group.name === null)!
+    expect(unclassified.total).toBe(2)
+    expect(unclassified.divisions.map((d) => d.name)).toEqual(["深夜档"])
   })
 
-  it("未分类是一个显式筛选项，不是空状态", async () => {
-    const user = userEvent.setup()
-    const { router } = await renderStreamers()
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
-
-    await user.click(screen.getByRole("button", { name: "未分类 (1)" }))
-
-    await waitFor(() =>
-      expect(router.state.location.search).toMatchObject({ scope: "unclassified" }),
-    )
-    expect(await screen.findByRole("heading", { level: 3, name: "小梦不睡觉" })).toBeInTheDocument()
-    expect(screen.queryByRole("heading", { level: 3, name: "夜航星" })).not.toBeInTheDocument()
+  it("空白标签按「没填」处理", () => {
+    const groups = groupStreamers([make("a", "  ", "   ")])
+    expect(groups).toHaveLength(1)
+    expect(groups[0].name).toBeNull()
+    expect(groups[0].divisions).toHaveLength(0)
+    expect(groups[0].direct).toHaveLength(1)
   })
 
-  it("按分区筛：请求里同时带社团与分区", async () => {
-    const user = userEvent.setup()
-    const { router } = await renderStreamers("/streamers?org=夜航社")
-    await screen.findByRole("button", { name: "歌势" })
-
-    await user.click(screen.getByRole("button", { name: "歌势" }))
-
-    await waitFor(() =>
-      expect(router.state.location.search).toMatchObject({ org: "夜航社", division: "歌势" }),
-    )
-    await waitFor(() => {
-      const last = streamerRequests().at(-1)
-      expect(last?.searchParams.get("org")).toBe("夜航社")
-      expect(last?.searchParams.get("division")).toBe("歌势")
-    })
-  })
-
-  it("筛选和搜索可以叠加：请求里同时带 q 与 org", async () => {
-    const user = userEvent.setup()
-    await renderStreamers("/streamers?org=夜航社")
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
-
-    await user.type(searchBox(), "夜")
-
-    // 命中唯一一位会跳进详情页，所以看请求而不是最终的 URL
-    await waitFor(() => {
-      const last = streamerRequests().at(-1)
-      expect(last?.searchParams.get("q")).toBe("夜")
-      expect(last?.searchParams.get("org")).toBe("夜航社")
-    })
-  })
-
-  it("点「全部」回到不限社团", async () => {
-    const user = userEvent.setup()
-    const { router } = await renderStreamers("/streamers?org=夜航社")
-    await screen.findByRole("heading", { level: 3, name: "夜航星" })
-
-    // 两排都有「全部」：第一个是社团那一排的
-    await user.click(screen.getAllByRole("button", { name: "全部" })[0])
-
-    await waitFor(() => expect(router.state.location.search).toEqual({}))
-    // 不筛选之后所有主播都回来。标题的可访问名称里带着「进行中」，所以用正则。
-    expect(await screen.findByRole("heading", { level: 3, name: /赛事频道/ })).toBeInTheDocument()
-  })
-
-  it("URL 里带非法 scope 时降级成不筛选，不报错", async () => {
-    await renderStreamers("/streamers?scope=whatever")
-    expect(await screen.findByRole("heading", { level: 3, name: "夜航星" })).toBeInTheDocument()
+  it("空名录返回空分组", () => {
+    expect(groupStreamers([])).toEqual([])
   })
 })

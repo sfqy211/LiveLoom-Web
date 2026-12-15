@@ -8,14 +8,12 @@ import {
 } from "@/components/glass"
 import { Loader2, RotateCcw } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { useStreamerList, useStreamerTaxonomy, type StreamersSearch } from "@/lib/api"
-import { OrgFilter, type OrgFilterValue } from "./OrgFilter"
-import { StreamerList, StreamerSummaryLine } from "./StreamerList"
+import { useStreamerList, type StreamersSearch } from "@/lib/api"
+import { StreamerCatalog } from "./StreamerCatalog"
 import {
   describeMatchedQuery,
   describeStreamerEmpty,
   describeStreamerError,
-  isAtStreamerLimit,
   normalizeQuery,
 } from "./presenters"
 
@@ -29,8 +27,6 @@ export interface StreamersPageProps {
   onQueryCommit: (query: string | undefined) => void
   /** 打开某一位主播的详情页。 */
   onOpenStreamer: (uid: string) => void
-  /** 写回归属筛选（社团 / 分区 / 未分类）。 */
-  onFilterChange: (next: OrgFilterValue) => void
   /** 站内导航。 */
   nav: ReactNode
 }
@@ -61,7 +57,6 @@ export function StreamersPage({
   filters,
   onQueryCommit,
   onOpenStreamer,
-  onFilterChange,
   nav,
 }: StreamersPageProps) {
   const list = useStreamerList({
@@ -70,7 +65,6 @@ export function StreamersPage({
     division: filters.division,
     scope: filters.scope,
   })
-  const taxonomy = useStreamerTaxonomy()
   // 不新建数组：effect 的依赖里有它，每次渲染都是新引用会让自动锁定反复触发
   const streamers = useMemo(() => list.data ?? [], [list.data])
   const busy = list.isPlaceholderData && list.isFetching
@@ -164,8 +158,7 @@ export function StreamersPage({
             {describeMatchedQuery(filters.q)}，找到 {streamers.length} 位
           </p>
         ) : null}
-        <StreamerList streamers={streamers} busy={busy} />
-        <StreamerSummaryLine count={streamers.length} limited={isAtStreamerLimit(streamers)} />
+        <StreamerCatalog streamers={streamers} busy={busy} />
       </>
     )
   }
@@ -191,15 +184,7 @@ export function StreamersPage({
           description="按所属社团与分区查看每位主播录过多少场。点开一位，看他的活跃度和全部场次。"
           actions={busy ? <RefreshingLabel /> : undefined}
         />
-        <div className="flex flex-col gap-4">
-          <OrgFilter
-            taxonomy={taxonomy.data}
-            value={{ org: filters.org, division: filters.division, scope: filters.scope }}
-            onChange={onFilterChange}
-            onRetry={taxonomy.isError ? () => void taxonomy.refetch() : undefined}
-          />
-          {content}
-        </div>
+        <div className="flex flex-col gap-4">{content}</div>
       </PageContainer>
 
     </>

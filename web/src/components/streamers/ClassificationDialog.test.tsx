@@ -125,7 +125,7 @@ describe("ClassificationDialog · 保存", () => {
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({
       uid: "433351",
-      body: { org: "新社团", division: "新分区" },
+      body: { org: "新社团", division: "新分区", avatar_url: null },
     })
   })
 
@@ -145,7 +145,7 @@ describe("ClassificationDialog · 保存", () => {
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => expect(writes).toHaveLength(1))
-    expect(writes[0].body).toEqual({ org: null, division: "歌势" })
+    expect(writes[0].body).toEqual({ org: null, division: "歌势", avatar_url: null })
   })
 
   it("保存成功后关闭对话框", async () => {

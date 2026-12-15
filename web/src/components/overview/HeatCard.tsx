@@ -9,7 +9,7 @@ import { InlineError } from "@/components/session/InlineError"
 const OverviewChart = lazy(() => import("./OverviewChart"))
 
 /** 图表区域的高度是固定的：加载占位、真正的图、失败提示都占同样高，图加载完时页面不会跳。 */
-const CHART_FRAME = "h-72 w-full sm:h-80"
+const CHART_FRAME = "h-60 w-full sm:h-64"
 
 export interface HeatCardProps {
   overview: Overview | undefined
@@ -93,7 +93,7 @@ export function HeatCard({ overview, isPending, error, onRetry }: HeatCardProps)
       <h2 id={headingId} className="text-title-3 text-label">
         24 小时采集热度
       </h2>
-      <div className="mt-4">{body}</div>
+      <div className="mt-2">{body}</div>
     </MaterialCard>
   )
 }

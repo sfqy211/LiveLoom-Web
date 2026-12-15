@@ -94,6 +94,8 @@ export interface StreamerListParams {
 export interface StreamerProfileInput {
   org: string | null
   division: string | null
+  /** 头像地址；null 表示清掉。录制端抓到会自动写入。 */
+  avatarUrl: string | null
 }
 
 /** 管理端场次列表的筛选条件。 */
@@ -425,12 +427,17 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     },
 
     setStreamerProfile(uid, input, signal) {
-      // 写接口走 PUT，body 是 {org, division}；成功时 200 带回规整后的值，
-      // 这里只要「成功/失败」，返回值由调用方重新拉一次名录获得。
+      // 写接口走 PUT；成功时 200 带回规整后的值，这里只要「成功/失败」，
+      // 返回值由调用方重新拉一次名录获得。
+      // 字段名转成后端的 snake_case：前端用 camelCase，接口用 snake_case。
       return writeRequest(
         `/api/v1/admin/streamers/${encodeURIComponent(uid)}/profile`,
         "PUT",
-        input,
+        {
+          org: input.org,
+          division: input.division,
+          avatar_url: input.avatarUrl,
+        },
         signal,
       )
     },

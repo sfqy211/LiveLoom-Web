@@ -20,7 +20,7 @@ export function MaterialCard({
     <Tag
       data-slot="material-card"
       className={cn(
-        "material rounded-3xl p-5 sm:p-6",
+        "material rounded-2xl p-3 sm:p-4",
         raised && "material-raised",
         className,
       )}
@@ -39,7 +39,8 @@ export function PageContainer({ children, className }: PageContainerProps) {
   return (
     <div
       className={cn(
-        "mx-auto w-full max-w-5xl px-4 pb-24 pt-6 sm:px-6 sm:pt-10",
+        // 信息站：屏幕有多宽就用多宽，只留一个舒适的上限，避免超宽屏上一行拉太长
+        "mx-auto w-full max-w-[1600px] px-3 pb-16 pt-4 sm:px-5 sm:pt-6",
         className,
       )}
     >
@@ -69,15 +70,15 @@ export function PageHeader({
   return (
     <div
       className={cn(
-        "mb-6 flex flex-wrap items-end justify-between gap-x-8 gap-y-4 sm:mb-8",
+        "mb-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-2 sm:mb-4",
         className,
       )}
     >
       <div className="min-w-0 flex-1 basis-72">
-        {eyebrow ? <p className="eyebrow mb-2">{eyebrow}</p> : null}
-        <h1 className="break-words text-title-2 sm:text-large-title">{title}</h1>
+        {eyebrow ? <p className="eyebrow mb-1">{eyebrow}</p> : null}
+        <h1 className="break-words text-title-3 sm:text-title-2">{title}</h1>
         {description ? (
-          <p className="mt-2 max-w-prose text-subhead text-label-secondary">
+          <p className="mt-1 max-w-prose text-footnote text-label-secondary">
             {description}
           </p>
         ) : null}

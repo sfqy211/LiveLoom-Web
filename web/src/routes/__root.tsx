@@ -15,7 +15,7 @@ import { SITE_NAV } from "@/lib/nav"
 
 function SiteFooter() {
   return (
-    <footer className="mx-auto w-full max-w-5xl px-4 pb-10 pt-6 sm:px-6">
+    <footer className="mx-auto w-full max-w-[1600px] px-3 pb-8 pt-4 sm:px-5">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-footnote text-label-tertiary">
         <BrandMark className="size-4" />
         <span>万象台</span>

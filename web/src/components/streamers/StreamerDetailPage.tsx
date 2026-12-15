@@ -189,10 +189,10 @@ export function StreamerDetailPage({
     content = <StateView state="loading" headingLevel={1} rows={5} />
   } else {
     content = (
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-3">
         <ProfileHeader streamer={streamer} />
 
-        <MaterialCard as="div" className="p-5 sm:p-6">
+        <MaterialCard as="div" className="p-3 sm:p-4">
           <ActivityHeatmap
             startDay={profile.data.start_day}
             endDay={profile.data.end_day}
@@ -274,7 +274,7 @@ export function StreamerDetailPage({
               <>
                 <ul
                   role="list"
-                  className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                  className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
                   aria-busy={sessions.isPlaceholderData || undefined}
                 >
                   {sessions.data?.sessions.map((session) => (
