@@ -16,16 +16,50 @@ const searchScalar = z
 
 const daySchema = searchScalar.refine((day) => fromDateInput(day) !== undefined)
 
-/** 首页的筛选条件。空白的主播名等同于没填。 */
-export const directorySearchSchema = z
+/**
+ * 主播名录页的条件。
+ * `q` 是搜索框里的原文（名字 / UID / 直播间号都行）；`org` / `division` / `scope` 是归属筛选。
+ * 名录本身不承载单人视图，所以没有「锁定某一位」的参数。
+ */
+export const streamersSearchSchema = z
   .object({
-    streamer: searchScalar.refine((value) => value.length > 0).optional().catch(undefined),
-    date: daySchema.optional().catch(undefined),
+    q: searchScalar.refine((value) => value.length > 0).optional().catch(undefined),
+    /** 只看这个社团。 */
+    org: searchScalar.refine((value) => value.length > 0).optional().catch(undefined),
+    /** 只看这个分区。 */
+    division: searchScalar.refine((value) => value.length > 0).optional().catch(undefined),
+    /** `unclassified`：只看没有社团的主播。 */
+    scope: z.literal("unclassified").optional().catch(undefined),
   })
-  // search 整个不是对象（被手改成数组、null 之类）时退回无筛选
   .catch({})
 
-export type DirectorySearch = z.output<typeof directorySearchSchema>
+export type StreamersSearch = z.output<typeof streamersSearchSchema>
+
+/**
+ * 主播详情页的条件：时间段、精确日期、页码。
+ * 非法值一律降级成默认（近 30 天、不限日期、第 1 页），不把访客挡在报错页外面。
+ */
+const RANGE_VALUES = ["7", "30", "60", "180", "365", "all"] as const
+
+export const streamerDetailSearchSchema = z
+  .object({
+    range: z.enum(RANGE_VALUES).optional().catch(undefined),
+    day: daySchema.optional().catch(undefined),
+    page: z
+      .union([z.string(), z.number()])
+      .transform((value) => Number(value))
+      .refine((value) => Number.isInteger(value) && value > 0)
+      .optional()
+      .catch(undefined),
+  })
+  .catch({})
+
+export type StreamerDetailSearch = z.output<typeof streamerDetailSearchSchema>
+
+/** 路径里的主播 UID。B 站的 UID 是纯数字；其余一律当作找不到。 */
+export function parseStreamerUid(value: string): string | null {
+  return /^\d{1,20}$/.test(value) ? value : null
+}
 
 /** 场次详情页的栏目筛选。非法分类被丢弃，后端会按「全部栏目」返回。 */
 export const sessionSearchSchema = z

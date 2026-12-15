@@ -52,9 +52,9 @@ async function expectApiError(promise: Promise<unknown>, kind: string, status: n
 
 describe("successful responses", () => {
   it("returns the parsed session list", async () => {
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions })))
+    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions, total: sessions.length })))
 
-    await expect(fetchSessionList({})).resolves.toEqual(sessions)
+    await expect(fetchSessionList({})).resolves.toEqual({ sessions, total: sessions.length })
   })
 
   it("returns the parsed session detail with per-category counts", async () => {
@@ -96,7 +96,7 @@ describe("successful responses", () => {
 
 describe("request construction", () => {
   it("asks for the list cap by default and sends no empty filters", async () => {
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions })))
+    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions, total: sessions.length })))
 
     await fetchSessionList({ streamer: "   ", date: "" })
 
@@ -106,7 +106,7 @@ describe("request construction", () => {
   })
 
   it("trims and percent-encodes the streamer keyword and the date", async () => {
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions })))
+    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions, total: sessions.length })))
 
     await fetchSessionList({ streamer: "  小椰 子 ", date: "2026-12-12", limit: 5 })
 
@@ -120,7 +120,7 @@ describe("request construction", () => {
 
   it("clamps the page size to what the backend accepts", async () => {
     mock.reset(
-      http.get(API_PATH.list, () => responses.ok({ sessions })),
+      http.get(API_PATH.list, () => responses.ok({ sessions, total: sessions.length })),
       http.get(API_PATH.events, () => responses.ok(eventPageResponse([], null, 0))),
     )
 
@@ -158,7 +158,7 @@ describe("request construction", () => {
   })
 
   it("keeps paths same-origin and relative by default", async () => {
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: [] })))
+    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: [], total: 0 })))
 
     await fetchSessionList({})
 
@@ -167,7 +167,7 @@ describe("request construction", () => {
   })
 
   it("can be pointed at another origin through baseUrl", async () => {
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: [] })))
+    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: [], total: 0 })))
     const api = createApiClient({ baseUrl: "https://archive.example.com/" })
 
     await api.fetchSessionList({})
@@ -210,7 +210,7 @@ describe("error mapping", () => {
     mock.reset(
       http.get(API_PATH.list, async () => {
         await delay("infinite")
-        return responses.ok({ sessions })
+        return responses.ok({ sessions, total: sessions.length })
       }),
     )
     const api = createApiClient({ timeoutMs: 50 })
@@ -267,7 +267,7 @@ describe("error mapping", () => {
 
 describe("cancellation", () => {
   it("rethrows the abort when the signal is already aborted", async () => {
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions })))
+    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions, total: sessions.length })))
     const controller = new AbortController()
     controller.abort()
 
@@ -279,7 +279,7 @@ describe("cancellation", () => {
     mock.reset(
       http.get(API_PATH.list, async () => {
         await delay(5_000)
-        return responses.ok({ sessions })
+        return responses.ok({ sessions, total: sessions.length })
       }),
     )
     const controller = new AbortController()
@@ -296,7 +296,7 @@ describe("cancellation", () => {
     mock.reset(
       http.get(API_PATH.list, async () => {
         await delay(5_000)
-        return responses.ok({ sessions })
+        return responses.ok({ sessions, total: sessions.length })
       }),
     )
     const controller = new AbortController()
@@ -307,5 +307,66 @@ describe("cancellation", () => {
     controller.abort(reason)
 
     await expect(pending).rejects.toBe(reason)
+  })
+})
+
+describe("管理端凭据", () => {
+  it("登录把密码放进 JSON body，响应只用 cookie 表达会话", async () => {
+    let body: unknown
+    mock.reset(
+      http.post("*/api/v1/admin/login", async ({ request }) => {
+        body = await request.json()
+        return responses.ok({ authenticated: true })
+      }),
+    )
+
+    const client = createApiClient()
+    await expect(client.adminLogin("hunter2")).resolves.toEqual({ authenticated: true })
+    expect(body).toEqual({ password: "hunter2" })
+  })
+
+  it("浏览器里不再附带任何 Authorization 头", async () => {
+    const seen: Array<string | null> = []
+    mock.reset(
+      http.put(API_PATH.adminProfile, ({ request }) => {
+        seen.push(request.headers.get("authorization"))
+        return responses.ok({ streamer_uid: "42", org: null, division: null })
+      }),
+    )
+
+    const client = createApiClient()
+    await client.setStreamerProfile("42", { org: "社团", division: "分区" })
+    expect(seen).toEqual([null])
+  })
+
+  it("撤回是 DELETE，恢复是 POST，都不带 body", async () => {
+    const calls: Array<{ method: string; url: string }> = []
+    mock.reset(
+      http.delete("*/api/v1/admin/sessions/:id", ({ request }) => {
+        calls.push({ method: request.method, url: request.url })
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.post("*/api/v1/admin/sessions/:id/restore", ({ request }) => {
+        calls.push({ method: request.method, url: request.url })
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+
+    const client = createApiClient()
+    await client.withdrawSession("abc")
+    await client.restoreSession("abc")
+
+    expect(calls.map((call) => call.method)).toEqual(["DELETE", "POST"])
+    expect(calls[0].url).toContain("/api/v1/admin/sessions/abc")
+    expect(calls[1].url).toContain("/api/v1/admin/sessions/abc/restore")
+  })
+
+  it("服务端拒绝时归成 ApiError，调用方能按 kind 提示", async () => {
+    mock.reset(http.put(API_PATH.adminProfile, () => responses.notFound()))
+
+    const client = createApiClient()
+    await expect(client.setStreamerProfile("999", { org: null, division: null })).rejects.toMatchObject({
+      kind: "missing",
+    })
   })
 })

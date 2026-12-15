@@ -34,6 +34,7 @@ export const sessions: SessionSummary[] = [
     end_source: "preparing_send_time",
     watched: 45997,
     likes: 44106,
+    cover_url: "https://i0.hdslb.com/bfs/live/cover-night.jpg",
     event_count: 341,
   },
   {
@@ -50,6 +51,7 @@ export const sessions: SessionSummary[] = [
     end_source: null,
     watched: 617409,
     likes: 1457113,
+    cover_url: null,
     event_count: 793,
   },
   {
@@ -66,6 +68,7 @@ export const sessions: SessionSummary[] = [
     end_source: "cutoff",
     watched: 4626,
     likes: 0,
+    cover_url: null,
     event_count: 35,
   },
   {
@@ -82,6 +85,7 @@ export const sessions: SessionSummary[] = [
     end_source: "preparing_send_time",
     watched: 248,
     likes: null,
+    cover_url: null,
     event_count: 4,
   },
   {
@@ -98,6 +102,7 @@ export const sessions: SessionSummary[] = [
     end_source: "preparing_send_time",
     watched: null,
     likes: null,
+    cover_url: null,
     event_count: 865,
   },
   {
@@ -113,6 +118,7 @@ export const sessions: SessionSummary[] = [
     end_source: "preparing_send_time",
     watched: 2163,
     likes: 129,
+    cover_url: null,
     event_count: 6,
   },
   {
@@ -129,6 +135,7 @@ export const sessions: SessionSummary[] = [
     end_source: "preparing_send_time",
     watched: 512,
     likes: 47,
+    cover_url: null,
     event_count: 14,
   },
 ]

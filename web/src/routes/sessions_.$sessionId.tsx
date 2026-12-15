@@ -7,7 +7,7 @@ import {
 import { parseSessionId, sessionSearchSchema } from "@/lib/api"
 import { createFileRoute } from "@tanstack/react-router"
 
-export const Route = createFileRoute("/sessions/$sessionId")({
+export const Route = createFileRoute("/sessions_/$sessionId")({
   // ?category=chat|gift|activity，不传是全部；非法值由 schema 降级成「全部」，不把访客挡在报错页外
   validateSearch: sessionSearchSchema,
   // 数据回来之前（以及出错的页面）用这个标题；拿到场次后页面会换成「直播标题 · 主播名 · 万象台」

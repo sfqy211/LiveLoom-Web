@@ -246,21 +246,21 @@ describe("BackButton", () => {
   it("从站内进来时退回浏览器历史", async () => {
     const user = userEvent.setup()
     const { router } = await renderInRouter(<BackButton />, [
-      "/?streamer=a",
+      "/streamers/433351?range=7",
       "/sessions/abc",
     ])
 
-    await user.click(screen.getByRole("link", { name: "返回归档" }))
-    expect(router.history.location.href).toBe("/?streamer=a")
+    await user.click(screen.getByRole("link", { name: "返回主播详情" }))
+    expect(router.history.location.href).toBe("/streamers/433351?range=7")
     expect(router.history.canGoBack()).toBe(false)
   })
 
-  it("没有站内历史时去首页", async () => {
+  it("没有站内历史时去主播名录", async () => {
     const user = userEvent.setup()
     const { router } = await renderInRouter(<BackButton />, ["/sessions/abc"])
 
-    await user.click(screen.getByRole("link", { name: "返回归档" }))
-    expect(router.history.location.href).toBe("/")
+    await user.click(screen.getByRole("link", { name: "返回主播详情" }))
+    expect(router.history.location.href).toBe("/streamers")
   })
 })
 
@@ -290,7 +290,7 @@ describe("TopBar", () => {
     )
 
     expect(screen.queryByRole("link", { name: "万象台" })).not.toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "返回归档" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "返回主播详情" })).toBeInTheDocument()
     expect(screen.getByRole("tablist", { name: "事件分类" })).toBeInTheDocument()
   })
 })

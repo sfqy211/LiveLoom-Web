@@ -3,6 +3,7 @@ import { RouterProvider, createRouter } from "@tanstack/react-router"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { routeTree } from "./routeTree.gen"
+import { parseSearch, stringifySearch } from "./lib/search-params"
 import "./index.css"
 
 /** 旧版用 hash 路由（/#/sessions/<id>）。改成路径路由后把已经分享出去的旧链接接住。 */
@@ -30,6 +31,9 @@ const router = createRouter({
   context: { queryClient },
   defaultPreload: "intent",
   scrollRestoration: true,
+  // 默认的 JSON 序列化会把数字样子的字符串写成 ?q="5050"，见 lib/search-params.ts
+  parseSearch,
+  stringifySearch,
 })
 
 declare module "@tanstack/react-router" {

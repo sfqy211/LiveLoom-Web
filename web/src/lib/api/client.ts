@@ -5,17 +5,29 @@
  * 组件和 hook 只需要区分 kind；请求被调用方中止时原样抛出，不包装成错误态。
  */
 import {
+  adminSessionListResponseSchema,
+  adminSessionSchema,
   eventPageSchema,
   onlineSamplesResponseSchema,
+  overviewSchema,
   roomChangesResponseSchema,
   sessionDetailSchema,
   sessionListResponseSchema,
+  streamerListResponseSchema,
+  streamerProfileResponseSchema,
+  streamerTaxonomySchema,
+  type AdminSession,
+  type AdminSessionListResponse,
   type Category,
   type EventPage,
   type OnlineSample,
+  type Overview,
   type RoomChange,
   type SessionDetail,
   type SessionSummary,
+  type StreamerProfileResponse,
+  type StreamerTaxonomy,
+  type StreamerSummary,
 } from "./schemas"
 import type { z } from "zod"
 
@@ -36,16 +48,68 @@ export class ApiError extends Error {
 
 /** 场次列表单次返回的上限。后端没有游标也没有总数，拿到这么多就意味着可能还有更早的。 */
 export const SESSION_LIST_LIMIT = 200
+/** 主播名录单次返回的上限。 */
+export const STREAMER_LIST_LIMIT = 500
 /** 事件分页每页条数。后端单页上限 2000，200 条足够滚动加载又不至于一次解析太久。 */
 export const EVENTS_PAGE_LIMIT = 200
+/** 管理端场次列表每页条数。管理操作是低频的，一屏多看几条更实用。 */
+export const ADMIN_PAGE_SIZE = 50
 const DEFAULT_TIMEOUT_MS = 15_000
 
 export interface SessionListParams {
   /** 主播名子串（不区分大小写）或精确 UID。 */
   streamer?: string
+  /** 精确主播 UID：只取这一位的场次，不会连带匹配名字里含这串数字的主播。 */
+  uid?: string
   /** 开播日期 YYYY-MM-DD（北京时间）。 */
   date?: string
+  /** 开播日期下界（含当天），北京时间。 */
+  from?: string
+  /** 开播日期上界（含当天），北京时间。 */
+  to?: string
+  /** 跳过前多少条，用于分页。 */
+  offset?: number
   limit?: number
+}
+
+/** 场次列表的一页：sessions 是本页，total 是符合条件的总条数。 */
+export interface SessionPage {
+  sessions: SessionSummary[]
+  total: number
+}
+
+export interface StreamerListParams {
+  /** 主播名子串、精确 UID 或精确直播间号。 */
+  q?: string
+  /** 只看这个社团的主播。 */
+  org?: string
+  /** 只看这个分区的主播。 */
+  division?: string
+  /** `unclassified` 只看未分类（没有社团）的主播。 */
+  scope?: "unclassified"
+  limit?: number
+}
+
+/** 写入主播归属的请求体。两个字段都给 null 就是清空（回到未分类）。 */
+export interface StreamerProfileInput {
+  org: string | null
+  division: string | null
+}
+
+/** 管理端场次列表的筛选条件。 */
+export interface AdminSessionListParams {
+  streamer?: string
+  uid?: string
+  date?: string
+  from?: string
+  to?: string
+  offset?: number
+  limit?: number
+}
+
+export interface StreamerProfileParams {
+  /** 点阵要覆盖的天数，1–366，默认 365。 */
+  days?: number
 }
 
 export interface EventPageParams {
@@ -65,7 +129,27 @@ export interface ApiClientOptions {
 }
 
 export interface ApiClient {
-  fetchSessionList(params: SessionListParams, signal?: AbortSignal): Promise<SessionSummary[]>
+  fetchOverview(signal?: AbortSignal): Promise<Overview>
+  fetchStreamerList(params: StreamerListParams, signal?: AbortSignal): Promise<StreamerSummary[]>
+  fetchSessionList(params: SessionListParams, signal?: AbortSignal): Promise<SessionPage>
+  fetchStreamerProfile(
+    uid: string,
+    params?: StreamerProfileParams,
+    signal?: AbortSignal,
+  ): Promise<StreamerProfileResponse>
+  fetchStreamerTaxonomy(signal?: AbortSignal): Promise<StreamerTaxonomy>
+  setStreamerProfile(uid: string, input: StreamerProfileInput, signal?: AbortSignal): Promise<void>
+
+  // ---- 管理端（靠 HttpOnly 会话 cookie，不需要任何前端令牌）----
+  fetchAdminSession(signal?: AbortSignal): Promise<AdminSession>
+  adminLogin(password: string): Promise<AdminSession>
+  adminLogout(): Promise<void>
+  fetchAdminSessionList(
+    params: AdminSessionListParams,
+    signal?: AbortSignal,
+  ): Promise<AdminSessionListResponse>
+  withdrawSession(sessionId: string): Promise<void>
+  restoreSession(sessionId: string): Promise<void>
   fetchSessionDetail(sessionId: string, signal?: AbortSignal): Promise<SessionDetail>
   fetchEventPage(sessionId: string, params: EventPageParams, signal?: AbortSignal): Promise<EventPage>
   fetchOnline(sessionId: string, signal?: AbortSignal): Promise<OnlineSample[]>
@@ -161,12 +245,16 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "")
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
-  async function request<T>(
+  /**
+   * 发请求并拿到响应体。读和写共用这一段：超时、取消、错误归类只写一次。
+   * 调用方负责解析 body（读接口过 zod，写接口只看状态码）。
+   */
+  async function exchange(
     path: string,
-    schema: z.ZodType<T>,
+    init: { method?: string; body?: unknown },
     query: QueryParams | undefined,
     signal: AbortSignal | undefined,
-  ): Promise<T> {
+  ): Promise<{ status: number; body: string; contentType: string }> {
     // 调用方的 signal 和超时合成一个：谁先触发就取消请求，再靠 timedOut 区分原因
     const controller = new AbortController()
     let timedOut = false
@@ -182,7 +270,19 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       let response: Response
       let body: string
       try {
-        response = await fetch(buildUrl(baseUrl, path, query ?? {}), { signal: controller.signal })
+        response = await fetch(buildUrl(baseUrl, path, query ?? {}), {
+          // 管理接口靠 HttpOnly 会话 cookie 鉴权：同源请求默认就会带上它，
+          // 这里显式写 credentials 只是为了以后换成跨子域部署时不至于丢 cookie。
+          credentials: "same-origin",
+          method: init.method ?? "GET",
+          // 写请求才带 body 与 JSON 头；读请求保持原来的形态
+          body: init.body === undefined ? undefined : JSON.stringify(init.body),
+          headers: {
+            ...(init.body === undefined ? null : { "content-type": "application/json" }),
+            // 管理接口才带凭据：写路径是唯一需要认证的地方
+          },
+          signal: controller.signal,
+        })
         body = await response.text()
       } catch (error) {
         throw toRequestFailure(error, timedOut, signal)
@@ -190,17 +290,58 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       if (!response.ok) {
         throw toHttpError(response.status, response.headers.get("content-type") ?? "", body)
       }
-      return parseBody(response.status, body, schema)
+      return { status: response.status, body, contentType: response.headers.get("content-type") ?? "" }
     } finally {
       clearTimeout(timer)
       signal?.removeEventListener("abort", forwardAbort)
     }
   }
 
+  /** 读接口。`init` 只用于「带 body 但返回结构化结果」的极少数情况（登录）。 */
+  async function request<T>(
+    path: string,
+    schema: z.ZodType<T>,
+    query: QueryParams | undefined,
+    signal: AbortSignal | undefined,
+    init: { method?: string; body?: unknown } = {},
+  ): Promise<T> {
+    const { status, body } = await exchange(path, init, query, signal)
+    return parseBody(status, body, schema)
+  }
+
+  /** 写接口：只要成功与否。错误照常归类，调用方拿 kind 决定怎么提示。 */
+  async function writeRequest(
+    path: string,
+    method: "PUT" | "POST" | "DELETE",
+    payload: unknown,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    await exchange(path, { method, body: payload }, undefined, signal)
+  }
+
   // 场次 ID 已经被 parseSessionId 校验过是 UUID，编码只是不让它成为路径里的变量
   const sessionPath = (sessionId: string) => `/api/v1/sessions/${encodeURIComponent(sessionId)}`
 
   return {
+    fetchOverview(signal) {
+      return request("/api/v1/overview", overviewSchema, undefined, signal)
+    },
+
+    fetchStreamerList(params, signal) {
+      return request(
+        "/api/v1/streamers",
+        streamerListResponseSchema,
+        {
+          q: params.q?.trim() || undefined,
+          org: params.org?.trim() || undefined,
+          division: params.division?.trim() || undefined,
+          scope: params.scope,
+          limit: clampLimit(params.limit, STREAMER_LIST_LIMIT, STREAMER_LIST_LIMIT),
+        },
+        signal,
+      ).then((response) => response.streamers)
+    },
+
     fetchSessionList(params, signal) {
       return request(
         "/api/v1/sessions",
@@ -208,11 +349,90 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         {
           // 后端把空白的主播名当作「不筛选」，这里提前对齐，URL 和缓存键都更干净
           streamer: params.streamer?.trim() || undefined,
+          uid: params.uid?.trim() || undefined,
           date: params.date || undefined,
+          from: params.from || undefined,
+          to: params.to || undefined,
+          offset: params.offset && params.offset > 0 ? params.offset : undefined,
           limit: clampLimit(params.limit, SESSION_LIST_LIMIT, SESSION_LIST_LIMIT),
         },
         signal,
-      ).then((response) => response.sessions)
+      )
+    },
+
+    fetchStreamerProfile(uid, params = {}, signal) {
+      return request(
+        `/api/v1/streamers/${encodeURIComponent(uid)}`,
+        streamerProfileResponseSchema,
+        { days: params.days },
+        signal,
+      )
+    },
+
+    fetchStreamerTaxonomy(signal) {
+      return request("/api/v1/streamers/taxonomy", streamerTaxonomySchema, undefined, signal)
+    },
+
+    fetchAdminSession(signal) {
+      return request("/api/v1/admin/me", adminSessionSchema, undefined, signal)
+    },
+
+    adminLogin(password) {
+      return request("/api/v1/admin/login", adminSessionSchema, undefined, undefined, {
+        method: "POST",
+        body: { password },
+      })
+    },
+
+    async adminLogout() {
+      await exchange("/api/v1/admin/logout", { method: "POST" }, undefined, undefined)
+    },
+
+    fetchAdminSessionList(params, signal) {
+      return request(
+        "/api/v1/admin/sessions",
+        adminSessionListResponseSchema,
+        {
+          streamer: params.streamer?.trim() || undefined,
+          uid: params.uid?.trim() || undefined,
+          date: params.date || undefined,
+          from: params.from || undefined,
+          to: params.to || undefined,
+          offset: params.offset && params.offset > 0 ? params.offset : undefined,
+          limit: clampLimit(params.limit, ADMIN_PAGE_SIZE, SESSION_LIST_LIMIT),
+        },
+        signal,
+      )
+    },
+
+    withdrawSession(sessionId) {
+      // DELETE 没有 body；服务端只要求「会话有效」，不要求 content-type
+      return exchange(
+        `/api/v1/admin/sessions/${encodeURIComponent(sessionId)}`,
+        { method: "DELETE" },
+        undefined,
+        undefined,
+      ).then(() => undefined)
+    },
+
+    restoreSession(sessionId) {
+      return exchange(
+        `/api/v1/admin/sessions/${encodeURIComponent(sessionId)}/restore`,
+        { method: "POST" },
+        undefined,
+        undefined,
+      ).then(() => undefined)
+    },
+
+    setStreamerProfile(uid, input, signal) {
+      // 写接口走 PUT，body 是 {org, division}；成功时 200 带回规整后的值，
+      // 这里只要「成功/失败」，返回值由调用方重新拉一次名录获得。
+      return writeRequest(
+        `/api/v1/admin/streamers/${encodeURIComponent(uid)}/profile`,
+        "PUT",
+        input,
+        signal,
+      )
     },
 
     fetchSessionDetail(sessionId, signal) {
@@ -248,6 +468,17 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 
 const defaultClient = createApiClient()
 
+export const fetchOverview = defaultClient.fetchOverview
+export const fetchAdminSession = defaultClient.fetchAdminSession
+export const adminLogin = defaultClient.adminLogin
+export const adminLogout = defaultClient.adminLogout
+export const fetchAdminSessionList = defaultClient.fetchAdminSessionList
+export const withdrawSession = defaultClient.withdrawSession
+export const restoreSession = defaultClient.restoreSession
+export const fetchStreamerList = defaultClient.fetchStreamerList
+export const fetchStreamerProfile = defaultClient.fetchStreamerProfile
+export const fetchStreamerTaxonomy = defaultClient.fetchStreamerTaxonomy
+export const setStreamerProfile = defaultClient.setStreamerProfile
 export const fetchSessionList = defaultClient.fetchSessionList
 export const fetchSessionDetail = defaultClient.fetchSessionDetail
 export const fetchEventPage = defaultClient.fetchEventPage

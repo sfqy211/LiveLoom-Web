@@ -13,24 +13,87 @@ import {
   type QueryKey,
   type UseQueryResult,
 } from "@tanstack/react-query"
+import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query"
 import { useMemo } from "react"
 import {
+  adminLogin,
+  adminLogout,
   ApiError,
   EVENTS_PAGE_LIMIT,
   fetchEventPage,
   fetchOnline,
+  fetchOverview,
   fetchRoomChanges,
   fetchSessionDetail,
+  fetchAdminSession,
+  fetchAdminSessionList,
   fetchSessionList,
+  fetchStreamerList,
+  fetchStreamerProfile,
+  fetchStreamerTaxonomy,
+  restoreSession,
+  setStreamerProfile,
+  withdrawSession,
+  type AdminSessionListParams,
+  type SessionPage,
+  type StreamerListParams,
+  type StreamerProfileParams,
 } from "./client"
-import type { Category, EventPage, OnlineSample, RoomChange, SessionDetail, SessionSummary } from "./schemas"
+import type {
+  AdminSession,
+  AdminSessionListResponse,
+  Category,
+  EventPage,
+  OnlineSample,
+  Overview,
+  RoomChange,
+  SessionDetail,
+  SessionSummary,
+  StreamerProfileResponse,
+  StreamerSummary,
+  StreamerTaxonomy,
+} from "./schemas"
 
 /** 场次列表里有未结束场次时的轮询间隔。 */
 export const SESSION_LIST_POLL_MS = 15_000
 
+export const overviewKeys = {
+  all: ["overview"] as const,
+}
+
+export const streamerKeys = {
+  list: (params: { q?: string; org?: string; division?: string; scope?: string }) =>
+    [
+      "streamers",
+      "list",
+      params.q?.trim() || null,
+      params.org?.trim() || null,
+      params.division?.trim() || null,
+      params.scope || null,
+    ] as const,
+  taxonomy: ["streamers", "taxonomy"] as const,
+  profile: (uid: string, days: number) => ["streamers", uid, "profile", days] as const,
+}
+
 export const sessionKeys = {
-  list: (params: { streamer?: string; date?: string }) =>
-    ["sessions", "list", params.streamer?.trim() || null, params.date || null] as const,
+  list: (params: {
+    streamer?: string
+    uid?: string
+    date?: string
+    from?: string
+    to?: string
+    offset?: number
+  }) =>
+    [
+      "sessions",
+      "list",
+      params.streamer?.trim() || null,
+      params.uid?.trim() || null,
+      params.date || null,
+      params.from || null,
+      params.to || null,
+      params.offset ?? 0,
+    ] as const,
   detail: (sessionId: string) => ["sessions", sessionId] as const,
   events: (sessionId: string, category: Category | undefined) =>
     ["sessions", sessionId, "events", category ?? "all"] as const,
@@ -67,18 +130,126 @@ function flattenPages(data: InfiniteData<EventPage, Cursor> | undefined): Danmak
 /** useSessionList 的筛选条件（不含 limit，条数由 hook 决定）。 */
 export interface SessionListFilter {
   streamer?: string
+  /** 精确主播 UID。主播名录里锁定某一位时用。 */
+  uid?: string
   date?: string
+  /** 开播日期下界（含当天），北京时间。 */
+  from?: string
+  /** 开播日期上界（含当天），北京时间。 */
+  to?: string
 }
 
+/** 场次分页每页条数。默认值也用于「要不要显示翻页」的判断。 */
+export const SESSION_PAGE_SIZE = 30
+
+/**
+ * 场次列表。只关心数组本身的页面（目录、主播锁定）用这个；
+ * 需要总条数和翻页的页面用 [`useSessionPage`]。
+ */
 export function useSessionList(params: SessionListFilter): UseQueryResult<SessionSummary[], ApiError> {
-  return useQuery<SessionSummary[], ApiError>({
+  return useQuery<SessionPage, ApiError, SessionSummary[]>({
     queryKey: sessionKeys.list(params),
     queryFn: ({ signal }) => fetchSessionList(params, signal),
-    // 切换筛选时先留着上一份列表（此时 isPlaceholderData 为 true），由页面画局部加载指示，避免整页闪白
+    placeholderData: keepPreviousData,
+    // 列表本身只要 sessions；total 留给需要翻页的页面
+    select: (page) => page.sessions,
+    refetchInterval: (query) =>
+      query.state.data?.sessions.some((session) => !session.ended) ? SESSION_LIST_POLL_MS : false,
+    retry,
+  })
+}
+
+/**
+ * 场次分页。返回值里带 total，页面据此判断要不要显示「上一页 / 下一页」。
+ * 切页时保留上一页的数据（isPlaceholderData 为 true），列表不会闪成骨架。
+ */
+export function useSessionPage(
+  params: SessionListFilter & { offset?: number; limit?: number; enabled?: boolean },
+): UseQueryResult<SessionPage, ApiError> {
+  return useQuery<SessionPage, ApiError>({
+    queryKey: sessionKeys.list(params),
+    queryFn: ({ signal }) => fetchSessionList(params, signal),
+    enabled: params.enabled ?? true,
     placeholderData: keepPreviousData,
     // 只有录到一半的场次才会变，全部结束后就不再轮询
     refetchInterval: (query) =>
-      query.state.data?.some((session) => !session.ended) ? SESSION_LIST_POLL_MS : false,
+      query.state.data?.sessions.some((session) => !session.ended) ? SESSION_LIST_POLL_MS : false,
+    retry,
+  })
+}
+
+/**
+ * 主播详情：累计数字 + 每日活跃度。点阵覆盖的天数进缓存键——
+ * 换范围就是另一份数据，不能拿旧的点阵顶上。
+ */
+export function useStreamerProfile(
+  uid: string,
+  params: StreamerProfileParams = {},
+): UseQueryResult<StreamerProfileResponse, ApiError> {
+  const days = params.days ?? 365
+  return useQuery<StreamerProfileResponse, ApiError>({
+    queryKey: streamerKeys.profile(uid, days),
+    queryFn: ({ signal }) => fetchStreamerProfile(uid, { days }, signal),
+    placeholderData: keepPreviousData,
+    // 有场次在录的时候活跃度还在涨
+    refetchInterval: (query) =>
+      query.state.data?.streamer.live ? OVERVIEW_POLL_MS : false,
+    retry,
+  })
+}
+
+/**
+ * 首页的全量统计。轮询比列表慢一档：这些是累计数字，不需要每 15 秒刷一次；
+ * 但只要有场次在录，事件数和热度曲线就会一直变，所以仍然要刷新。
+ */
+export const OVERVIEW_POLL_MS = 30_000
+
+export function useOverview(): UseQueryResult<Overview, ApiError> {
+  return useQuery<Overview, ApiError>({
+    queryKey: overviewKeys.all,
+    queryFn: ({ signal }) => fetchOverview(signal),
+    refetchInterval: (query) => (query.state.data?.totals.live_sessions ? OVERVIEW_POLL_MS : false),
+    retry,
+  })
+}
+
+/** 名录里出现过的社团与分区，筛选器用。 */
+export function useStreamerTaxonomy(): UseQueryResult<StreamerTaxonomy, ApiError> {
+  return useQuery<StreamerTaxonomy, ApiError>({
+    queryKey: streamerKeys.taxonomy,
+    queryFn: ({ signal }) => fetchStreamerTaxonomy(signal),
+    retry,
+  })
+}
+
+/**
+ * 写一位主播的归属。成功后同时刷新名录、分类汇总和这位的详情——
+ * 换了社团之后这三处都会变，只刷一个会让界面自相矛盾。
+ */
+export function useSetStreamerProfile(): UseMutationResult<
+  void,
+  ApiError,
+  { uid: string; org: string | null; division: string | null }
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ uid, org, division }) => setStreamerProfile(uid, { org, division }),
+    onSuccess: () => {
+      // 归属会出现在名录、分类汇总、详情页和点阵的天数变体里：
+      // 按前缀失效整个 ["streamers"]，不要只清某一天的缓存键。
+      void queryClient.invalidateQueries({ queryKey: ["streamers"] })
+    },
+  })
+}
+
+export function useStreamerList(params: StreamerListParams): UseQueryResult<StreamerSummary[], ApiError> {
+  return useQuery<StreamerSummary[], ApiError>({
+    queryKey: streamerKeys.list(params),
+    queryFn: ({ signal }) => fetchStreamerList(params, signal),
+    placeholderData: keepPreviousData,
+    // 有主播在录的时候名录里的数字还在涨；没有就不轮询
+    refetchInterval: (query) =>
+      query.state.data?.some((streamer) => streamer.live) ? OVERVIEW_POLL_MS : false,
     retry,
   })
 }
@@ -169,4 +340,94 @@ export function useSessionRoomChanges(
     refetchInterval: options.refetchInterval,
     retry,
   })
+}
+
+/**
+ * 管理端。
+ *
+ * 会话在 HttpOnly cookie 里，前端读不到也不需要读：`useAdminSession` 问服务端
+ * 「我现在是不是管理员」，页面据此决定渲染登录表单还是管理面板。
+ * 所有管理 mutation 成功后都失效 `["admin", ...]` 前缀，让列表与自检同步刷新。
+ */
+export const adminKeys = {
+  session: ["admin", "session"] as const,
+  sessions: (params: AdminSessionListParams) =>
+    [
+      "admin",
+      "sessions",
+      params.streamer?.trim() || null,
+      params.uid?.trim() || null,
+      params.date || null,
+      params.from || null,
+      params.to || null,
+      params.offset ?? 0,
+    ] as const,
+}
+
+export function useAdminSession(): UseQueryResult<AdminSession, ApiError> {
+  return useQuery<AdminSession, ApiError>({
+    queryKey: adminKeys.session,
+    queryFn: ({ signal }) => fetchAdminSession(signal),
+    // 会话状态是「当前这一下」的事实，不做缓存复用：登录/登出都会让它瞬间变化，
+    // 用 staleTime 省掉的那一次请求，换来的是「刚登录还是未登录」这种自相矛盾的界面。
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+export function useAdminLogin(): UseMutationResult<AdminSession, ApiError, string> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (password: string) => adminLogin(password),
+    onSuccess: (session) => {
+      queryClient.setQueryData(adminKeys.session, session)
+    },
+  })
+}
+
+export function useAdminLogout(): UseMutationResult<void, ApiError, void> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => adminLogout(),
+    onSuccess: () => {
+      queryClient.setQueryData(adminKeys.session, { authenticated: false })
+      queryClient.removeQueries({ queryKey: ["admin"] })
+    },
+  })
+}
+
+export function useAdminSessionList(
+  params: AdminSessionListParams,
+): UseQueryResult<AdminSessionListResponse, ApiError> {
+  return useQuery<AdminSessionListResponse, ApiError>({
+    queryKey: adminKeys.sessions(params),
+    queryFn: ({ signal }) => fetchAdminSessionList(params, signal),
+    placeholderData: keepPreviousData,
+    retry,
+  })
+}
+
+/** 撤回 / 恢复共用一套失效逻辑：改完刷新管理端场次与公开列表。 */
+function useSessionVisibilityMutation(
+  mutationFn: (sessionId: string) => Promise<void>,
+): UseMutationResult<void, ApiError, string> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin"] })
+      // 公开侧的数字也要跟着变（首页曲线、主播名录与详情）
+      void queryClient.invalidateQueries({ queryKey: ["sessions"] })
+      void queryClient.invalidateQueries({ queryKey: overviewKeys.all })
+      void queryClient.invalidateQueries({ queryKey: ["streamers"] })
+    },
+  })
+}
+
+export function useWithdrawSession(): UseMutationResult<void, ApiError, string> {
+  return useSessionVisibilityMutation(withdrawSession)
+}
+
+export function useRestoreSession(): UseMutationResult<void, ApiError, string> {
+  return useSessionVisibilityMutation(restoreSession)
 }

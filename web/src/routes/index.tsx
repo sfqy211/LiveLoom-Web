@@ -1,54 +1,44 @@
-import { DirectoryPage } from "@/components/directory"
-import { createFileRoute } from "@tanstack/react-router"
+import { OverviewPage } from "@/components/overview"
+import { SiteNav } from "@/components/glass"
+import { SITE_NAV } from "@/lib/nav"
+import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { useCallback } from "react"
-import { directorySearchSchema, type DirectorySearch } from "@/lib/api"
 
 /**
- * 路由只做接线：读 URL 上的筛选条件、把页面的操作写回 URL。
- * 页面组件不反过来 import 这个文件，免得两边循环引用。
+ * 首页：全站统计 + 边打边搜的主播搜索。
+ *
+ * 搜索不再是「提交关键词跳去名录」，而是选中候选直接进主播详情页。
+ * 首页没有任何 URL 条件，也就没有 search 校验。
  */
-function DirectoryRoute() {
-  // URL 是外人可以随手改的：坏掉的条件在校验时被丢弃，页面回到无筛选，而不是报错
-  const filters = Route.useSearch()
-  const navigate = Route.useNavigate()
+function HomeRoute() {
+  const navigate = useNavigate()
 
-  // 回调都写成不依赖当前筛选值的形态（用函数式更新去合并），页面里的防抖才不会被重渲染打断
-  const onKeywordCommit = useCallback(
-    (keyword: string | undefined) => {
-      // 边打字边筛选是「就地收窄」，替换当前历史记录，免得后退时要一格格退出关键词
+  const onOpenStreamer = useCallback(
+    (uid: string) => {
       void navigate({
-        to: "/",
-        search: (prev) => ({ ...prev, streamer: keyword }),
-        replace: true,
+        to: "/streamers/$uid",
+        params: { uid },
+        search: { range: "30" },
       })
     },
     [navigate],
   )
 
-  const onDateChange = useCallback(
-    (day: string | undefined) => {
-      // 选日期是一个明确的步骤，后退应该能回到选之前
-      void navigate({ to: "/", search: (prev) => ({ ...prev, date: day }) })
-    },
-    [navigate],
-  )
-
-  const onClear = useCallback(() => {
-    void navigate({ to: "/", search: {} })
-  }, [navigate])
-
   return (
-    <DirectoryPage
-      filters={filters}
-      onKeywordCommit={onKeywordCommit}
-      onDateChange={onDateChange}
-      onClear={onClear}
-    />
+    <OverviewPage onOpenStreamer={onOpenStreamer} nav={<SiteNav items={SITE_NAV} />} />
   )
 }
 
 export const Route = createFileRoute("/")({
-  validateSearch: (search): DirectorySearch => directorySearchSchema.parse(search),
-  head: () => ({ meta: [{ title: "直播归档 · 万象台" }] }),
-  component: DirectoryRoute,
+  head: () => ({
+    meta: [
+      { title: "万象台 · B 站直播文字归档" },
+      {
+        name: "description",
+        content:
+          "万象台收录 B 站直播的弹幕、礼物与在线人数。按主播名、UID 或直播间号找到某位主播，回看他录过的每一场。",
+      },
+    ],
+  }),
+  component: HomeRoute,
 })

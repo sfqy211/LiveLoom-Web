@@ -1,0 +1,39 @@
+import { cn } from "@/lib/utils"
+
+/** 归属的展示形态。两个字段都可能为空。 */
+export interface ClassificationProps {
+  org: string | null
+  division: string | null
+  className?: string
+}
+
+/**
+ * 「社团 / 分区」的短标签，用在名录行和详情页头部。
+ *
+ * 规则：
+ * - 有社团：显示社团名，有分区时接一个「· 分区」；
+ * - 没有社团：明确写「未分类」，不空着——空着会让人以为数据没加载出来；
+ *   这时如果仍有分区，把它一起写出来（未分类也允许有分区）。
+ */
+export function Classification({ org, division, className }: ClassificationProps) {
+  const unclassified = !org
+  return (
+    <span
+      className={cn(
+        "inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-caption",
+        unclassified ? "bg-fill text-label-tertiary" : "bg-tint/10 text-tint",
+        className,
+      )}
+    >
+      <span className="truncate">{org ?? "未分类"}</span>
+      {division ? (
+        <>
+          <span aria-hidden="true" className="text-label-tertiary">
+            ·
+          </span>
+          <span className="truncate text-label-secondary">{division}</span>
+        </>
+      ) : null}
+    </span>
+  )
+}

@@ -292,6 +292,8 @@ export const sessionSummarySchema = z.object({
   end_source: z.nullable(z.string()),
   watched: z.nullable(z.int()),
   likes: z.nullable(z.int()),
+  /** 开播时的直播间封面（B 站 `user_cover`）。老数据没有封面时为 null。 */
+  cover_url: z.nullable(z.string()),
   event_count: z.int(),
 })
 
@@ -299,7 +301,49 @@ export type SessionSummary = z.output<typeof sessionSummarySchema>
 
 export const sessionListResponseSchema = z.object({
   sessions: z.array(sessionSummarySchema),
+  /** 符合筛选条件的总场次数，不受 limit / offset 影响。 */
+  total: z.int(),
 })
+
+/** GET /api/v1/streamers/{uid} 的累计数字。 */
+export const streamerProfileSchema = z.object({
+  streamer_uid: z.string(),
+  streamer_name: z.string(),
+  room_id: z.string(),
+  title: z.string(),
+  session_count: z.int(),
+  event_count: z.int(),
+  watched: z.int(),
+  likes: z.int(),
+  first_live_start_ms: z.int(),
+  last_live_start_ms: z.int(),
+  live: z.boolean(),
+  org: z.nullable(z.string()),
+  division: z.nullable(z.string()),
+})
+
+export type StreamerProfile = z.output<typeof streamerProfileSchema>
+
+/** 点阵里的一天：只有真的直播过的日子才会出现。 */
+export const streamerDaySchema = z.object({
+  /** 北京时间日期 YYYY-MM-DD。 */
+  day: z.string(),
+  sessions: z.int(),
+  events: z.int(),
+  watched: z.int(),
+})
+
+export type StreamerDay = z.output<typeof streamerDaySchema>
+
+export const streamerProfileResponseSchema = z.object({
+  streamer: streamerProfileSchema,
+  days: z.int(),
+  start_day: z.string(),
+  end_day: z.string(),
+  activity: z.array(streamerDaySchema),
+})
+
+export type StreamerProfileResponse = z.output<typeof streamerProfileResponseSchema>
 
 export const eventCountsSchema = z.object({
   chat: z.int(),
@@ -353,3 +397,116 @@ export const roomChangesResponseSchema = z.object({
   session_id: uuidSchema,
   changes: z.array(roomChangeSchema),
 })
+
+/** GET /api/v1/overview 的累计数字。缺失的汇总不当作 0，由字段本身区分。 */
+export const overviewTotalsSchema = z.object({
+  sessions: z.int(),
+  streamers: z.int(),
+  events: z.int(),
+  watched: z.int(),
+  likes: z.int(),
+  live_sessions: z.int(),
+  live_streamers: z.int(),
+  watched_sessions: z.int(),
+  first_live_start_ms: z.nullable(z.int()),
+})
+
+export type OverviewTotals = z.output<typeof overviewTotalsSchema>
+
+export const overviewBucketSchema = z.object({
+  at_ms: z.int(),
+  events: z.int(),
+  /** 进场事件数。 */
+  entries: z.int(),
+  /** 弹幕数。 */
+  chats: z.int(),
+  /** 礼物相关事件数（gift / superChat / guard）。 */
+  gifts: z.int(),
+  /** 这一小时的平均在线人数；没有采样时为 null。 */
+  online_avg: z.nullable(z.int()),
+  active_sessions: z.int(),
+})
+
+export type OverviewBucket = z.output<typeof overviewBucketSchema>
+
+export const overviewWindowSchema = z.object({
+  hours: z.int(),
+  start_ms: z.int(),
+  end_ms: z.int(),
+  events: z.int(),
+  previous_events: z.int(),
+  peak: z.nullable(overviewBucketSchema),
+  buckets: z.array(overviewBucketSchema),
+})
+
+export type OverviewWindow = z.output<typeof overviewWindowSchema>
+
+export const overviewSchema = z.object({
+  totals: overviewTotalsSchema,
+  window: overviewWindowSchema,
+})
+
+export type Overview = z.output<typeof overviewSchema>
+
+/** GET /api/v1/streamers 的一位主播。会话数、事件数是累计值，其余取自最近一场。 */
+export const streamerSummarySchema = z.object({
+  streamer_uid: z.string(),
+  streamer_name: z.string(),
+  room_id: z.string(),
+  title: z.string(),
+  session_count: z.int(),
+  event_count: z.int(),
+  first_live_start_ms: z.int(),
+  last_live_start_ms: z.int(),
+  live: z.boolean(),
+  /** 所属社团。null 表示「未分类」。 */
+  org: z.nullable(z.string()),
+  /** 所属分区。未分类的主播也可以有。 */
+  division: z.nullable(z.string()),
+})
+
+export type StreamerSummary = z.output<typeof streamerSummarySchema>
+
+export const streamerListResponseSchema = z.object({
+  streamers: z.array(streamerSummarySchema),
+})
+
+/** 名录里出现过的社团与它下面的分区。 */
+export const orgEntrySchema = z.object({
+  name: z.string(),
+  divisions: z.array(z.string()),
+  streamers: z.int(),
+})
+
+export type OrgEntry = z.output<typeof orgEntrySchema>
+
+export const streamerTaxonomySchema = z.object({
+  orgs: z.array(orgEntrySchema),
+  /** 没有社团的主播数，对应界面上的「未分类」。 */
+  unclassified: z.int(),
+})
+
+export type StreamerTaxonomy = z.output<typeof streamerTaxonomySchema>
+
+/** GET /api/v1/admin/me：当前浏览器有没有管理员会话。 */
+export const adminSessionSchema = z.object({
+  authenticated: z.boolean(),
+})
+
+export type AdminSession = z.output<typeof adminSessionSchema>
+
+/** 管理端场次：公开摘要 + 撤回时间。 */
+export const adminSessionSummarySchema = sessionSummarySchema.extend({
+  withdrawn_at_ms: z.nullable(z.int()),
+})
+
+export type AdminSessionSummary = z.output<typeof adminSessionSummarySchema>
+
+export const adminSessionListResponseSchema = z.object({
+  sessions: z.array(adminSessionSummarySchema),
+  total: z.int(),
+  /** 其中已撤回的场次数。 */
+  withdrawn: z.int(),
+})
+
+export type AdminSessionListResponse = z.output<typeof adminSessionListResponseSchema>

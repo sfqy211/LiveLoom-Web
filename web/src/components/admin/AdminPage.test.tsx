@@ -1,0 +1,282 @@
+import { QueryClientProvider } from "@tanstack/react-query"
+import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router"
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { HttpResponse, http, type RequestHandler } from "msw"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
+import { routeTree } from "@/routeTree.gen"
+import { API_PATH, createApiMock, responses } from "@/test/fixtures/api-handlers"
+import { STREAMERS, streamerProfileFixture, taxonomyFixture } from "@/test/fixtures/api-overview"
+import { sessions } from "@/test/fixtures/api-sessions"
+import { parseSearch, stringifySearch } from "@/lib/search-params"
+import { newQueryClient } from "@/test/fixtures/query-client"
+
+const mock = createApiMock()
+
+beforeAll(() => mock.listen())
+afterEach(() => mock.reset())
+afterAll(() => mock.close())
+
+/** 管理端的场次夹具：两场正常 + 一场已撤回。 */
+function adminSessions(withdrawnIndex = 2) {
+  return sessions.slice(0, 3).map((session, index) => ({
+    ...session,
+    withdrawn_at_ms: index === withdrawnIndex ? 1_797_000_000_000 : null,
+  }))
+}
+
+interface Options {
+  authenticated?: boolean
+  /** 各接口的响应。 */
+  loginResponder?: RequestHandler
+  withdrawResponder?: RequestHandler
+  restoreResponder?: RequestHandler
+}
+
+async function renderAdmin(entry = "/admin", options: Options = {}) {
+  const {
+    authenticated = false,
+    loginResponder,
+    withdrawResponder,
+    restoreResponder,
+  } = options
+
+  mock.reset(
+    http.get(API_PATH.adminMe, () => responses.ok({ authenticated })),
+    loginResponder ??
+      http.post("*/api/v1/admin/login", () => responses.ok({ authenticated: true })),
+    http.post("*/api/v1/admin/logout", () => new HttpResponse(null, { status: 204 })),
+    http.get(API_PATH.adminSessions, () =>
+      responses.ok({
+        sessions: adminSessions(),
+        total: 3,
+        withdrawn: 1,
+      }),
+    ),
+    withdrawResponder ??
+      http.delete("*/api/v1/admin/sessions/:id", () => new HttpResponse(null, { status: 204 })),
+    restoreResponder ??
+      http.post("*/api/v1/admin/sessions/:id/restore", () => new HttpResponse(null, { status: 204 })),
+    http.get(API_PATH.streamers, () => responses.ok({ streamers: STREAMERS })),
+    http.get(API_PATH.streamerTaxonomy, () => responses.ok(taxonomyFixture())),
+    http.get(API_PATH.streamerProfile, ({ request }) => {
+      const days = Number(new URL(request.url).searchParams.get("days") ?? 365)
+      return responses.ok(streamerProfileFixture(STREAMERS[0], days))
+    }),
+    http.put(API_PATH.adminProfile, () =>
+      responses.ok({ streamer_uid: "433351", org: null, division: null }),
+    ),
+    http.get(API_PATH.list, () => responses.ok({ sessions, total: sessions.length })),
+  )
+
+  const queryClient = newQueryClient()
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [entry] }),
+    context: { queryClient },
+    parseSearch,
+    stringifySearch,
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  return { router }
+}
+
+const loginRequests = () =>
+  mock.requests.filter((url) => url.pathname === "/api/v1/admin/login")
+const adminSessionRequests = () =>
+  mock.requests.filter((url) => url.pathname.startsWith("/api/v1/admin/sessions"))
+
+describe("AdminLogin · 未登录", () => {
+  it("未登录时显示密码框，不渲染管理面板", async () => {
+    await renderAdmin()
+
+    expect(await screen.findByRole("heading", { level: 1, name: "管理员登录" })).toBeInTheDocument()
+    expect(screen.getByLabelText("密码")).toHaveAttribute("type", "password")
+    expect(screen.queryByRole("heading", { level: 1, name: "管理面板" })).not.toBeInTheDocument()
+  })
+
+  it("提交后把密码发给登录接口，成功后切到面板", async () => {
+    const user = userEvent.setup()
+    const bodies: unknown[] = []
+    await renderAdmin("/admin", {
+      loginResponder: http.post("*/api/v1/admin/login", async ({ request }) => {
+        bodies.push(await request.json())
+        return responses.ok({ authenticated: true })
+      }),
+    })
+
+    await user.type(await screen.findByLabelText("密码"), "hunter2")
+    await user.click(screen.getByRole("button", { name: "登录" }))
+
+    await waitFor(() => expect(bodies).toEqual([{ password: "hunter2" }]))
+    expect(await screen.findByRole("heading", { level: 1, name: "管理面板" })).toBeInTheDocument()
+  })
+
+  it("密码错误时留在登录页，并说明原因", async () => {
+    const user = userEvent.setup()
+    await renderAdmin("/admin", {
+      loginResponder: http.post("*/api/v1/admin/login", () =>
+        new HttpResponse(null, { status: 401 }),
+      ),
+    })
+
+    await user.type(await screen.findByLabelText("密码"), "wrong")
+    await user.click(screen.getByRole("button", { name: "登录" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("登录失败")
+    expect(screen.getByRole("heading", { level: 1, name: "管理员登录" })).toBeInTheDocument()
+  })
+
+  it("空密码不提交", async () => {
+    await renderAdmin()
+
+    expect(await screen.findByRole("button", { name: "登录" })).toBeDisabled()
+    expect(loginRequests()).toHaveLength(0)
+  })
+
+  it("登录页明确说明公开站是只读的", async () => {
+    await renderAdmin()
+    expect(await screen.findByText(/公开站点是只读的/)).toBeInTheDocument()
+  })
+})
+
+describe("AdminDashboard · 已登录", () => {
+  it("默认展示主播归属页签，列出主播并给出编辑入口", async () => {
+    await renderAdmin("/admin", { authenticated: true })
+
+    // 等页签本身出现：它只在面板真正渲染后才有（骨架里的 h1 是 sr-only 的）
+    expect(await screen.findByRole("button", { name: "主播归属" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    expect(await screen.findByText("夜航星")).toBeInTheDocument()
+    expect(screen.getAllByRole("button", { name: "编辑归属" }).length).toBeGreaterThan(0)
+  })
+
+  it("切到「场次」页签：列出场次、标出已撤回的那一场", async () => {
+    const user = userEvent.setup()
+    await renderAdmin("/admin", { authenticated: true })
+
+    await user.click(await screen.findByRole("button", { name: "场次" }))
+
+    // 三场都在（含撤回），其中一场带标记
+    expect(await screen.findByText("已撤回")).toBeInTheDocument()
+    const rows = screen.getAllByRole("listitem")
+    expect(rows).toHaveLength(3)
+    // 撤回的那一场给的是「恢复」，其余给「撤回」
+    const restore = screen.getByRole("button", { name: "恢复" })
+    expect(within(restore.closest("li") as HTMLElement).getByText("已撤回")).toBeInTheDocument()
+    expect(screen.getAllByRole("button", { name: "撤回" })).toHaveLength(2)
+  })
+
+  it("撤回一场：调用 DELETE，并把已撤回数刷新", async () => {
+    const user = userEvent.setup()
+    const calls: string[] = []
+    await renderAdmin("/admin", {
+      authenticated: true,
+      withdrawResponder: http.delete("*/api/v1/admin/sessions/:id", ({ request }) => {
+        calls.push(new URL(request.url).pathname)
+        return new HttpResponse(null, { status: 204 })
+      }),
+    })
+
+    await user.click(await screen.findByRole("button", { name: "场次" }))
+    const withdrawButtons = await screen.findAllByRole("button", { name: "撤回" })
+    await user.click(withdrawButtons[0])
+
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toMatch(/^\/api\/v1\/admin\/sessions\//)
+    // 列表被重新拉取（失效后自动重取）
+    await waitFor(() =>
+      expect(adminSessionRequests().filter((url) => url.pathname === "/api/v1/admin/sessions").length)
+        .toBeGreaterThan(1),
+    )
+  })
+
+  it("恢复一场：调用 restore 接口", async () => {
+    const user = userEvent.setup()
+    const calls: string[] = []
+    await renderAdmin("/admin", {
+      authenticated: true,
+      restoreResponder: http.post("*/api/v1/admin/sessions/:id/restore", ({ request }) => {
+        calls.push(new URL(request.url).pathname)
+        return new HttpResponse(null, { status: 204 })
+      }),
+    })
+
+    await user.click(await screen.findByRole("button", { name: "场次" }))
+    await user.click(await screen.findByRole("button", { name: "恢复" }))
+
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toMatch(/\/restore$/)
+  })
+
+  it("操作失败时说明原因", async () => {
+    const user = userEvent.setup()
+    await renderAdmin("/admin", {
+      authenticated: true,
+      withdrawResponder: http.delete("*/api/v1/admin/sessions/:id", () => responses.notFound()),
+    })
+
+    await user.click(await screen.findByRole("button", { name: "场次" }))
+    const withdrawButtons = await screen.findAllByRole("button", { name: "撤回" })
+    await user.click(withdrawButtons[0])
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("已经不在了")
+  })
+
+  it("退出登录会调用登出接口并回到登录页", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderAdmin("/admin", { authenticated: true })
+
+    await user.click(await screen.findByRole("button", { name: "退出登录" }))
+
+    await waitFor(() =>
+      expect(mock.requests.some((url) => url.pathname === "/api/v1/admin/logout")).toBe(true),
+    )
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin"))
+  })
+
+  it("提供回到公开站的链接", async () => {
+    await renderAdmin("/admin", { authenticated: true })
+    expect(await screen.findByRole("link", { name: "回到公开站" })).toHaveAttribute("href", "/")
+  })
+})
+
+describe("管理页 · 会话自检", () => {
+  it("自检还没回来时显示骨架，不先闪登录框", async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    mock.reset(
+      http.get(API_PATH.adminMe, async () => {
+        await gate
+        return responses.ok({ authenticated: true })
+      }),
+    )
+    const queryClient = newQueryClient()
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({ initialEntries: ["/admin"] }),
+      context: { queryClient },
+      parseSearch,
+      stringifySearch,
+    })
+    await router.load()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByRole("status", { name: "正在加载" })).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { level: 1, name: "管理员登录" })).not.toBeInTheDocument()
+    release()
+  })
+})

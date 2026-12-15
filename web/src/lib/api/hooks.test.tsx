@@ -262,7 +262,7 @@ describe("useSessionEvents", () => {
 
 describe("useSessionList", () => {
   it("loads the list for the given filters and keeps blank filters out of the request", async () => {
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions })))
+    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions, total: sessions.length })))
 
     const { result } = renderHook(() => useSessionList({}), { wrapper: createWrapper() })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -282,9 +282,9 @@ describe("useSessionList", () => {
       http.get(API_PATH.list, async ({ request }) => {
         if (new URL(request.url).searchParams.has("streamer")) {
           await gate
-          return responses.ok({ sessions: filtered })
+          return responses.ok({ sessions: filtered, total: filtered.length })
         }
-        return responses.ok({ sessions })
+        return responses.ok({ sessions, total: sessions.length })
       }),
     )
 
@@ -315,7 +315,7 @@ describe("useSessionList", () => {
     let served = 0
     // 第一次返回录制中的一场，第二次（也就是第一次轮询）返回全部结束
     mock.reset(
-      http.get(API_PATH.list, () => responses.ok({ sessions: (served += 1) === 1 ? sessions : ended })),
+      http.get(API_PATH.list, () => responses.ok({ sessions: (served += 1) === 1 ? sessions : ended, total: (served += 1) === 1 ? sessions : ended.length })),
     )
     const clock = createClock()
 
@@ -339,7 +339,7 @@ describe("useSessionList", () => {
   it("does not poll when every session has already ended", async () => {
     vi.useFakeTimers()
     const ended = sessions.map((session) => ({ ...session, ended: true }))
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: ended })))
+    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: ended, total: ended.length })))
     const clock = createClock()
 
     const { result } = renderHook(() => useSessionList({}), { wrapper: createWrapper() })
@@ -353,7 +353,7 @@ describe("useSessionList", () => {
 
   it("does not poll an empty list", async () => {
     vi.useFakeTimers()
-    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: [] })))
+    mock.reset(http.get(API_PATH.list, () => responses.ok({ sessions: [], total: 0 })))
     const clock = createClock()
 
     const { result } = renderHook(() => useSessionList({ streamer: "查无此人" }), { wrapper: createWrapper() })

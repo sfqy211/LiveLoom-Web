@@ -216,7 +216,9 @@ describe("dirty events are refused", () => {
 
 describe("envelope schemas", () => {
   it("parses the session list", () => {
-    expect(sessionListResponseSchema.parse({ sessions }).sessions).toHaveLength(sessions.length)
+    expect(
+      sessionListResponseSchema.parse({ sessions, total: sessions.length }).sessions,
+    ).toHaveLength(sessions.length)
   })
 
   it("refuses a session with a non-UUID id or a string where a number belongs", () => {

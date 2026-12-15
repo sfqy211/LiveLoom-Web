@@ -9,6 +9,13 @@ import { setupServer, type SetupServer } from "msw/node"
 import type { AnyHandler } from "msw"
 
 export const API_PATH = {
+  overview: "*/api/v1/overview",
+  streamers: "*/api/v1/streamers",
+  streamerProfile: "*/api/v1/streamers/:uid",
+  streamerTaxonomy: "*/api/v1/streamers/taxonomy",
+  adminMe: "*/api/v1/admin/me",
+  adminProfile: "*/api/v1/admin/streamers/:uid/profile",
+  adminSessions: "*/api/v1/admin/sessions",
   list: "*/api/v1/sessions",
   detail: "*/api/v1/sessions/:id",
   events: "*/api/v1/sessions/:id/events",

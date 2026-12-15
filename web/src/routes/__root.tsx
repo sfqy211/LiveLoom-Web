@@ -5,11 +5,13 @@ import {
   ChromeButton,
   ChromeLink,
   PageContainer,
+  SiteNav,
   StateView,
   TopBar,
 } from "@/components/glass"
 import { Toaster } from "@/components/ui/sonner"
 import { Wallpaper } from "@/components/wallpaper"
+import { SITE_NAV } from "@/lib/nav"
 
 function SiteFooter() {
   return (
@@ -55,14 +57,14 @@ function AppShell() {
 function NotFoundView() {
   return (
     <>
-      <TopBar />
+      <TopBar nav={<SiteNav items={SITE_NAV} />} />
       <PageContainer>
         <StateView
           state="empty"
           headingLevel={1}
           title="找不到这个页面"
           description="链接可能写错了，或者这一页已经不在了。"
-          action={<ChromeLink href="/">回到归档</ChromeLink>}
+          action={<ChromeLink href="/">回到首页</ChromeLink>}
         />
       </PageContainer>
     </>

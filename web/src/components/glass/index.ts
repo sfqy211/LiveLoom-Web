@@ -19,6 +19,7 @@
 export { TopBar, type TopBarProps } from "./top-bar"
 export { BackButton, type BackButtonProps } from "./back-button"
 export { ThemeToggle } from "./theme-toggle"
+export { SiteNav, type SiteNavProps, type SiteNavItem } from "./site-nav"
 export { BrandMark } from "./brand"
 export {
   ChromeButton,

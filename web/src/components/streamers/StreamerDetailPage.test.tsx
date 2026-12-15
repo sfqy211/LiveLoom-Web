@@ -1,0 +1,352 @@
+import { QueryClientProvider } from "@tanstack/react-query"
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRouter,
+} from "@tanstack/react-router"
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { http } from "msw"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
+import { routeTree } from "@/routeTree.gen"
+import { API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
+import { STREAMERS, streamerProfileFixture } from "@/test/fixtures/api-overview"
+import { sessions } from "@/test/fixtures/api-sessions"
+import { parseSearch, stringifySearch } from "@/lib/search-params"
+import {
+  activeDayCount,
+  buildHeatmap,
+  dayFromIndex,
+  dayIndex,
+  describeActivity,
+  describeDay,
+  weekdayIndex,
+} from "./heatmap"
+import { rangeFrom } from "./range-values"
+import { newQueryClient } from "@/test/fixtures/query-client"
+
+const mock = createApiMock()
+
+beforeAll(() => mock.listen())
+afterEach(() => mock.reset())
+afterAll(() => mock.close())
+
+function profileHandler(streamerIndex = 0) {
+  return http.get(API_PATH.streamerProfile, ({ request }) => {
+    const days = Number(new URL(request.url).searchParams.get("days") ?? 365)
+    return responses.ok(streamerProfileFixture(STREAMERS[streamerIndex], days))
+  })
+}
+
+/** 按 from/to/date 筛场次，并分页。和真实后端的口径一致，断言才有意义。 */
+function sessionHandler(list = sessions) {
+  return http.get(API_PATH.list, ({ request }) => {
+    const params = new URL(request.url).searchParams
+    const uid = params.get("uid")
+    const offset = Number(params.get("offset") ?? 0)
+    const limit = Number(params.get("limit") ?? 30)
+    const matched = list.filter((item) => !uid || item.streamer_uid === uid)
+    return responses.ok({
+      sessions: matched.slice(offset, offset + limit),
+      total: matched.length,
+    })
+  })
+}
+
+async function renderDetail(
+  entry = `/streamers/${STREAMERS[0].streamer_uid}`,
+  handlers?: Parameters<typeof mock.reset>,
+) {
+  mock.reset(...(handlers ?? [profileHandler(), sessionHandler()]))
+  const queryClient = newQueryClient()
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [entry] }),
+    context: { queryClient },
+    parseSearch,
+    stringifySearch,
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  return { router }
+}
+
+const listRequests = () => requestsTo(mock.requests, "/api/v1/sessions")
+
+describe("heatmap · grid", () => {
+  it("一列一周，行是周一…周日；起止日的补白不画格子", () => {
+    // 2026-12-01 是周二，2026-12-13 是周日
+    const { weeks } = buildHeatmap("2026-12-01", "2026-12-13", [])
+    expect(weeks).toHaveLength(2)
+    // 第一列：周一补白 + 周二…周日 = 1 个空 + 6 个格子
+    expect(weeks[0].filter((cell) => cell.day !== null)).toHaveLength(6)
+    expect(weeks[1].filter((cell) => cell.day !== null)).toHaveLength(7)
+    expect(weeks[0][1].day).toBe("2026-12-01")
+    expect(weeks[1][6].day).toBe("2026-12-13")
+  })
+
+  it("亮度按当天场次分档：0 不点亮，1 场最低，4 场封顶", () => {
+    const activity = [
+      { day: "2026-12-02", sessions: 1, events: 10, watched: 0 },
+      { day: "2026-12-03", sessions: 2, events: 10, watched: 0 },
+      { day: "2026-12-04", sessions: 3, events: 10, watched: 0 },
+      { day: "2026-12-05", sessions: 4, events: 10, watched: 0 },
+      { day: "2026-12-06", sessions: 9, events: 10, watched: 0 },
+    ]
+    const { weeks } = buildHeatmap("2026-12-01", "2026-12-06", activity)
+    const byDay = new Map(weeks.flat().map((cell) => [cell.day, cell]))
+    expect(byDay.get("2026-12-02")?.level).toBe(1)
+    expect(byDay.get("2026-12-03")?.level).toBe(2)
+    expect(byDay.get("2026-12-04")?.level).toBe(3)
+    expect(byDay.get("2026-12-05")?.level).toBe(4)
+    // 5 场以上不会超过最高档
+    expect(byDay.get("2026-12-06")?.level).toBe(4)
+    // 没有直播的日子是 0 档
+    expect(byDay.get("2026-12-01")?.level).toBe(0)
+  })
+
+  it("区间非法时返回空点阵，不抛错", () => {
+    expect(buildHeatmap("2026-12-13", "2026-12-01", []).weeks).toEqual([])
+  })
+})
+
+describe("heatmap · helpers", () => {
+  it("日期与天序号互逆", () => {
+    expect(dayIndex("1970-01-01")).toBe(0)
+    expect(dayFromIndex(dayIndex("2026-12-13"))).toBe("2026-12-13")
+  })
+
+  it("星期序号是 0 = 周一 … 6 = 周日", () => {
+    // 2026-12-14 是周一
+    expect(weekdayIndex("2026-12-14")).toBe(0)
+    expect(weekdayIndex("2026-12-13")).toBe(6)
+  })
+
+  it("说明文字里有天数与场次", () => {
+    const activity = [{ day: "2026-12-13", sessions: 2, events: 10, watched: 0 }]
+    expect(activeDayCount(activity)).toBe(1)
+    expect(describeActivity(activity, 30)).toBe("最近 30 天里，有 1 天在直播，共 2 场。")
+    expect(describeActivity([], 30)).toBe("最近 30 天没有直播记录。")
+  })
+
+  it("单格文案区分「没直播」和「几场」", () => {
+    expect(describeDay({ day: "2026-12-13", sessions: 0, events: 0, watched: 0, level: 0 })).toContain(
+      "没有直播",
+    )
+    expect(describeDay({ day: "2026-12-13", sessions: 2, events: 10, watched: 0, level: 2 })).toContain(
+      "2 场",
+    )
+  })
+})
+
+describe("rangeFrom", () => {
+  it("按最后一场开播日往回数 N 天，含最后一天", () => {
+    expect(rangeFrom("2026-12-13", "7")).toBe("2026-12-07")
+    expect(rangeFrom("2026-12-13", "30")).toBe("2026-11-14")
+  })
+
+  it("all 不设起点", () => {
+    expect(rangeFrom("2026-12-13", "all")).toBeUndefined()
+  })
+})
+
+describe("StreamerDetailPage · normal", () => {
+  it("一页只有一个 h1，是主播名；累计数字在下方", async () => {
+    await renderDetail()
+
+    expect(await screen.findByRole("heading", { level: 1, name: "夜航星" })).toBeInTheDocument()
+    expect(screen.getByText("UID 433351")).toBeInTheDocument()
+    expect(screen.getByText("房间 5050")).toBeInTheDocument()
+    // 42 场、5.1 万条事件（formatCount 压缩过万）
+    expect(screen.getByText("42")).toBeInTheDocument()
+    expect(screen.getByText("场直播")).toBeInTheDocument()
+  })
+
+  it("点阵在宽屏显示，每格都有可访问名称，悬停时给出那一天的详情", async () => {
+    const user = userEvent.setup()
+    await renderDetail()
+    await screen.findByRole("heading", { level: 1, name: "夜航星" })
+
+    const heatmap = screen.getByRole("group", { name: /直播活跃度，每天一格/ })
+    const cells = within(heatmap).getAllByRole("button")
+    expect(cells.length).toBeGreaterThan(300)
+
+    // 没有直播的日子：名称里写「没有直播」
+    const empty = cells.find((cell) => cell.getAttribute("aria-label")?.includes("没有直播"))
+    expect(empty).toBeTruthy()
+
+    // 有直播的日子：名称里有场次；悬停之后提示区换成这一天
+    const active = cells.find((cell) => cell.getAttribute("aria-label")?.includes("场，"))
+    expect(active).toBeTruthy()
+    await user.hover(active as HTMLElement)
+    expect(
+      screen.getByText(active?.getAttribute("aria-label") ?? "", { selector: "p" }),
+    ).toBeInTheDocument()
+  })
+
+  it("默认近 30 天：列表请求带上「最后一场开播日」往前 30 天的范围", async () => {
+    await renderDetail()
+    await screen.findByRole("heading", { level: 1, name: "夜航星" })
+    await waitFor(() => expect(listRequests().length).toBeGreaterThan(0))
+
+    const url = listRequests()[0]
+    expect(url.searchParams.get("uid")).toBe("433351")
+    expect(url.searchParams.get("to")).toBe("2026-12-13")
+    expect(url.searchParams.get("from")).toBe("2026-11-14")
+    expect(url.searchParams.get("limit")).toBe("30")
+    // 第一页不带 offset
+    expect(url.searchParams.has("offset")).toBe(false)
+  })
+
+  it("每场直播是一张卡片，带封面与状态", async () => {
+    // 同一个主播两场：一场带封面、一场没有（老数据），两种都要能画
+    const twoSessions = [
+      sessions[0],
+      {
+        ...sessions[0],
+        session_id: "00000000-0000-5000-8000-000000009999",
+        title: "没有封面的那场",
+        cover_url: null,
+        live_start_ms: sessions[0].live_start_ms - 3_600_000,
+      },
+    ]
+    await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}`, [
+      profileHandler(),
+      sessionHandler(twoSessions),
+    ])
+    const rows = await screen.findAllByRole("listitem")
+    expect(rows).toHaveLength(2)
+
+    const withCover = rows.find((row) => row.querySelector("img"))
+    expect(withCover).toBeTruthy()
+    // B 站 CDN 防盗链：封面必须不带 referrer
+    expect(withCover?.querySelector("img")).toHaveAttribute("referrerPolicy", "no-referrer")
+    // 没有封面的一场用占位，不留破图
+    const withoutCover = rows.find((row) => !row.querySelector("img"))
+    expect(withoutCover).toBeTruthy()
+  })
+})
+
+describe("StreamerDetailPage · 时间段与日期", () => {
+  it.each([
+    { label: "7 天", range: "7", from: "2026-12-07" },
+    { label: "30 天", range: "30", from: "2026-11-14" },
+    { label: "60 天", range: "60", from: "2026-10-15" },
+    { label: "180 天", range: "180", from: "2026-06-17" },
+    { label: "365 天", range: "365", from: "2025-12-14" },
+    { label: "全部", range: "all", from: null },
+  ])("切到$label时请求对应的区间", async ({ range, from }) => {
+    const user = userEvent.setup()
+    const { router } = await renderDetail()
+    await screen.findByRole("heading", { level: 1, name: "夜航星" })
+
+    await user.click(screen.getByRole("button", { name: range === "all" ? "全部" : `${range} 天` }))
+
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ range }))
+    await waitFor(() => {
+      const urls = listRequests()
+      const last = urls[urls.length - 1]
+      if (from === null) expect(last.searchParams.has("from")).toBe(false)
+      else expect(last.searchParams.get("from")).toBe(from)
+    })
+  })
+
+  it("选具体日期时只看那一天，范围按钮让位", async () => {
+    const user = userEvent.setup()
+    await renderDetail()
+    await screen.findByRole("heading", { level: 1, name: "夜航星" })
+
+    await user.click(screen.getByRole("button", { name: "按日期筛选" }))
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "今天" }))
+
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.has("date")).toBe(true))
+    expect(listRequests().at(-1)?.searchParams.has("from")).toBe(false)
+    // 有「回到时间段」的出口
+    expect(await screen.findByRole("button", { name: "回到时间段" })).toBeInTheDocument()
+  })
+
+  it("这一天没有直播时说明，并给回时间段的操作", async () => {
+    await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}?day=2026-01-01`, [
+      profileHandler(),
+      http.get(API_PATH.list, () => responses.ok({ sessions: [], total: 0 })),
+    ])
+
+    await screen.findByRole("heading", { level: 2, name: "这一天没有直播" })
+    // 筛选条和空态各有一个「回到时间段」，都能把日期清掉
+    expect(screen.getAllByRole("button", { name: "回到时间段" }).length).toBeGreaterThan(0)
+  })
+})
+
+describe("StreamerDetailPage · 分页", () => {
+  /** 造 70 场，验证「次数少就全查出来，多了才分页」。 */
+  function manySessions() {
+    return Array.from({ length: 70 }, (_, index) => ({
+      ...sessions[0],
+      session_id: `00000000-0000-5000-8000-${String(5000 + index).padStart(12, "0")}`,
+      title: `第 ${index + 1} 场`,
+      live_start_ms: sessions[0].live_start_ms - index * 3_600_000,
+    }))
+  }
+
+  it("总数超过一页时出现分页，点下一页带上 offset", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}`, [
+      profileHandler(),
+      sessionHandler(manySessions()),
+    ])
+    await screen.findByRole("heading", { level: 1, name: "夜航星" })
+
+    expect(await screen.findByText("第 1 / 3 页")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled()
+
+    await user.click(screen.getByRole("button", { name: "下一页" }))
+
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ page: "2" }))
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("offset")).toBe("30"))
+    expect(await screen.findByText("第 2 / 3 页")).toBeInTheDocument()
+  })
+
+  it("不超过一页时不显示分页", async () => {
+    await renderDetail()
+    await screen.findByRole("heading", { level: 1, name: "夜航星" })
+    await waitFor(() => expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0))
+    expect(screen.queryByRole("navigation", { name: "场次分页" })).not.toBeInTheDocument()
+  })
+})
+
+describe("StreamerDetailPage · errors", () => {
+  it("主播不存在时说明找不到，并给回名录的出口", async () => {
+    await renderDetail(`/streamers/999999`, [
+      http.get(API_PATH.streamerProfile, () => responses.notFound()),
+      sessionHandler(),
+    ])
+
+    // 404 是「没收录」，不是「服务坏了」：给的是回名录的出口，不是重试
+    expect(await screen.findByRole("heading", { level: 1, name: "找不到这位主播" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "回到主播名录" })).toHaveAttribute("href", "/streamers")
+    expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument()
+  })
+
+  it("场次取不到时只影响场次区，身份信息仍然显示", async () => {
+    await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}`, [
+      profileHandler(),
+      http.get(API_PATH.list, () => responses.unavailable()),
+    ])
+
+    expect(await screen.findByRole("heading", { level: 1, name: "夜航星" })).toBeInTheDocument()
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("归档服务暂时不可用")
+    expect(within(alert).getByRole("button", { name: "重试" })).toBeInTheDocument()
+  })
+
+  it("路径里的 UID 不合法时不去请求接口", async () => {
+    await renderDetail(`/streamers/not-a-uid`, [profileHandler(), sessionHandler()])
+
+    expect(await screen.findByRole("heading", { level: 1, name: "找不到这位主播" })).toBeInTheDocument()
+    expect(requestsTo(mock.requests, "/api/v1/streamers/not-a-uid")).toHaveLength(0)
+  })
+})

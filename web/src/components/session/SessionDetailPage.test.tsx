@@ -17,6 +17,7 @@ import {
 } from "@/test/fixtures/api-sessions"
 import { eventPageResponse, wireDanmakuSeries, wireEventsOfEveryType } from "@/test/fixtures/api-events"
 import type { SessionSummary } from "@/lib/api"
+import { parseSearch, stringifySearch } from "@/lib/search-params"
 
 const mock = createApiMock()
 
@@ -82,6 +83,8 @@ async function openSession(entry: string) {
     routeTree,
     history: createMemoryHistory({ initialEntries: [entry] }),
     context: { queryClient },
+    parseSearch,
+    stringifySearch,
   })
   await router.load()
   render(

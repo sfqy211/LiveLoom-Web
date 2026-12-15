@@ -10,12 +10,20 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as ShowcaseRouteImport } from './routes/showcase'
-import { Route as SessionsSessionIdRouteImport } from './routes/sessions.$sessionId'
+import { Route as StreamersRouteImport } from './routes/streamers'
+import { Route as SessionsSessionIdRouteImport } from './routes/sessions_.$sessionId'
+import { Route as StreamersUidRouteImport } from './routes/streamers_.$uid'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ShowcaseRoute = ShowcaseRouteImport.update({
@@ -23,40 +31,81 @@ const ShowcaseRoute = ShowcaseRouteImport.update({
   path: '/showcase',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StreamersRoute = StreamersRouteImport.update({
+  id: '/streamers',
+  path: '/streamers',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SessionsSessionIdRoute = SessionsSessionIdRouteImport.update({
-  id: '/sessions/$sessionId',
+  id: '/sessions_/$sessionId',
   path: '/sessions/$sessionId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StreamersUidRoute = StreamersUidRouteImport.update({
+  id: '/streamers_/$uid',
+  path: '/streamers/$uid',
   getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
   '/showcase': typeof ShowcaseRoute
+  '/streamers': typeof StreamersRoute
   '/sessions/$sessionId': typeof SessionsSessionIdRoute
+  '/streamers/$uid': typeof StreamersUidRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
   '/showcase': typeof ShowcaseRoute
+  '/streamers': typeof StreamersRoute
   '/sessions/$sessionId': typeof SessionsSessionIdRoute
+  '/streamers/$uid': typeof StreamersUidRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
   '/showcase': typeof ShowcaseRoute
-  '/sessions/$sessionId': typeof SessionsSessionIdRoute
+  '/streamers': typeof StreamersRoute
+  '/sessions_/$sessionId': typeof SessionsSessionIdRoute
+  '/streamers_/$uid': typeof StreamersUidRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/showcase' | '/sessions/$sessionId'
+  fullPaths:
+    | '/'
+    | '/admin'
+    | '/showcase'
+    | '/streamers'
+    | '/sessions/$sessionId'
+    | '/streamers/$uid'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/showcase' | '/sessions/$sessionId'
-  id: '__root__' | '/' | '/showcase' | '/sessions/$sessionId'
+  to:
+    | '/'
+    | '/admin'
+    | '/showcase'
+    | '/streamers'
+    | '/sessions/$sessionId'
+    | '/streamers/$uid'
+  id:
+    | '__root__'
+    | '/'
+    | '/admin'
+    | '/showcase'
+    | '/streamers'
+    | '/sessions_/$sessionId'
+    | '/streamers_/$uid'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdminRoute: typeof AdminRoute
   ShowcaseRoute: typeof ShowcaseRoute
+  StreamersRoute: typeof StreamersRoute
   SessionsSessionIdRoute: typeof SessionsSessionIdRoute
+  StreamersUidRoute: typeof StreamersUidRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -68,6 +117,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/showcase': {
       id: '/showcase'
       path: '/showcase'
@@ -75,11 +131,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShowcaseRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/sessions/$sessionId': {
-      id: '/sessions/$sessionId'
+    '/streamers': {
+      id: '/streamers'
+      path: '/streamers'
+      fullPath: '/streamers'
+      preLoaderRoute: typeof StreamersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sessions_/$sessionId': {
+      id: '/sessions_/$sessionId'
       path: '/sessions/$sessionId'
       fullPath: '/sessions/$sessionId'
       preLoaderRoute: typeof SessionsSessionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/streamers_/$uid': {
+      id: '/streamers_/$uid'
+      path: '/streamers/$uid'
+      fullPath: '/streamers/$uid'
+      preLoaderRoute: typeof StreamersUidRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -87,8 +157,11 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdminRoute: AdminRoute,
   ShowcaseRoute: ShowcaseRoute,
+  StreamersRoute: StreamersRoute,
   SessionsSessionIdRoute: SessionsSessionIdRoute,
+  StreamersUidRoute: StreamersUidRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

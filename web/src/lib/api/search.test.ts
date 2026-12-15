@@ -1,57 +1,43 @@
 import { describe, expect, it } from "vitest"
-import { directorySearchSchema, parseSessionId, sessionSearchSchema } from "."
+import {
+  parseSessionId,
+  parseStreamerUid,
+  sessionSearchSchema,
+  streamersSearchSchema,
+} from "."
 
-describe("directorySearchSchema", () => {
-  it("accepts a keyword and a real calendar day", () => {
-    expect(directorySearchSchema.parse({ streamer: "小椰", date: "2026-12-12" })).toEqual({
-      streamer: "小椰",
-      date: "2026-12-12",
+describe("streamersSearchSchema", () => {
+  it("保留关键词与归属筛选，空白的值等于没填", () => {
+    expect(streamersSearchSchema.parse({ q: "夜航", org: "星海社", division: "歌势" })).toEqual({
+      q: "夜航",
+      org: "星海社",
+      division: "歌势",
     })
-    // 闰日是真的存在的日期
-    expect(directorySearchSchema.parse({ date: "2028-02-29" })).toEqual({ date: "2028-02-29" })
-    // 首尾空白在校验前就去掉了
-    expect(directorySearchSchema.parse({ date: " 2026-12-13 " })).toEqual({ date: "2026-12-13" })
+    expect(streamersSearchSchema.parse({ q: "   " })).toEqual({})
+    expect(streamersSearchSchema.parse({})).toEqual({})
   })
 
-  it("returns no filters for an empty or absent search", () => {
-    expect(directorySearchSchema.parse({})).toEqual({})
-    expect(directorySearchSchema.parse({ streamer: undefined, date: undefined })).toEqual({})
+  it("只接受 unclassified 作为 scope，其余值被丢掉", () => {
+    expect(streamersSearchSchema.parse({ scope: "unclassified" })).toEqual({ scope: "unclassified" })
+    expect(streamersSearchSchema.parse({ scope: "whatever" })).toEqual({})
   })
 
-  it("drops a day that is not a real date instead of throwing", () => {
-    for (const date of ["2026-02-30", "2026-13-01", "2026-00-10", "2026-12-00", "2027-02-29", "2026-12", "2026-12-13-1", "2026 12 13", "soon", ""]) {
-      expect(directorySearchSchema.parse({ date }), date).toEqual({})
-    }
-    // 日期坏了，主播关键词照常保留
-    expect(directorySearchSchema.parse({ streamer: "夜航星", date: "2026-02-30" })).toEqual({ streamer: "夜航星" })
+  it("trim 关键词但保留大小写", () => {
+    expect(streamersSearchSchema.parse({ q: "  EdmundDZhang " })).toEqual({ q: "EdmundDZhang" })
   })
 
-  it("drops a keyword that is blank or not a scalar", () => {
-    expect(directorySearchSchema.parse({ streamer: "    " })).toEqual({})
-    expect(directorySearchSchema.parse({ streamer: "" })).toEqual({})
-    expect(directorySearchSchema.parse({ streamer: null })).toEqual({})
-    expect(directorySearchSchema.parse({ streamer: ["夜航星"] })).toEqual({})
-    expect(directorySearchSchema.parse({ streamer: { name: "夜航星" } })).toEqual({})
+  it("search 整个不是对象时退回空条件", () => {
+    expect(streamersSearchSchema.parse(null)).toEqual({})
+    expect(streamersSearchSchema.parse(["x"])).toEqual({})
   })
+})
 
-  it("trims the keyword and keeps its letter case", () => {
-    // 后端对主播名做不区分大小写的子串匹配，大小写留给用户自己看
-    expect(directorySearchSchema.parse({ streamer: "  EdmundDZhang " })).toEqual({ streamer: "EdmundDZhang" })
-  })
-
-  it("reads numbers and booleans back as strings", () => {
-    // 路由默认用 JSON.parse 读 search：按 UID 搜的时候 ?streamer=433351 会变成 number
-    expect(directorySearchSchema.parse({ streamer: 433351 })).toEqual({ streamer: "433351" })
-    expect(directorySearchSchema.parse({ streamer: true })).toEqual({ streamer: "true" })
-    expect(directorySearchSchema.parse({ date: 20261213 })).toEqual({})
-  })
-
-  it("never throws, whatever the URL contains", () => {
-    for (const search of [null, undefined, "streamer=x", 42, [], [["streamer", "x"]], { streamer: () => "x" }, Symbol("x")]) {
-      expect(() => directorySearchSchema.parse(search), String(search)).not.toThrow()
-    }
-    expect(directorySearchSchema.parse(null)).toEqual({})
-    expect(directorySearchSchema.parse([])).toEqual({})
+describe("parseStreamerUid", () => {
+  it("只接受纯数字 UID", () => {
+    expect(parseStreamerUid("433351")).toBe("433351")
+    expect(parseStreamerUid("abc")).toBeNull()
+    expect(parseStreamerUid("433351x")).toBeNull()
+    expect(parseStreamerUid("")).toBeNull()
   })
 })
 
