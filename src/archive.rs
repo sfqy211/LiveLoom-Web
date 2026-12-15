@@ -2,7 +2,16 @@ use crate::{events, nodes, session_lock, timeline, ApiError, Archive};
 use liveloom_contract::{session_id, Batch};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tokio_postgres::Transaction;
 use uuid::Uuid;
+
+/// 这一场是不是存在（含已撤回的）。撤回/恢复用它区分「没这场」和「已经撤过了」。
+async fn session_exists(tx: &Transaction<'_>, id: Uuid) -> Result<bool, ApiError> {
+    Ok(tx
+        .query_opt("SELECT 1 FROM ll_sessions WHERE session_id=$1", &[&id])
+        .await?
+        .is_some())
+}
 
 impl Archive {
     pub(crate) async fn ingest(
@@ -18,6 +27,8 @@ impl Archive {
         // 只锁本场次：多房间并发上传时互不阻塞。
         session_lock(&tx, &id).await?;
         let digest = Sha256::digest(serde_json::to_vec(&batch)?).to_vec();
+        // 墓碑表是「这一场不许再上传」的唯一判据。软撤回（withdrawn_at_ms）只控制公开可见性，
+        // 恢复时要连墓碑一起删；老版本是硬删场次行，那些场次只剩墓碑，所以不能只看 withdrawn_at_ms。
         if tx
             .query_opt("SELECT 1 FROM ll_withdrawals WHERE session_id=$1", &[&id])
             .await?
@@ -64,13 +75,15 @@ impl Archive {
             observed_until = observed_until.max(last + 1);
         }
         tx.execute(
-            "INSERT INTO ll_sessions (session_id, streamer_uid, room_id, streamer_name, title, live_start_ms, observed_until_ms)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)
+            "INSERT INTO ll_sessions (session_id, streamer_uid, room_id, streamer_name, title, cover_url, live_start_ms, observed_until_ms)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
              -- 多节点并发上传时后到的批次可能数值更小，必须取最大值，
              -- 直接覆盖会让归档终点倒退。
+             -- 封面只在有值时补写：老节点不带封面，不能让它的空值把新节点写好的封面抹掉。
              ON CONFLICT (session_id) DO UPDATE
-                SET observed_until_ms=GREATEST(ll_sessions.observed_until_ms, excluded.observed_until_ms)",
-            &[&id, &batch.streamer_uid, &batch.room_id, &batch.streamer_name, &batch.title, &batch.live_start_ms, &observed_until],
+                SET observed_until_ms=GREATEST(ll_sessions.observed_until_ms, excluded.observed_until_ms),
+                    cover_url=COALESCE(ll_sessions.cover_url, excluded.cover_url)",
+            &[&id, &batch.streamer_uid, &batch.room_id, &batch.streamer_name, &batch.title, &batch.cover_url, &batch.live_start_ms, &observed_until],
         ).await?;
 
         // 事件整条存进 jsonb：公开归档就是共享内核的 DanmakuEvent，网页端
@@ -281,19 +294,22 @@ impl Archive {
         Ok((id, false))
     }
 
+    /// 撤回一场直播：打上时间戳、并把它记进「不许再上传」的墓碑表。
+    ///
+    /// 不再删除数据行——管理员点错时可以调用 [`Self::restore`] 恢复。
     pub(crate) async fn withdraw(&self, id: Uuid) -> Result<(), ApiError> {
         let mut db = self.connect().await?;
         let tx = db.transaction().await?;
         session_lock(&tx, &id).await?;
         let count = tx
-            .execute("DELETE FROM ll_sessions WHERE session_id=$1", &[&id])
+            .execute(
+                "UPDATE ll_sessions
+                 SET withdrawn_at_ms = (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
+                 WHERE session_id=$1",
+                &[&id],
+            )
             .await?;
-        if count == 0
-            && tx
-                .query_opt("SELECT 1 FROM ll_withdrawals WHERE session_id=$1", &[&id])
-                .await?
-                .is_none()
-        {
+        if count == 0 && !session_exists(&tx, id).await? {
             return Err(ApiError::not_found("unknown session"));
         }
         tx.execute(
@@ -301,6 +317,28 @@ impl Archive {
             &[&id],
         )
         .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// 恢复一场被撤回的直播：清掉时间戳和墓碑，节点之后可以重新上传。
+    pub(crate) async fn restore(&self, id: Uuid) -> Result<(), ApiError> {
+        let mut db = self.connect().await?;
+        let tx = db.transaction().await?;
+        session_lock(&tx, &id).await?;
+        let count = tx
+            .execute(
+                "UPDATE ll_sessions SET withdrawn_at_ms = NULL
+                 WHERE session_id=$1 AND withdrawn_at_ms IS NOT NULL",
+                &[&id],
+            )
+            .await?;
+        let tombstone = tx
+            .execute("DELETE FROM ll_withdrawals WHERE session_id=$1", &[&id])
+            .await?;
+        if count == 0 && tombstone == 0 {
+            return Err(ApiError::not_found("session is not withdrawn"));
+        }
         tx.commit().await?;
         Ok(())
     }

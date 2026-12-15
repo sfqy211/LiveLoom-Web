@@ -31,9 +31,40 @@ const MAX_SESSIONS: i64 = 200;
 pub struct SessionListQuery {
     /// 主播名称子串，或精确 UID。
     pub streamer: Option<String>,
+    /// 精确主播 UID。主播名录里锁定某位主播、只取他自己的场次时用，
+    /// 不会连带匹配名字里恰好包含这串数字的其他主播。
+    pub uid: Option<String>,
     /// 开播日期，`YYYY-MM-DD`（北京时间）。
     pub date: Option<String>,
+    /// 开播日期下界，`YYYY-MM-DD`（北京时间，含当天）。
+    pub from: Option<String>,
+    /// 开播日期上界，`YYYY-MM-DD`（北京时间，含当天）。
+    pub to: Option<String>,
+    /// 跳过前多少条，用于分页。只在总条数超出单页上限时有意义。
+    pub offset: Option<i64>,
     /// 返回条数上限，默认 50。
+    pub limit: Option<i64>,
+}
+
+/// 主播详情的查询参数。
+#[derive(Debug, Deserialize)]
+pub struct StreamerProfileQuery {
+    /// 活跃度点阵要覆盖的天数，默认 365（和 GitHub 的贡献图一致）。
+    pub days: Option<i64>,
+}
+
+/// 主播名录的查询参数。
+#[derive(Debug, Deserialize)]
+pub struct StreamerListQuery {
+    /// 搜索词：主播名子串、精确 UID，或精确直播间号。
+    pub q: Option<String>,
+    /// 只看这个社团的主播。
+    pub org: Option<String>,
+    /// 只看这个分区的主播。
+    pub division: Option<String>,
+    /// `unclassified` 只看未分类（没有社团）的主播。给了 `org` 时它没有意义。
+    pub scope: Option<String>,
+    /// 返回条数上限，默认 100。
     pub limit: Option<i64>,
 }
 
@@ -70,12 +101,63 @@ pub struct SessionSummary {
     pub watched: Option<i64>,
     /// 点赞总数（累计值）。仅 ended 为 true 时有效。
     pub likes: Option<i64>,
+    /// 开播时的直播间封面（B 站 `user_cover`）。老数据没有封面时为 null。
+    pub cover_url: Option<String>,
     pub event_count: i64,
 }
 
 #[derive(Debug, Serialize)]
 pub struct SessionListResponse {
     pub sessions: Vec<SessionSummary>,
+    /// 符合筛选条件的总场次数，不受 limit 影响，分页用它算总页数。
+    pub total: i64,
+}
+
+/// 主播详情页需要的累计数字。
+#[derive(Debug, Serialize)]
+pub struct StreamerProfile {
+    pub streamer_uid: String,
+    pub streamer_name: String,
+    pub room_id: String,
+    /// 最近一场的标题。
+    pub title: String,
+    pub session_count: i64,
+    pub event_count: i64,
+    pub watched: i64,
+    pub likes: i64,
+    pub first_live_start_ms: i64,
+    pub last_live_start_ms: i64,
+    /// 还有场次在录制中。
+    pub live: bool,
+    /// 所属社团。null 表示「未分类」。
+    pub org: Option<String>,
+    /// 所属分区。
+    pub division: Option<String>,
+}
+
+/// 点阵图里的一天。只回有直播的日子，没有直播的日子由前端留空。
+#[derive(Debug, Serialize)]
+pub struct StreamerDay {
+    /// 北京时间的日期，`YYYY-MM-DD`。
+    pub day: String,
+    /// 这一天开了几场。
+    pub sessions: i64,
+    /// 这一天收录了多少条事件。
+    pub events: i64,
+    /// 这一天累计看过人数。
+    pub watched: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StreamerProfileResponse {
+    pub streamer: StreamerProfile,
+    /// 点阵要覆盖的天数。
+    pub days: i64,
+    /// 点阵的第一天和最后一天（北京时间日期）。
+    pub start_day: String,
+    pub end_day: String,
+    /// 有直播的日子，按日期升序。
+    pub activity: Vec<StreamerDay>,
 }
 
 #[derive(Debug, Serialize)]
@@ -139,10 +221,126 @@ pub struct RoomChangesResponse {
     pub changes: Vec<RoomChangeResponse>,
 }
 
+/// 首页的全量统计。数字全部来自数据库，没有推算值。
+#[derive(Debug, Serialize)]
+pub struct OverviewTotals {
+    /// 归档里的场次总数。
+    pub sessions: i64,
+    /// 收录过的主播数（按 UID 去重）。
+    pub streamers: i64,
+    /// 全部事件条数。
+    pub events: i64,
+    /// 累计看过人数，只累加真的采到值的场次（缺失的场次不当作 0）。
+    pub watched: i64,
+    /// 累计点赞数，口径同 `watched`。
+    pub likes: i64,
+    /// 当前仍在录制中的场次数。
+    pub live_sessions: i64,
+    /// 当前仍在录制中的主播数。
+    pub live_streamers: i64,
+    /// 采到过观看人数的场次数，用于说明累计值的样本量。
+    pub watched_sessions: i64,
+    /// 最早一场的开播时间；归档为空时为 null。
+    pub first_live_start_ms: Option<i64>,
+}
+
+/// 统计窗口里的一个小时。
+#[derive(Debug, Serialize)]
+pub struct OverviewBucket {
+    /// 这一小时的起点，Unix 毫秒。
+    pub at_ms: i64,
+    /// 这一小时内的事件条数（全部栏目）。
+    pub events: i64,
+    /// 这一小时内的进场事件数。
+    pub entries: i64,
+    /// 这一小时内的弹幕数。
+    pub chats: i64,
+    /// 这一小时内的礼物相关事件数（gift / superChat / guard）。
+    pub gifts: i64,
+    /// 这一小时内在线人数采样的平均值；这一小时没有采样时为 null。
+    ///
+    /// 用平均值而不是最大值：一小时里开播/下播的波动很大，峰值会把「平时的规模」夸大。
+    pub online_avg: Option<i64>,
+    /// 这一小时内处于录制状态的场次数（开始了但还没结束）。
+    pub active_sessions: i64,
+}
+
+/// 统计窗口：以最近一条事件为终点往回数若干小时。
+#[derive(Debug, Serialize)]
+pub struct OverviewWindow {
+    pub hours: i64,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    /// 窗口内的事件总数。
+    pub events: i64,
+    /// 紧邻的前一个等长窗口里的事件总数，用来算变化。
+    pub previous_events: i64,
+    /// 窗口内事件最多的那一小时；窗口里一条事件都没有时为 null。
+    pub peak: Option<OverviewBucket>,
+    pub buckets: Vec<OverviewBucket>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OverviewResponse {
+    pub totals: OverviewTotals,
+    pub window: OverviewWindow,
+}
+
+/// 名录里的一位主播。会话数、事件数是这一位的累计值，其余字段取自最近一场。
+#[derive(Debug, Serialize)]
+pub struct StreamerSummary {
+    pub streamer_uid: String,
+    /// 最近一场用的名字：主播改名时以最新为准。
+    pub streamer_name: String,
+    /// 最近一场的直播间号。
+    pub room_id: String,
+    /// 最近一场的标题。
+    pub title: String,
+    pub session_count: i64,
+    pub event_count: i64,
+    pub first_live_start_ms: i64,
+    pub last_live_start_ms: i64,
+    /// 还有场次在录制中。
+    pub live: bool,
+    /// 所属社团。null 表示「未分类」（不属于任何社团）。
+    pub org: Option<String>,
+    /// 所属分区。未分类的主播也可以有分区。
+    pub division: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StreamerListResponse {
+    pub streamers: Vec<StreamerSummary>,
+}
+
+/// 名录里出现过的社团与分区，供筛选器使用。
+#[derive(Debug, Serialize)]
+pub struct StreamerTaxonomy {
+    /// 社团名与它下面用到的分区。
+    pub orgs: Vec<OrgEntry>,
+    /// 还没有归属（或归属被清空）的主播数，对应界面上的「未分类」。
+    pub unclassified: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OrgEntry {
+    pub name: String,
+    pub divisions: Vec<String>,
+    /// 这个社团下一共有多少位主播。
+    pub streamers: i64,
+}
+
 /// 把 `YYYY-MM-DD` 解析成北京时间当天的毫秒区间 `[start, end)`。
 ///
 /// 不依赖数据库时区：直接按 UTC+8 偏移计算，避免服务器时区配置影响结果。
 fn day_bounds_ms(day: &str) -> Option<(i64, i64)> {
+    let days = civil_days(day)?;
+    let start = days * 86_400_000 - 8 * 3_600_000;
+    Some((start, start + 86_400_000))
+}
+
+/// `YYYY-MM-DD` → 距 1970-01-01 的天数（Howard Hinnant 的 days_from_civil）。
+fn civil_days(day: &str) -> Option<i64> {
     let mut parts = day.split('-');
     let year: i64 = parts.next()?.parse().ok()?;
     let month: i64 = parts.next()?.parse().ok()?;
@@ -150,16 +348,59 @@ fn day_bounds_ms(day: &str) -> Option<(i64, i64)> {
     if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day_of_month) {
         return None;
     }
-    // 以 1970-01-01 为基准计算天数（Howard Hinnant 的 days_from_civil）。
     let y = year - i64::from(month <= 2);
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
     let mp = (month + 9) % 12;
     let doy = (153 * mp + 2) / 5 + day_of_month - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    let start = days * 86_400_000 - 8 * 3_600_000;
-    Some((start, start + 86_400_000))
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// 天数 → `YYYY-MM-DD`（civil_from_days，和 [`civil_days`] 互逆）。
+fn day_from_civil_days(days: i64) -> String {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day_of_month = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day_of_month:02}")
+}
+
+/// 毫秒时间戳 → 北京时间的日期字符串 `YYYY-MM-DD`。
+fn beijing_day(ms: i64) -> String {
+    // 先把时刻挪到「北京时间的墙上时间」，再按 UTC 日历取日期
+    day_from_civil_days((ms + 8 * 3_600_000).div_euclid(86_400_000))
+}
+
+/// 把列表查询里的日期条件解析成毫秒区间（闭区间 → 半开区间）。
+///
+/// `date` 是「就这一天」，`from` / `to` 是「从哪天到哪天」；给了 `date` 就以它为准。
+/// 只给了一端时另一端放开，用 `i64` 极值表示「不设限」。
+fn session_bounds(query: &SessionListQuery) -> Result<Option<(i64, i64)>, ApiError> {
+    if let Some(date) = query.date.as_deref() {
+        return Ok(Some(
+            day_bounds_ms(date).ok_or_else(|| ApiError::invalid("invalid date"))?,
+        ));
+    }
+    // 上界取「to 那天 24 点」，所以用 end
+    let start = match query.from.as_deref() {
+        Some(day) => Some(day_bounds_ms(day).ok_or_else(|| ApiError::invalid("invalid from"))?.0),
+        None => None,
+    };
+    let end = match query.to.as_deref() {
+        Some(day) => Some(day_bounds_ms(day).ok_or_else(|| ApiError::invalid("invalid to"))?.1),
+        None => None,
+    };
+    if start.is_none() && end.is_none() {
+        return Ok(None);
+    }
+    Ok(Some((start.unwrap_or(i64::MIN), end.unwrap_or(i64::MAX))))
 }
 
 /// 解析游标 `<ts_ms>:<message_id>`。
@@ -203,9 +444,9 @@ async fn fetch_summary(
         .query_opt(
             "SELECT s.session_id, s.streamer_uid, s.room_id, s.streamer_name, s.title,
                     s.live_start_ms, s.observed_until_ms, s.ended, s.live_end_ms,
-                    s.end_source, s.watched, s.likes,
+                    s.end_source, s.watched, s.likes, s.cover_url,
                     (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
-             FROM ll_sessions s WHERE s.session_id=$1",
+             FROM ll_sessions s WHERE s.session_id=$1 AND s.withdrawn_at_ms IS NULL",
             &[&session_id],
         )
         .await?;
@@ -222,41 +463,62 @@ async fn fetch_summary(
         end_source: row.get(9),
         watched: row.get(10),
         likes: row.get(11),
-        event_count: row.get(12),
+        cover_url: row.get(12),
+        event_count: row.get(13),
     }))
 }
 
 /// `GET /api/v1/sessions`
+///
+/// 筛选：主播（名字子串 / 精确 UID / 精确 `uid` 参数）、单日（`date`）、
+/// 日期区间（`from` / `to`，都在北京时间，闭区间）。响应里的 `total` 是
+/// 不受 limit 影响的总条数，分页靠它算页数。
 pub async fn list_sessions(
     State(state): State<Arc<Archive>>,
     Query(query): Query<SessionListQuery>,
 ) -> Result<Json<SessionListResponse>, ApiError> {
     let limit = query.limit.unwrap_or(50).clamp(1, MAX_SESSIONS);
-    let bounds = match query.date.as_deref() {
-        Some(date) => Some(day_bounds_ms(date).ok_or_else(|| ApiError::invalid("invalid date"))?),
-        None => None,
-    };
+    let offset = query.offset.unwrap_or(0).max(0);
+    let bounds = session_bounds(&query)?;
     let streamer = query
         .streamer
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
+    let uid = query
+        .uid
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
 
     let db = state.connect().await?;
-    // 用 ($2 IS NULL OR ...) 的形式让同一条 SQL 覆盖有/无筛选。
     let (start, end) = bounds.unzip();
+    // 同一条 WHERE 既给列表用，也给总数用：条件必须完全一致，否则页数会算错。
+    const FILTER: &str = "s.withdrawn_at_ms IS NULL
+               AND ($1::text IS NULL OR s.streamer_uid = $1 OR s.streamer_name ILIKE '%' || $1 || '%')
+               AND ($2::text IS NULL OR s.streamer_uid = $2)
+               AND ($3::bigint IS NULL OR s.live_start_ms >= $3)
+               AND ($4::bigint IS NULL OR s.live_start_ms < $4)";
+    let total: i64 = db
+        .query_one(
+            &format!("SELECT count(*) FROM ll_sessions s WHERE {FILTER}"),
+            &[&streamer, &uid, &start, &end],
+        )
+        .await?
+        .get(0);
     let rows = db
         .query(
-            "SELECT s.session_id, s.streamer_uid, s.room_id, s.streamer_name, s.title,
-                    s.live_start_ms, s.observed_until_ms, s.ended, s.live_end_ms,
-                    s.end_source, s.watched, s.likes,
-                    (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
-             FROM ll_sessions s
-             WHERE ($1::text IS NULL OR s.streamer_uid = $1 OR s.streamer_name ILIKE '%' || $1 || '%')
-               AND ($2::bigint IS NULL OR (s.live_start_ms >= $2 AND s.live_start_ms < $3))
-             ORDER BY s.live_start_ms DESC, s.session_id
-             LIMIT $4",
-            &[&streamer, &start, &end, &limit],
+            &format!(
+                "SELECT s.session_id, s.streamer_uid, s.room_id, s.streamer_name, s.title,
+                        s.live_start_ms, s.observed_until_ms, s.ended, s.live_end_ms,
+                        s.end_source, s.watched, s.likes, s.cover_url,
+                        (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
+                 FROM ll_sessions s
+                 WHERE {FILTER}
+                 ORDER BY s.live_start_ms DESC, s.session_id
+                 LIMIT $5 OFFSET $6"
+            ),
+            &[&streamer, &uid, &start, &end, &limit, &offset],
         )
         .await?;
     let sessions = rows
@@ -274,10 +536,452 @@ pub async fn list_sessions(
             end_source: row.get(9),
             watched: row.get(10),
             likes: row.get(11),
-            event_count: row.get(12),
+            cover_url: row.get(12),
+            event_count: row.get(13),
         })
         .collect();
-    Ok(Json(SessionListResponse { sessions }))
+    Ok(Json(SessionListResponse { sessions, total }))
+}
+
+/// `GET /api/v1/overview`
+///
+/// 首页的全量统计：累计数字 + 最近 24 小时的录制热度。
+/// 时间窗口的终点取库里最近一条事件的时间、向上取整到小时，而不是服务器时钟：
+/// 归档停摆时曲线会是「最后活跃的那 24 小时」，而不是一整段空白的 24 小时。
+pub async fn overview(
+    State(state): State<Arc<Archive>>,
+) -> Result<Json<OverviewResponse>, ApiError> {
+    const HOUR_MS: i64 = 3_600_000;
+    const WINDOW_HOURS: i64 = 24;
+
+    let db = state.connect().await?;
+    let row = db
+        .query_one(
+            "SELECT (SELECT count(*) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
+                    (SELECT count(DISTINCT streamer_uid) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
+                    (SELECT count(*) FROM ll_events e
+                     JOIN ll_sessions s ON s.session_id = e.session_id
+                     WHERE s.withdrawn_at_ms IS NULL),
+                    (SELECT coalesce(sum(watched),0)::bigint FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
+                    (SELECT count(watched) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
+                    (SELECT coalesce(sum(likes),0)::bigint FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
+                    (SELECT count(*) FROM ll_sessions WHERE NOT ended AND withdrawn_at_ms IS NULL),
+                    (SELECT count(DISTINCT streamer_uid) FROM ll_sessions WHERE NOT ended AND withdrawn_at_ms IS NULL),
+                    (SELECT min(live_start_ms) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
+                    (SELECT max(event_ts_ms) FROM ll_events)",
+            &[],
+        )
+        .await?;
+    let totals = OverviewTotals {
+        sessions: row.get(0),
+        streamers: row.get(1),
+        events: row.get(2),
+        watched: row.get(3),
+        watched_sessions: row.get(4),
+        likes: row.get(5),
+        live_sessions: row.get(6),
+        live_streamers: row.get(7),
+        first_live_start_ms: row.get(8),
+    };
+    let last_event_ms: Option<i64> = row.get(9);
+
+    let Some(last_event_ms) = last_event_ms else {
+        return Ok(Json(OverviewResponse {
+            totals,
+            window: OverviewWindow {
+                hours: WINDOW_HOURS,
+                start_ms: 0,
+                end_ms: 0,
+                events: 0,
+                previous_events: 0,
+                peak: None,
+                buckets: Vec::new(),
+            },
+        }));
+    };
+
+    // 窗口终点：最近一条事件所在小时的下一小时整点，让最后一段是完整的一小时。
+    let end_ms = (last_event_ms / HOUR_MS + 1) * HOUR_MS;
+    let start_ms = end_ms - WINDOW_HOURS * HOUR_MS;
+
+    // 按小时聚合事件，按类型分列。一条 SQL 拿完，避免为每条曲线各查一次。
+    let event_rows = db
+        .query(
+            "SELECT ((e.event_ts_ms - $1) / $2)::bigint AS bucket,
+                    count(*),
+                    count(*) FILTER (WHERE e.event_type = 'entry'),
+                    count(*) FILTER (WHERE e.event_type = 'danmaku'),
+                    count(*) FILTER (WHERE e.category = 'gift')
+             FROM ll_events e
+             JOIN ll_sessions s ON s.session_id = e.session_id
+             WHERE s.withdrawn_at_ms IS NULL
+               AND e.event_ts_ms >= $1 AND e.event_ts_ms < $3
+             GROUP BY bucket",
+            &[&start_ms, &HOUR_MS, &end_ms],
+        )
+        .await?;
+    let mut events_per_bucket = vec![0i64; WINDOW_HOURS as usize];
+    let mut entries_per_bucket = vec![0i64; WINDOW_HOURS as usize];
+    let mut chats_per_bucket = vec![0i64; WINDOW_HOURS as usize];
+    let mut gifts_per_bucket = vec![0i64; WINDOW_HOURS as usize];
+    for row in event_rows {
+        let bucket: i64 = row.get(0);
+        if let Some(index) = usize::try_from(bucket).ok().filter(|index| *index < WINDOW_HOURS as usize) {
+            events_per_bucket[index] = row.get(1);
+            entries_per_bucket[index] = row.get(2);
+            chats_per_bucket[index] = row.get(3);
+            gifts_per_bucket[index] = row.get(4);
+        }
+    }
+
+    // 每小时的平均在线人数。采样点的时间来自 B 站服务端事件，和事件在同一根时间轴上。
+    let online_rows = db
+        .query(
+            // avg(bigint) 在 PostgreSQL 里是 numeric，tokio-postgres 不能直接读成 f64；
+            // 显式转成 double precision，前端拿到的是一个整数人数。
+            "SELECT ((o.at_ms - $1) / $2)::bigint AS bucket, avg(o.online)::float8
+             FROM ll_online_samples o
+             JOIN ll_sessions s ON s.session_id = o.session_id
+             WHERE s.withdrawn_at_ms IS NULL
+               AND o.at_ms >= $1 AND o.at_ms < $3
+             GROUP BY bucket",
+            &[&start_ms, &HOUR_MS, &end_ms],
+        )
+        .await?;
+    let mut online_per_bucket: Vec<Option<i64>> = vec![None; WINDOW_HOURS as usize];
+    for row in online_rows {
+        let bucket: i64 = row.get(0);
+        let average: f64 = row.get(1);
+        if let Some(index) = usize::try_from(bucket).ok().filter(|index| *index < WINDOW_HOURS as usize) {
+            online_per_bucket[index] = Some(average.round() as i64);
+        }
+    }
+
+    // 每个小时里处于「已开播、还没结束」状态的场次数。
+    // 场次数量是场次表的规模（不是事件规模），取回来在内存里算比写窗口函数直观。
+    let session_rows = db
+        .query(
+            "SELECT live_start_ms, coalesce(live_end_ms, observed_until_ms)
+             FROM ll_sessions
+             WHERE withdrawn_at_ms IS NULL
+               AND live_start_ms < $2 AND coalesce(live_end_ms, observed_until_ms) > $1",
+            &[&start_ms, &end_ms],
+        )
+        .await?;
+    let spans: Vec<(i64, i64)> = session_rows
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect();
+
+    let mut buckets = Vec::with_capacity(WINDOW_HOURS as usize);
+    let mut peak: Option<OverviewBucket> = None;
+    for index in 0..WINDOW_HOURS {
+        let bucket_start = start_ms + index * HOUR_MS;
+        let bucket_end = bucket_start + HOUR_MS;
+        let active = spans
+            .iter()
+            .filter(|(start, end)| *start < bucket_end && *end > bucket_start)
+            .count() as i64;
+        let bucket = OverviewBucket {
+            at_ms: bucket_start,
+            events: events_per_bucket[index as usize],
+            entries: entries_per_bucket[index as usize],
+            chats: chats_per_bucket[index as usize],
+            gifts: gifts_per_bucket[index as usize],
+            online_avg: online_per_bucket[index as usize],
+            active_sessions: active,
+        };
+        if bucket.events > 0 && peak.as_ref().is_none_or(|best| bucket.events > best.events) {
+            peak = Some(OverviewBucket {
+                at_ms: bucket.at_ms,
+                events: bucket.events,
+                entries: bucket.entries,
+                chats: bucket.chats,
+                gifts: bucket.gifts,
+                online_avg: bucket.online_avg,
+                active_sessions: bucket.active_sessions,
+            });
+        }
+        buckets.push(bucket);
+    }
+
+    // 紧邻的前一个等长窗口，用来算「较上一段变化多少」。
+    let previous_events: i64 = db
+        .query_one(
+            "SELECT count(*) FROM ll_events e
+             JOIN ll_sessions s ON s.session_id = e.session_id
+             WHERE s.withdrawn_at_ms IS NULL AND e.event_ts_ms >= $1 AND e.event_ts_ms < $2",
+            &[&(start_ms - WINDOW_HOURS * HOUR_MS), &start_ms],
+        )
+        .await?
+        .get(0);
+    let window_events: i64 = events_per_bucket.iter().sum();
+
+    Ok(Json(OverviewResponse {
+        totals,
+        window: OverviewWindow {
+            hours: WINDOW_HOURS,
+            start_ms,
+            end_ms,
+            events: window_events,
+            previous_events,
+            peak,
+            buckets,
+        },
+    }))
+}
+
+/// `GET /api/v1/streamers`
+///
+/// 主播名录。一位主播一行，统计他有多少场、多少事件，其余字段取最近一场的。
+/// 搜索词 `q` 同时匹配主播名子串、精确 UID 与精确直播间号——首页搜索框的三种输入都走这里。
+pub async fn list_streamers(
+    State(state): State<Arc<Archive>>,
+    Query(query): Query<StreamerListQuery>,
+) -> Result<Json<StreamerListResponse>, ApiError> {
+    const MAX_STREAMERS: i64 = 500;
+    let limit = query.limit.unwrap_or(100).clamp(1, MAX_STREAMERS);
+    let keyword = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    let org = query
+        .org
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let division = query
+        .division
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    // 「未分类」是一种显式的筛选：只看没有社团的主播。
+    // 它和 org 互斥——同时给了就按 org 走，org 更具体。
+    let unclassified = query.scope.as_deref() == Some("unclassified") && org.is_none();
+
+    let db = state.connect().await?;
+    // 先按搜索词收窄场次，再按主播汇总；名字、房间号取最近一场的。
+    // 归属从 ll_streamer_profiles 左连接：没有记录的主播就是「未分类」。
+    let rows = db
+        .query(
+            "SELECT s.streamer_uid,
+                    (array_agg(s.streamer_name ORDER BY s.live_start_ms DESC))[1],
+                    (array_agg(s.room_id ORDER BY s.live_start_ms DESC))[1],
+                    (array_agg(s.title ORDER BY s.live_start_ms DESC))[1],
+                    count(*),
+                    sum(s.event_count)::bigint,
+                    min(s.live_start_ms),
+                    max(s.live_start_ms),
+                    bool_or(NOT s.ended),
+                    p.org,
+                    p.division
+             FROM (
+                 SELECT s.*,
+                        (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
+                 FROM ll_sessions s
+                 WHERE s.withdrawn_at_ms IS NULL
+                   AND ($1::text IS NULL
+                        OR s.streamer_uid = $1
+                        OR s.room_id = $1
+                        OR s.streamer_name ILIKE '%' || $1 || '%')
+             ) s
+             LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
+             GROUP BY s.streamer_uid, p.org, p.division
+             HAVING ($2::text IS NULL OR p.org = $2)
+                AND ($3::text IS NULL OR p.division = $3)
+                AND (NOT $4::boolean OR p.org IS NULL OR btrim(p.org) = '')
+             ORDER BY max(s.live_start_ms) DESC, s.streamer_uid
+             LIMIT $5",
+            &[&keyword, &org, &division, &unclassified, &limit],
+        )
+        .await?;
+    let streamers = rows
+        .into_iter()
+        .map(|row| StreamerSummary {
+            streamer_uid: row.get(0),
+            streamer_name: row.get(1),
+            room_id: row.get(2),
+            title: row.get(3),
+            session_count: row.get(4),
+            event_count: row.get(5),
+            first_live_start_ms: row.get(6),
+            last_live_start_ms: row.get(7),
+            live: row.get(8),
+            org: normalize_label(row.get(9)),
+            division: normalize_label(row.get(10)),
+        })
+        .collect();
+    Ok(Json(StreamerListResponse { streamers }))
+}
+
+/// 空串和只有空白都当作「没有填写」，统一输出 null，前端只需要判断 null。
+pub(crate) fn normalize_label(value: Option<String>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+/// `GET /api/v1/streamers/taxonomy`
+///
+/// 名录里出现过的社团与分区。只列出「真的有主播」的组合：
+/// 筛选项里出现一个点了之后空无一人的社团，比没有这个选项更糟。
+pub async fn streamer_taxonomy(
+    State(state): State<Arc<Archive>>,
+) -> Result<Json<StreamerTaxonomy>, ApiError> {
+    let db = state.connect().await?;
+    let rows = db
+        .query(
+            "SELECT p.org, p.division, count(DISTINCT s.streamer_uid)
+             FROM ll_sessions s
+             LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
+             WHERE s.withdrawn_at_ms IS NULL
+             GROUP BY p.org, p.division
+             ORDER BY p.org NULLS LAST, p.division NULLS LAST",
+            &[],
+        )
+        .await?;
+
+    let mut orgs: Vec<OrgEntry> = Vec::new();
+    let mut unclassified = 0_i64;
+    for row in rows {
+        let org: Option<String> = normalize_label(row.get(0));
+        let division: Option<String> = normalize_label(row.get(1));
+        let count: i64 = row.get(2);
+        match org {
+            Some(name) => match orgs.iter_mut().find(|entry| entry.name == name) {
+                Some(entry) => {
+                    entry.streamers += count;
+                    if let Some(division) = division {
+                        if !entry.divisions.contains(&division) {
+                            entry.divisions.push(division);
+                        }
+                    }
+                }
+                None => orgs.push(OrgEntry {
+                    name,
+                    divisions: division.into_iter().collect(),
+                    streamers: count,
+                }),
+            },
+            None => unclassified += count,
+        }
+    }
+    for entry in &mut orgs {
+        entry.divisions.sort();
+    }
+    orgs.sort_by(|a, b| a.name.cmp(&b.name));
+
+    Ok(Json(StreamerTaxonomy { orgs, unclassified }))
+}
+
+/// `GET /api/v1/streamers/{uid}`
+///
+/// 主播详情：累计数字 + 按北京时间分日的直播活跃度。
+///
+/// 点阵只回有直播的日子，没有直播的日子由前端留空——365 天里绝大多数天都是空的，
+/// 把空日子也塞进响应只是让载荷大 30 倍。
+pub async fn streamer_profile(
+    State(state): State<Arc<Archive>>,
+    Path(uid): Path<String>,
+    Query(query): Query<StreamerProfileQuery>,
+) -> Result<Json<StreamerProfileResponse>, ApiError> {
+    // 366 的上限和 GitHub 贡献图一致：一年加一个闰日
+    let days = query.days.unwrap_or(365).clamp(1, 366);
+    let uid = uid.trim();
+    if uid.is_empty() {
+        return Err(ApiError::not_found("unknown streamer"));
+    }
+
+    let db = state.connect().await?;
+    let row = db
+        .query_opt(
+            "SELECT (array_agg(s.streamer_name ORDER BY s.live_start_ms DESC))[1],
+                    (array_agg(s.room_id ORDER BY s.live_start_ms DESC))[1],
+                    (array_agg(s.title ORDER BY s.live_start_ms DESC))[1],
+                    count(*),
+                    (SELECT count(*) FROM ll_events e
+                     WHERE e.session_id IN (
+                         SELECT session_id FROM ll_sessions
+                         WHERE streamer_uid=$1 AND withdrawn_at_ms IS NULL
+                     ))::bigint,
+                    coalesce(sum(s.watched),0)::bigint,
+                    coalesce(sum(s.likes),0)::bigint,
+                    min(s.live_start_ms),
+                    max(s.live_start_ms),
+                    bool_or(NOT s.ended),
+                    max(p.org),
+                    max(p.division)
+             FROM ll_sessions s
+             LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
+             WHERE s.streamer_uid=$1 AND s.withdrawn_at_ms IS NULL",
+            &[&uid],
+        )
+        .await?;
+    // 聚合查询永远返回一行（没有匹配时各列是 NULL），所以「不存在」要靠 count 判断，
+    // 不能靠 query_opt 是不是 None。
+    let row = match row {
+        Some(row) if row.get::<_, i64>(3) > 0 => row,
+        _ => return Err(ApiError::not_found("unknown streamer")),
+    };
+    let last_live_start_ms: i64 = row.get(8);
+    let streamer = StreamerProfile {
+        streamer_uid: uid.to_string(),
+        streamer_name: row.get(0),
+        room_id: row.get(1),
+        title: row.get(2),
+        session_count: row.get(3),
+        event_count: row.get(4),
+        watched: row.get(5),
+        likes: row.get(6),
+        first_live_start_ms: row.get(7),
+        last_live_start_ms,
+        live: row.get(9),
+        org: normalize_label(row.get(10)),
+        division: normalize_label(row.get(11)),
+    };
+
+    // 点阵的右端锚在「最后一场开播那天」，不是服务器今天：归档停更时
+    // 点阵不会变成一整块空白，访客看到的始终是这个主播真实活跃过的那段时间。
+    let end_day = beijing_day(last_live_start_ms);
+    let end_days = civil_days(&end_day).ok_or_else(ApiError::unavailable)?;
+    let start_day = day_from_civil_days(end_days - (days - 1));
+    let (start_ms, _) = day_bounds_ms(&start_day).ok_or_else(ApiError::unavailable)?;
+    let (_, end_ms) = day_bounds_ms(&end_day).ok_or_else(ApiError::unavailable)?;
+
+    // 按北京时间分日聚合。时区偏移写死在 SQL 里，和 day_bounds_ms 是同一个 +08:00。
+    let rows = db
+        .query(
+            "SELECT to_char(to_timestamp((live_start_ms + 28800000) / 1000.0) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
+                    count(*),
+                    coalesce(sum((SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id)),0)::bigint,
+                    coalesce(sum(watched),0)::bigint
+             FROM ll_sessions s
+             WHERE streamer_uid=$1 AND withdrawn_at_ms IS NULL
+               AND live_start_ms >= $2 AND live_start_ms < $3
+             GROUP BY day
+             ORDER BY day",
+            &[&uid, &start_ms, &end_ms],
+        )
+        .await?;
+    let activity = rows
+        .into_iter()
+        .map(|row| StreamerDay {
+            day: row.get(0),
+            sessions: row.get(1),
+            events: row.get(2),
+            watched: row.get(3),
+        })
+        .collect();
+
+    Ok(Json(StreamerProfileResponse {
+        streamer,
+        days,
+        start_day,
+        end_day,
+        activity,
+    }))
 }
 
 /// `GET /api/v1/sessions/{id}`
@@ -480,4 +1184,105 @@ mod tests {
             assert!(parse_cursor(bad).is_none(), "{bad}");
         }
     }
+}
+
+/// 管理端的场次列表。
+///
+/// 和公开列表的区别只有两点：**包含已撤回的场次**、并且带 `withdrawn` 标志，
+/// 让管理员能看到自己刚撤回了什么、可以点恢复。筛选口径保持一致（主播 / 日期）。
+#[derive(Debug, Serialize)]
+pub struct AdminSessionSummary {
+    #[serde(flatten)]
+    pub summary: SessionSummary,
+    /// 撤回时间；null 表示正常可见。
+    pub withdrawn_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AdminSessionListResponse {
+    pub sessions: Vec<AdminSessionSummary>,
+    /// 符合筛选的总场次数（含已撤回）。
+    pub total: i64,
+    /// 其中已撤回的场次数，界面上单独提示。
+    pub withdrawn: i64,
+}
+
+/// `GET /api/v1/admin/sessions`
+pub async fn admin_list_sessions(
+    State(state): State<Arc<Archive>>,
+    Query(query): Query<SessionListQuery>,
+) -> Result<Json<AdminSessionListResponse>, ApiError> {
+    let limit = query.limit.unwrap_or(50).clamp(1, MAX_SESSIONS);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let streamer = query
+        .streamer
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let uid = query
+        .uid
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let bounds = session_bounds(&query)?;
+    let (start, end) = bounds.unzip();
+
+    let db = state.connect().await?;
+    // 管理端不按 withdrawn 过滤：撤回的场次正是要在这里看见并恢复的东西。
+    const FILTER: &str = "($1::text IS NULL OR s.streamer_uid = $1 OR s.streamer_name ILIKE '%' || $1 || '%')
+               AND ($2::text IS NULL OR s.streamer_uid = $2)
+               AND ($3::bigint IS NULL OR s.live_start_ms >= $3)
+               AND ($4::bigint IS NULL OR s.live_start_ms < $4)";
+    let counts = db
+        .query_one(
+            &format!(
+                "SELECT count(*), count(*) FILTER (WHERE s.withdrawn_at_ms IS NOT NULL)
+                 FROM ll_sessions s WHERE {FILTER}"
+            ),
+            &[&streamer, &uid, &start, &end],
+        )
+        .await?;
+    let rows = db
+        .query(
+            &format!(
+                "SELECT s.session_id, s.streamer_uid, s.room_id, s.streamer_name, s.title,
+                        s.live_start_ms, s.observed_until_ms, s.ended, s.live_end_ms,
+                        s.end_source, s.watched, s.likes, s.cover_url,
+                        (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count,
+                        s.withdrawn_at_ms
+                 FROM ll_sessions s
+                 WHERE {FILTER}
+                 ORDER BY s.live_start_ms DESC, s.session_id
+                 LIMIT $5 OFFSET $6"
+            ),
+            &[&streamer, &uid, &start, &end, &limit, &offset],
+        )
+        .await?;
+    let sessions = rows
+        .into_iter()
+        .map(|row| AdminSessionSummary {
+            summary: SessionSummary {
+                session_id: row.get(0),
+                streamer_uid: row.get(1),
+                room_id: row.get(2),
+                streamer_name: row.get(3),
+                title: row.get(4),
+                live_start_ms: row.get(5),
+                observed_until_ms: row.get(6),
+                ended: row.get(7),
+                live_end_ms: row.get(8),
+                end_source: row.get(9),
+                watched: row.get(10),
+                likes: row.get(11),
+                cover_url: row.get(12),
+                event_count: row.get(13),
+            },
+            withdrawn_at_ms: row.get(14),
+        })
+        .collect();
+    Ok(Json(AdminSessionListResponse {
+        sessions,
+        total: counts.get(0),
+        withdrawn: counts.get(1),
+    }))
 }

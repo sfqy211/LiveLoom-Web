@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS ll_sessions (
     likes bigint
 );
 
+-- 封面。录制节点开播时从 B 站房间信息里带回来（`user_cover`），老节点不上传就保持 NULL。
+-- 单独一句 ALTER 而不是并进上面的 CREATE：已有的库要能原地加上这一列。
+ALTER TABLE ll_sessions ADD COLUMN IF NOT EXISTS cover_url text;
+
 -- 在线人数时间序列。B 站不给这条数据时间戳，`at_ms` 借用同场次里最近一条
 -- 服务端事件的时间，因此仍落在统一的服务端时间轴上。
 CREATE TABLE IF NOT EXISTS ll_online_samples (
@@ -100,3 +104,33 @@ CREATE TABLE IF NOT EXISTS ll_nodes (
 ALTER TABLE ll_batches ADD COLUMN IF NOT EXISTS node_id uuid REFERENCES ll_nodes (id);
 
 CREATE TABLE IF NOT EXISTS ll_withdrawals (session_id uuid PRIMARY KEY);
+
+-- 主播的归属：社团（org）与分区（division）。
+--
+-- 两个字段各自独立：
+-- - org 为空 = 未分类（不属于任何社团）；未分类的主播仍然可以有分区。
+-- - division 可以为空（只标了社团、没细分）。
+-- 一张单独的表而不是 ll_sessions 的列：归属是「人」的属性，不是某一场直播的，
+-- 主播改名、换房间都不影响它。
+CREATE TABLE IF NOT EXISTS ll_streamer_profiles (
+    streamer_uid text PRIMARY KEY,
+    -- 所属社团。空串和 NULL 都按「未分类」处理。
+    org text,
+    -- 所属分区（社团下的分区，或者未分类主播自己的分区）。
+    division text,
+    updated_at_ms bigint NOT NULL DEFAULT ((EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
+);
+
+-- 软撤回。以前撤回是直接 DELETE 行，管理员在界面上点错就永久丢失；
+-- 现在只打一个时间戳，公开查询过滤掉它，管理员可以恢复。
+--
+-- 和 ll_withdrawals 的分工：
+-- - ll_withdrawals 决定「还能不能再上传」，恢复时删除；
+-- - withdrawn_at_ms 决定「公开站看不看得见」，恢复时清空。
+-- 两张表都必须有：老版本是硬删场次行，那些场次只剩墓碑，没有行可打时间戳。
+ALTER TABLE ll_sessions ADD COLUMN IF NOT EXISTS withdrawn_at_ms bigint;
+
+-- 公开查询几乎都会带这个条件，建个部分索引让「未撤回」的扫描保持廉价。
+CREATE INDEX IF NOT EXISTS ll_sessions_visible
+    ON ll_sessions (streamer_uid, live_start_ms DESC)
+    WHERE withdrawn_at_ms IS NULL;

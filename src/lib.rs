@@ -1,6 +1,8 @@
 mod archive;
+mod auth;
 mod events;
 mod nodes;
+mod profiles;
 mod query;
 mod timeline;
 
@@ -10,7 +12,7 @@ use axum::{
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Extension, Json, Router,
 };
 use liveloom_contract::Batch;
@@ -38,7 +40,10 @@ impl Settings {
 
 pub struct Archive {
     db: tokio_postgres::Config,
+    /// 管理员密码的 SHA-256。密码本身只来自环境变量，不落库、不进前端。
     admin_token: [u8; 32],
+    /// 浏览器会话表（内存）。见 `auth` 模块。
+    sessions: auth::Sessions,
 }
 
 pub(crate) struct ApiError(StatusCode, Cow<'static, str>);
@@ -130,6 +135,7 @@ impl Archive {
                 .parse()
                 .context("invalid database configuration")?,
             admin_token: Sha256::digest(settings.admin_token).into(),
+            sessions: auth::Sessions::default(),
         });
         let mut client = state
             .connect()
@@ -221,6 +227,15 @@ async fn withdraw(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// 恢复一场被撤回的直播（管理端）。
+async fn restore_session(
+    State(state): State<Arc<Archive>>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    state.restore(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn health(State(state): State<Arc<Archive>>) -> Result<Json<Value>, ApiError> {
     // 探活同时验证数据库可达：查询接口全部依赖数据库，连不上就没有服务能力。
     let db = state.connect().await?;
@@ -235,13 +250,29 @@ pub fn router(state: Arc<Archive>) -> Router {
         // 提到 16MB 留足余量，同时仍然是一道防止超大载荷的闸门。
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .route_layer(middleware::from_fn(require_node));
-    let admin = Router::new()
-        .route("/api/v1/sessions/{id}", delete(withdraw))
+    // 运维接口：面向脚本，仍然用 LIVELOOM_ADMIN_TOKEN（bearer）。浏览器不碰这组。
+    let ops = Router::new()
         .route("/api/v1/nodes", post(nodes::issue).get(nodes::list))
         .route("/api/v1/nodes/{id}", delete(nodes::revoke))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
+    // 管理员界面：浏览器会话。登录/登出/自检是公开的，其余都要 cookie。
+    let session_admin = Router::new()
+        .route("/api/v1/admin/streamers/{uid}/profile", get(profiles::get_profile))
+        .route("/api/v1/admin/streamers/{uid}/profile", put(profiles::set_profile))
+        .route("/api/v1/admin/sessions/{id}", delete(withdraw))
+        .route("/api/v1/admin/sessions/{id}/restore", post(restore_session))
+        .route("/api/v1/admin/sessions", get(query::admin_list_sessions))
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_session));
+    let session_entry = Router::new()
+        .route("/api/v1/admin/login", post(auth::login))
+        .route("/api/v1/admin/logout", post(auth::logout))
+        .route("/api/v1/admin/me", get(auth::me));
     // 公开只读查询：不需要认证。
     let public = Router::new()
+        .route("/api/v1/overview", get(query::overview))
+        .route("/api/v1/streamers", get(query::list_streamers))
+        .route("/api/v1/streamers/taxonomy", get(query::streamer_taxonomy))
+        .route("/api/v1/streamers/{uid}", get(query::streamer_profile))
         .route("/api/v1/sessions", get(query::list_sessions))
         .route("/api/v1/sessions/{id}", get(query::session_detail))
         .route("/api/v1/sessions/{id}/events", get(query::session_events))
@@ -251,6 +282,8 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route("/health", get(health))
         .merge(public)
         .merge(upload)
-        .merge(admin)
+        .merge(ops)
+        .merge(session_entry)
+        .merge(session_admin)
         .with_state(state)
 }

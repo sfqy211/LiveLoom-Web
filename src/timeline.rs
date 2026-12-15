@@ -89,6 +89,7 @@ mod tests {
             room_id: "100".into(),
             streamer_name: "主播".into(),
             title: "标题".into(),
+            cover_url: None,
             live_start_ms: START,
             events,
             summary: liveloom_contract::SessionSummary::default(),

@@ -162,6 +162,37 @@ async fn list_nodes(client: &Client, nodes: &str) -> Vec<Value> {
 }
 
 /// 调公开查询接口并解析 JSON；非 2xx 直接失败，便于定位。
+/// 用管理员密码登录，返回可以直接塞进 cookie 头里的 `liveloom_admin=...`。
+///
+/// 管理端改成浏览器会话之后，本机测试没有 https，所以 cookie 名是不带
+/// `__Host-` 前缀的那个（见 `auth::cookie_name`）。
+async fn admin_cookie(client: &Client, base: &str, password: &str) -> String {
+    let response = client
+        .post(format!("{base}/api/v1/admin/login"))
+        .json(&json!({"password": password}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "admin login should succeed");
+    let raw = response.headers()["set-cookie"].to_str().unwrap();
+    raw.split(';').next().unwrap().to_string()
+}
+
+/// 带会话 cookie 的 GET。
+async fn get_json_with_cookie(client: &Client, url: &str, cookie: &str) -> Value {
+    client
+        .get(url)
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()
+}
+
 async fn get_json(client: &Client, url: &str) -> Value {
     client
         .get(url)
@@ -456,7 +487,11 @@ async fn concurrent_archive_and_recovery() {
         .unwrap();
     assert_eq!(row.get::<_, Uuid>("node_id"), node_a_id);
 
-    let delete_url = format!("{}/api/v1/sessions/{id}", restarted.base);
+    let delete_url = format!("{}/api/v1/admin/sessions/{id}", restarted.base);
+    // 没有会话就是 401
+    let anonymous = client.delete(&delete_url).send().await.unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    // 节点令牌不能当管理员用
     let wrong_role = client
         .delete(&delete_url)
         .bearer_auth(&token_b)
@@ -464,9 +499,10 @@ async fn concurrent_archive_and_recovery() {
         .await
         .unwrap();
     assert_eq!(wrong_role.status(), StatusCode::UNAUTHORIZED);
+    let cookie = admin_cookie(&client, &restarted.base, ADMIN).await;
     let delete = client
         .delete(&delete_url)
-        .bearer_auth(ADMIN)
+        .header(reqwest::header::COOKIE, &cookie)
         .send()
         .await
         .unwrap();
@@ -855,5 +891,706 @@ async fn quiet_session_is_not_marked_ended() {
     // 没采到就是 null，不能是 0
     assert_eq!(detail["watched"], Value::Null);
     assert_eq!(detail["likes"], Value::Null);
+    test_db.drop_schema().await;
+}
+
+/// 主播名录：一位主播一行，统计他的场次与事件；搜索词同时匹配名字、UID 与直播间号。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn lists_streamers_with_session_counts() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "名录节点").await;
+
+    // 同一主播两场（一场在第一天、一场在第二天），另一位主播一场。
+    for source in [
+        batch_with("42", "测试主播甲", START, vec![event_at(START, "danmaku", "a1", 1_000, "甲")]),
+        batch_with(
+            "42",
+            "测试主播甲",
+            START + DAY_MS,
+            vec![event_at(START + DAY_MS, "danmaku", "a2", 1_000, "甲")],
+        ),
+        batch_with("43", "测试主播乙", START, vec![event_at(START, "danmaku", "b1", 1_000, "乙")]),
+    ] {
+        assert_eq!(
+            upload(&client, &server, &token, &source).await.status(),
+            StatusCode::OK
+        );
+    }
+
+    let roster = get_json(&client, &format!("{}/api/v1/streamers", server.base)).await;
+    let streamers = roster["streamers"].as_array().unwrap();
+    assert_eq!(streamers.len(), 2);
+    // 最近开播的在前：42 的第二场在第二天，排第一
+    assert_eq!(streamers[0]["streamer_uid"], "42");
+    assert_eq!(streamers[0]["session_count"], 2);
+    assert_eq!(streamers[0]["event_count"], 2);
+    assert_eq!(streamers[1]["streamer_name"], "测试主播乙");
+
+    // 名字子串
+    let by_name = get_json(&client, &format!("{}/api/v1/streamers?q=主播乙", server.base)).await;
+    assert_eq!(by_name["streamers"].as_array().unwrap().len(), 1);
+    // 精确 UID
+    let by_uid = get_json(&client, &format!("{}/api/v1/streamers?q=43", server.base)).await;
+    assert_eq!(by_uid["streamers"][0]["streamer_uid"], "43");
+    // 精确直播间号（batch_with 里房间号都是 100，两位主播都能命中，这不是错误——房间号确实相同）
+    let by_room = get_json(&client, &format!("{}/api/v1/streamers?q=100", server.base)).await;
+    assert_eq!(by_room["streamers"].as_array().unwrap().len(), 2);
+    // 搜不到时不编造结果
+    let none = get_json(&client, &format!("{}/api/v1/streamers?q=查无此人", server.base)).await;
+    assert_eq!(none["streamers"].as_array().unwrap().len(), 0);
+    test_db.drop_schema().await;
+}
+
+/// 首页统计：累计数字、在录场次与 24 小时桶；桶的总和等于窗口内事件数。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn overview_totals_and_window() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "统计节点").await;
+
+    // 两场相差一小时：都落在以最近事件为终点的 24 小时窗口里
+    for source in [
+        batch_with("42", "测试主播甲", START, vec![event_at(START, "danmaku", "a1", 1_000, "甲")]),
+        batch_with(
+            "43",
+            "测试主播乙",
+            START + 3_600_000,
+            vec![event_at(START + 3_600_000, "danmaku", "b1", 1_000, "乙")],
+        ),
+    ] {
+        assert_eq!(
+            upload(&client, &server, &token, &source).await.status(),
+            StatusCode::OK
+        );
+    }
+
+    let overview = get_json(&client, &format!("{}/api/v1/overview", server.base)).await;
+    let totals = &overview["totals"];
+    assert_eq!(totals["sessions"], 2);
+    assert_eq!(totals["streamers"], 2);
+    assert_eq!(totals["events"], 2);
+    // 没采到观看的场次不参与累计，也不当作 0 把覆盖率算满
+    assert_eq!(totals["watched"], 0);
+    assert_eq!(totals["watched_sessions"], 0);
+    // 两场都没有下播事件（这里只上传了弹幕），所以都算在录
+    assert_eq!(totals["live_sessions"], 2);
+
+    let window = &overview["window"];
+    assert_eq!(window["hours"], 24);
+    let buckets = window["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 24);
+    let sum: i64 = buckets
+        .iter()
+        .map(|bucket| bucket["events"].as_i64().unwrap())
+        .sum();
+    assert_eq!(sum, window["events"].as_i64().unwrap());
+    assert_eq!(sum, 2);
+    // 窗口终点是「最近一条事件所在小时的下一小时」，所以窗口里一定包含最近的事件
+    let end = window["end_ms"].as_i64().unwrap();
+    let start = window["start_ms"].as_i64().unwrap();
+    assert_eq!(end - start, 24 * 3_600_000);
+    // 峰值就是有事件的那一小时
+    assert_eq!(window["peak"]["events"], 1);
+    test_db.drop_schema().await;
+}
+
+/// 空归档：统计全 0，窗口为空，不拿本机时钟编一个窗口出来。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn overview_on_empty_archive_has_no_window() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+
+    let overview = get_json(&client, &format!("{}/api/v1/overview", server.base)).await;
+    assert_eq!(overview["totals"]["sessions"], 0);
+    assert_eq!(overview["totals"]["first_live_start_ms"], Value::Null);
+    assert_eq!(overview["window"]["buckets"].as_array().unwrap().len(), 0);
+    assert_eq!(overview["window"]["peak"], Value::Null);
+    test_db.drop_schema().await;
+}
+
+/// `uid` 参数按精确 UID 过滤，不会连带匹配名字里含这串数字的其他主播。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn filters_sessions_by_exact_uid() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "UID 节点").await;
+
+    for source in [
+        // 名字里正好含有「42」，但 UID 不是 42
+        batch_with("990001", "42号直播间", START, vec![event_at(START, "danmaku", "x1", 1_000, "甲")]),
+        batch_with("42", "测试主播", START, vec![event_at(START, "danmaku", "y1", 1_000, "乙")]),
+    ] {
+        assert_eq!(
+            upload(&client, &server, &token, &source).await.status(),
+            StatusCode::OK
+        );
+    }
+
+    let matched = get_sessions(&client, &server.base, &[("uid", "42")]).await;
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0]["streamer_uid"], "42");
+
+    // 旧的 streamer 参数仍然按「UID 或名字子串」匹配，两种写法不能互相挤掉
+    let loose = get_sessions(&client, &server.base, &[("streamer", "42")]).await;
+    assert_eq!(loose.len(), 2);
+    test_db.drop_schema().await;
+}
+
+/// 毫秒时间戳 → 北京时间的 `YYYY-MM-DD`。测试自己算，不借服务端的私有 helper。
+fn beijing_date(ms: i64) -> String {
+    let days = (ms + 8 * 3_600_000).div_euclid(86_400_000);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// `YYYY-MM-DD` → 距 1970-01-01 的天数，用来量区间长度。
+fn day_number(day: &str) -> i64 {
+    let ms = chrono_free_day_ms(day);
+    ms.div_euclid(86_400_000)
+}
+
+fn chrono_free_day_ms(day: &str) -> i64 {
+    let mut parts = day.split('-');
+    let year: i64 = parts.next().unwrap().parse().unwrap();
+    let month: i64 = parts.next().unwrap().parse().unwrap();
+    let date: i64 = parts.next().unwrap().parse().unwrap();
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + date - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    (era * 146_097 + doe - 719_468) * 86_400_000
+}
+
+/// 主播详情：累计数字 + 按北京时间的每日活跃度；点阵锚在最后一场开播那天。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn streamer_profile_reports_daily_activity() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "详情节点").await;
+
+    // 同一主播：第一天一场、第二天两场（同一天不同时刻，场次 ID 才不会撞），第三天再一场
+    for (offset_ms, tag) in [
+        (0_i64, "a"),
+        (DAY_MS, "b1"),
+        // START 是北京时间 23:06，加半小时仍在同一天；加 6 小时会跨到次日，分组就对不上了
+        (DAY_MS + 30 * 60_000, "b2"),
+        (2 * DAY_MS, "c"),
+    ] {
+        let start = START + offset_ms;
+        assert_eq!(
+            upload(
+                &client,
+                &server,
+                &token,
+                &batch_with(
+                    "42",
+                    "测试主播",
+                    start,
+                    vec![event_at(start, "danmaku", tag, 1_000, tag)]
+                )
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    }
+
+    let profile = get_json(&client, &format!("{}/api/v1/streamers/42", server.base)).await;
+    assert_eq!(profile["streamer"]["streamer_uid"], "42");
+    assert_eq!(profile["streamer"]["session_count"], 4);
+    assert_eq!(profile["streamer"]["event_count"], 4);
+    assert_eq!(profile["days"], 365);
+
+    // 有直播的三天各一条，按日期升序；第二天两场
+    let activity = profile["activity"].as_array().unwrap();
+    assert_eq!(activity.len(), 3);
+    assert_eq!(activity[1]["sessions"], 2);
+    let days: Vec<&str> = activity.iter().map(|day| day["day"].as_str().unwrap()).collect();
+    let mut sorted = days.clone();
+    sorted.sort_unstable();
+    assert_eq!(days, sorted);
+
+    // 点阵右端锚在最后一场开播那天，不是服务器今天
+    assert_eq!(profile["end_day"], days[2]);
+    // 365 天的窗口：起点和终点相隔 364 天
+    let span = day_number(profile["start_day"].as_str().unwrap())
+        ..=day_number(profile["end_day"].as_str().unwrap());
+    assert_eq!(span.count(), 365);
+
+    // 天数可调
+    let week = get_json(&client, &format!("{}/api/v1/streamers/42?days=7", server.base)).await;
+    assert_eq!(week["days"], 7);
+    assert_eq!(week["activity"].as_array().unwrap().len(), 3);
+
+    let missing = client
+        .get(format!("{}/api/v1/streamers/999", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    test_db.drop_schema().await;
+}
+
+/// 场次列表的日期区间、分页与总数，以及封面字段。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn session_list_ranges_pagination_and_cover() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "区间节点").await;
+
+    // 连续五天各一场
+    for offset_days in 0..5_i64 {
+        let start = START + offset_days * DAY_MS;
+        let mut payload = batch_with(
+            "42",
+            "测试主播",
+            start,
+            vec![event_at(start, "danmaku", &format!("d{offset_days}"), 1_000, "x")],
+        );
+        // 第三场带封面，验证 cover_url 直通
+        if offset_days == 2 {
+            payload["cover_url"] = json!("https://example.com/cover.jpg");
+        }
+        assert_eq!(
+            upload(&client, &server, &token, &payload).await.status(),
+            StatusCode::OK
+        );
+    }
+
+    let all = get_json(&client, &format!("{}/api/v1/sessions?uid=42", server.base)).await;
+    assert_eq!(all["total"], 5);
+    assert_eq!(all["sessions"].as_array().unwrap().len(), 5);
+
+    // 区间是闭区间：从第 2 天到第 4 天 = 3 场
+    let from = beijing_date(START + DAY_MS);
+    let to = beijing_date(START + 3 * DAY_MS);
+    let ranged = get_json(
+        &client,
+        &format!("{}/api/v1/sessions?uid=42&from={from}&to={to}", server.base),
+    )
+    .await;
+    assert_eq!(ranged["total"], 3);
+    assert_eq!(ranged["sessions"].as_array().unwrap().len(), 3);
+
+    // 分页：limit + offset，total 始终是总数
+    let page = get_json(
+        &client,
+        &format!("{}/api/v1/sessions?uid=42&limit=2&offset=2", server.base),
+    )
+    .await;
+    assert_eq!(page["total"], 5);
+    assert_eq!(page["sessions"].as_array().unwrap().len(), 2);
+
+    // 封面：带的那一场有值，其余为 null
+    let covers: Vec<&str> = all["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["cover_url"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(covers.iter().filter(|cover| **cover == "https://example.com/cover.jpg").count(), 1);
+
+    // 非法日期给出 422，而不是静默当作没有筛选
+    let bad = client
+        .get(format!("{}/api/v1/sessions?uid=42&from=2025-13-01", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    test_db.drop_schema().await;
+}
+
+/// 归属：社团 + 分区，未分类的主播也能有分区；名录、详情与筛选都要一致。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn streamer_org_and_division() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "归属节点").await;
+
+    // 三位主播：一位属于社团 A 的分区甲，一位属于社团 A 的分区乙，一位未分类但有分区
+    for (uid, name) in [("101", "甲主播"), ("102", "乙主播"), ("103", "丙主播")] {
+        let payload = batch_with(uid, name, START, vec![event_at(START, "danmaku", uid, 1_000, "x")]);
+        assert_eq!(
+            upload(&client, &server, &token, &payload).await.status(),
+            StatusCode::OK
+        );
+    }
+
+    let cookie = admin_cookie(&client, &server.base, ADMIN).await;
+    let put = |uid: &str, body: Value| {
+        let client = client.clone();
+        let cookie = cookie.clone();
+        let url = format!("{}/api/v1/admin/streamers/{uid}/profile", server.base);
+        async move {
+            client
+                .put(url)
+                .header(reqwest::header::COOKIE, cookie)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    for (uid, org, division) in [
+        ("101", Some("社团A"), Some("分区甲")),
+        ("102", Some("社团A"), Some("分区乙")),
+        ("103", None, Some("独立分区")),
+    ] {
+        let response = put(uid, json!({"org": org, "division": division})).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["org"], json!(org));
+    }
+
+    // 名录里带上归属
+    let roster = get_json(&client, &format!("{}/api/v1/streamers", server.base)).await;
+    let by_uid = |uid: &str| {
+        roster["streamers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["streamer_uid"] == uid)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_uid("101")["org"], "社团A");
+    assert_eq!(by_uid("101")["division"], "分区甲");
+    assert_eq!(by_uid("103")["org"], Value::Null);
+    assert_eq!(by_uid("103")["division"], "独立分区");
+
+    // 按社团筛
+    let org_a = get_json(&client, &format!("{}/api/v1/streamers?org=社团A", server.base)).await;
+    assert_eq!(org_a["streamers"].as_array().unwrap().len(), 2);
+    // 按分区筛
+    let division = get_json(&client, &format!("{}/api/v1/streamers?division=分区甲", server.base)).await;
+    assert_eq!(division["streamers"].as_array().unwrap().len(), 1);
+    assert_eq!(division["streamers"][0]["streamer_uid"], "101");
+    // 只看未分类
+    let unclassified = get_json(&client, &format!("{}/api/v1/streamers?scope=unclassified", server.base)).await;
+    assert_eq!(unclassified["streamers"].as_array().unwrap().len(), 1);
+    assert_eq!(unclassified["streamers"][0]["streamer_uid"], "103");
+
+    // 分类汇总：社团 A 有两个分区；未分类 1 位
+    let taxonomy = get_json(&client, &format!("{}/api/v1/streamers/taxonomy", server.base)).await;
+    let orgs = taxonomy["orgs"].as_array().unwrap();
+    assert_eq!(orgs.len(), 1);
+    assert_eq!(orgs[0]["name"], "社团A");
+    assert_eq!(orgs[0]["streamers"], 2);
+    let mut divisions: Vec<&str> = orgs[0]["divisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    divisions.sort_unstable();
+    assert_eq!(divisions, vec!["分区乙", "分区甲"]);
+    assert_eq!(taxonomy["unclassified"], 1);
+
+    // 详情页也带归属
+    let profile = get_json(&client, &format!("{}/api/v1/streamers/101", server.base)).await;
+    assert_eq!(profile["streamer"]["org"], "社团A");
+    assert_eq!(profile["streamer"]["division"], "分区甲");
+
+    // 清空归属 = 回到未分类，记录被删掉
+    let cleared = put("101", json!({"org": null, "division": null})).await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let after = get_json(&client, &format!("{}/api/v1/streamers?scope=unclassified", server.base)).await;
+    let uids: Vec<&str> = after["streamers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["streamer_uid"].as_str().unwrap())
+        .collect();
+    assert_eq!(uids.len(), 2);
+    assert!(uids.contains(&"101"));
+
+    // 空白标签按「没填」处理，不会写出一个叫 "  " 的社团
+    let blank = put("102", json!({"org": "   ", "division": "  "})).await;
+    assert_eq!(blank.status(), StatusCode::OK);
+    let body: Value = blank.json().await.unwrap();
+    assert_eq!(body["org"], Value::Null);
+    assert_eq!(body["division"], Value::Null);
+
+    // 给没收录的主播打标签：404，不留孤立记录
+    assert_eq!(
+        put("999999", json!({"org": "社团B"})).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    // 超长标签被拒
+    assert_eq!(
+        put("102", json!({"org": "x".repeat(61)})).await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    test_db.drop_schema().await;
+}
+
+/// 管理员登录：密码对了才发会话；错密码不泄露任何东西；会话能保护管理接口。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn admin_login_and_session_guard() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "登录节点").await;
+    let payload = batch_with("42", "主播", START, vec![event_at(START, "danmaku", "a1", 1_000, "x")]);
+    assert_eq!(
+        upload(&client, &server, &token, &payload).await.status(),
+        StatusCode::OK
+    );
+
+    // 未登录：自检说未登录，管理接口 401
+    let me = get_json(&client, &format!("{}/api/v1/admin/me", server.base)).await;
+    assert_eq!(me["authenticated"], false);
+    assert_eq!(
+        client
+            .put(format!("{}/api/v1/admin/streamers/42/profile", server.base))
+            .json(&json!({"org": "x"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // 错密码：401，且不返回会话 cookie
+    let wrong = client
+        .post(format!("{}/api/v1/admin/login", server.base))
+        .json(&json!({"password": "not-the-password"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    assert!(wrong.headers().get(reqwest::header::SET_COOKIE).is_none());
+
+    // 对密码：200 + HttpOnly 会话 cookie，响应体里没有令牌
+    let login = client
+        .post(format!("{}/api/v1/admin/login", server.base))
+        .json(&json!({"password": ADMIN}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    let cookie = login.headers()["set-cookie"].to_str().unwrap().to_string();
+    assert!(cookie.contains("HttpOnly"));
+    assert!(cookie.contains("SameSite=Strict"));
+    let body: Value = login.json().await.unwrap();
+    assert_eq!(body["authenticated"], true);
+    assert!(body.get("token").is_none(), "令牌不应出现在响应体里");
+    let cookie = cookie.split(';').next().unwrap().to_string();
+
+    // 带会话：自检为 true，管理接口可用
+    let me = get_json_with_cookie(&client, &format!("{}/api/v1/admin/me", server.base), &cookie).await;
+    assert_eq!(me["authenticated"], true);
+    assert_eq!(
+        client
+            .put(format!("{}/api/v1/admin/streamers/42/profile", server.base))
+            .header(reqwest::header::COOKIE, &cookie)
+            .json(&json!({"org": "社团", "division": "分区"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+
+    // 登出之后会话失效
+    let logout = client
+        .post(format!("{}/api/v1/admin/logout", server.base))
+        .header(reqwest::header::COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+    let me = get_json_with_cookie(&client, &format!("{}/api/v1/admin/me", server.base), &cookie).await;
+    assert_eq!(me["authenticated"], false);
+    test_db.drop_schema().await;
+}
+
+/// 管理端的场次列表能看到撤回的场次；撤回是软删，公开看不到、能恢复。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn admin_sees_and_restores_withdrawn_sessions() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "撤回节点").await;
+    let id = session_id("42", START, 0);
+    let payload = batch_with("42", "主播", START, vec![event_at(START, "danmaku", "a1", 1_000, "x")]);
+    assert_eq!(
+        upload(&client, &server, &token, &payload).await.status(),
+        StatusCode::OK
+    );
+    let cookie = admin_cookie(&client, &server.base, ADMIN).await;
+
+    // 撤回
+    let delete = client
+        .delete(format!("{}/api/v1/admin/sessions/{id}", server.base))
+        .header(reqwest::header::COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(delete.status(), StatusCode::NO_CONTENT);
+
+    // 公开：没了
+    assert_eq!(
+        client
+            .get(format!("{}/api/v1/sessions/{id}", server.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let public_list = get_json(&client, &format!("{}/api/v1/sessions", server.base)).await;
+    assert_eq!(public_list["total"], 0);
+
+    // 管理端：还在，而且标了撤回时间
+    let admin_list = get_json_with_cookie(
+        &client,
+        &format!("{}/api/v1/admin/sessions", server.base),
+        &cookie,
+    )
+    .await;
+    assert_eq!(admin_list["total"], 1);
+    assert_eq!(admin_list["withdrawn"], 1);
+    assert!(admin_list["sessions"][0]["withdrawn_at_ms"].as_i64().is_some());
+    // 场次数据没被删掉（事件计数还在）
+    assert_eq!(admin_list["sessions"][0]["event_count"], 1);
+
+    // 恢复
+    let restore = client
+        .post(format!("{}/api/v1/admin/sessions/{id}/restore", server.base))
+        .header(reqwest::header::COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(restore.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        client
+            .get(format!("{}/api/v1/sessions/{id}", server.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let admin_list = get_json_with_cookie(
+        &client,
+        &format!("{}/api/v1/admin/sessions", server.base),
+        &cookie,
+    )
+    .await;
+    assert_eq!(admin_list["withdrawn"], 0);
+    test_db.drop_schema().await;
+}
+
+/// 撤回之后节点再上传同一场会被拒绝（墓碑仍然有效）。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn withdrawn_session_rejects_further_uploads() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "墓碑节点").await;
+    let payload = batch_with("42", "主播", START, vec![event_at(START, "danmaku", "a1", 1_000, "x")]);
+    assert_eq!(
+        upload(&client, &server, &token, &payload).await.status(),
+        StatusCode::OK
+    );
+    let id = session_id("42", START, 0);
+    let cookie = admin_cookie(&client, &server.base, ADMIN).await;
+    client
+        .delete(format!("{}/api/v1/admin/sessions/{id}", server.base))
+        .header(reqwest::header::COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+
+    // 换个批次 ID 再传同一场：应该被 tombstone 拒绝
+    let mut again = payload.clone();
+    again["batch_id"] = json!(Uuid::new_v4());
+    assert_eq!(
+        upload(&client, &server, &token, &again).await.status(),
+        StatusCode::GONE
+    );
+    test_db.drop_schema().await;
+}
+
+/// 首页曲线：每个小时桶里按事件类型分列，并且带平均在线人数。
+///
+/// 这里曾经整页 500：`avg(bigint)` 在 PostgreSQL 里是 numeric，
+/// 直接读成 f64 会反序列化失败。断言 `online_avg` 有值即可防止回归。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn overview_buckets_split_events_by_kind_and_online() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "分列节点").await;
+
+    let mut body = batch(vec![
+        event_at(START, "danmaku", "c1", 1_000, "弹幕"),
+        event_at(START, "entry", "e1", 2_000, "进场"),
+        event_at(START, "gift", "g1", 3_000, "礼物"),
+    ]);
+    body["summary"] = json!({
+        "online": [
+            {"at_ms": START + 1_000, "online": 4000, "count": 100},
+            {"at_ms": START + 2_000, "online": 6000, "count": 100},
+        ]
+    });
+    assert_eq!(
+        upload(&client, &server, &token, &body).await.status(),
+        StatusCode::OK
+    );
+
+    let overview = get_json(&client, &format!("{}/api/v1/overview", server.base)).await;
+    let buckets = overview["window"]["buckets"].as_array().unwrap();
+    let bucket = buckets
+        .iter()
+        .find(|bucket| bucket["events"].as_i64().unwrap() > 0)
+        .expect("窗口里应该有事件");
+
+    assert_eq!(bucket["chats"], 1);
+    assert_eq!(bucket["entries"], 1);
+    assert_eq!(bucket["gifts"], 1);
+    // 两个采样点的平均：(4000 + 6000) / 2
+    assert_eq!(bucket["online_avg"], 5000);
     test_db.drop_schema().await;
 }

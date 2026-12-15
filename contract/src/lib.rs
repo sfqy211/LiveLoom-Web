@@ -47,6 +47,11 @@ pub struct Batch {
     pub room_id: String,
     pub streamer_name: String,
     pub title: String,
+    /// 开播时的直播间封面（B 站 `user_cover`）。老节点不上传，归档里保持 NULL。
+    ///
+    /// 带 `default`：加上这个字段前的节点仍然能正常上传，服务端把缺失当作「没有封面」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
     /// 开播锚点，Unix 毫秒，来自 B 站 `live_time`。
     /// 事件时间在 `DanmakuEvent::timestamp`，单位是秒。
     pub live_start_ms: i64,
