@@ -42,7 +42,20 @@ function isChartPoint(value: unknown): value is ChartPoint {
   )
 }
 
-/** 刻度落在小时桶的起点上，等间隔取若干个，首尾一定包含。 */
+/** 跨度超过两天时只标日期（月日），否则标时分。 */
+function formatAxisTick(ms: number, buckets: readonly OverviewBucket[]): string {
+  const first = buckets[0]?.at_ms ?? ms
+  const last = buckets[buckets.length - 1]?.at_ms ?? ms
+  if (last - first > 2 * 86_400_000) {
+    const date = new Date(ms)
+    // 用北京时间读月日
+    const shifted = new Date(date.getTime() + 8 * 3_600_000)
+    return `${shifted.getUTCMonth() + 1}/${shifted.getUTCDate()}`
+  }
+  return formatArchiveTime(ms, false)
+}
+
+/** 刻度落在桶的起点上，等间隔取若干个，首尾一定包含。 */
 function pickTicks(buckets: readonly OverviewBucket[]): number[] {
   if (buckets.length === 0) return []
   if (buckets.length === 1) return [buckets[0].at_ms]
@@ -65,7 +78,7 @@ function ChartTooltip({ active, payload }: Partial<TooltipContentProps<number>>)
   ]
 
   return (
-    <div className="material material-raised rounded-2xl px-3 py-2 text-footnote">
+    <div className="material material-raised rounded-lg px-3 py-2 text-footnote">
       <p className="tabular-nums text-label-secondary">
         {formatArchiveTime(point.at_ms, false)}–{formatArchiveTime(point.at_ms + 3_600_000, false)}
       </p>
@@ -119,7 +132,8 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
         type="number"
         domain={["dataMin", "dataMax"]}
         ticks={pickTicks(buckets)}
-        tickFormatter={(ms: number) => formatArchiveTime(ms, false)}
+        // 跨度大时只写日期，写时分反而会让刻度重复
+        tickFormatter={(ms: number) => formatAxisTick(ms, buckets)}
         tick={{ className: "text-caption", fill: "currentColor" }}
         tickMargin={8}
         axisLine={false}

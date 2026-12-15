@@ -23,6 +23,7 @@ import {
   fetchEventPage,
   fetchOnline,
   fetchOverview,
+  fetchStatus,
   fetchRoomChanges,
   fetchSessionDetail,
   fetchAdminSession,
@@ -41,6 +42,8 @@ import {
 } from "./client"
 import type {
   AdminSession,
+  OverviewRange,
+  SiteStatus,
   AdminSessionListResponse,
   Category,
   EventPage,
@@ -59,6 +62,8 @@ export const SESSION_LIST_POLL_MS = 15_000
 
 export const overviewKeys = {
   all: ["overview"] as const,
+  range: (range: string) => ["overview", range] as const,
+  status: ["status"] as const,
 }
 
 export const streamerKeys = {
@@ -204,10 +209,12 @@ export function useStreamerProfile(
  */
 export const OVERVIEW_POLL_MS = 30_000
 
-export function useOverview(): UseQueryResult<Overview, ApiError> {
+export function useOverview(range: OverviewRange = "24h"): UseQueryResult<Overview, ApiError> {
   return useQuery<Overview, ApiError>({
-    queryKey: overviewKeys.all,
-    queryFn: ({ signal }) => fetchOverview(signal),
+    queryKey: overviewKeys.range(range),
+    queryFn: ({ signal }) => fetchOverview({ range }, signal),
+    // 切换跨度时先留着上一张图，避免整块闪成骨架
+    placeholderData: keepPreviousData,
     refetchInterval: (query) => (query.state.data?.totals.live_sessions ? OVERVIEW_POLL_MS : false),
     retry,
   })
@@ -432,4 +439,17 @@ export function useWithdrawSession(): UseMutationResult<void, ApiError, string> 
 
 export function useRestoreSession(): UseMutationResult<void, ApiError, string> {
   return useSessionVisibilityMutation(restoreSession)
+}
+
+/**
+ * 顶栏的节点状态。轮询比页面数据慢一档：它只是给访客一个「服务在不在」的信号，
+ * 不必每 15 秒确认一次。
+ */
+export function useSiteStatus(): UseQueryResult<SiteStatus, ApiError> {
+  return useQuery<SiteStatus, ApiError>({
+    queryKey: overviewKeys.status,
+    queryFn: ({ signal }) => fetchStatus(signal),
+    refetchInterval: 30_000,
+    retry: false,
+  })
 }

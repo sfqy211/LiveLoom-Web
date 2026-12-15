@@ -103,7 +103,7 @@ export function StreamersPage({
   return (
     <>
       {/* 名录页不放搜索框：搜索是首页的职责，这里只需要浏览与筛选 */}
-      <TopBar nav={nav} />
+      <TopBar nav={nav} status />
       <PageContainer>
         <PageHeader
           title="主播名录"

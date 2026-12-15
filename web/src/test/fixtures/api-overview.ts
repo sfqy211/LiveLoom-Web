@@ -40,6 +40,7 @@ export function overviewWindowEndingAt(endMs: number, eventsPerHour: readonly nu
       sessions: sessions.length,
       streamers: 6,
       events: 1057,
+      chats: 1358,
       watched: 668_709,
       likes: 1_622_424,
       live_sessions: 1,
@@ -48,6 +49,8 @@ export function overviewWindowEndingAt(endMs: number, eventsPerHour: readonly nu
       first_live_start_ms: beijingMs("2025-12-31", "23:12:35"),
     },
     window: {
+      range: "24h",
+      bucket_ms: OVERVIEW_HOUR_MS,
       hours,
       start_ms: start,
       end_ms: endMs,

@@ -404,6 +404,8 @@ export const overviewTotalsSchema = z.object({
   sessions: z.int(),
   streamers: z.int(),
   events: z.int(),
+  /** 全部弹幕条数（只数 danmaku）。 */
+  chats: z.int(),
   watched: z.int(),
   likes: z.int(),
   live_sessions: z.int(),
@@ -431,6 +433,11 @@ export const overviewBucketSchema = z.object({
 export type OverviewBucket = z.output<typeof overviewBucketSchema>
 
 export const overviewWindowSchema = z.object({
+  /** 当前跨度：24h / 7d / 30d。 */
+  range: z.string(),
+  /** 每桶宽度（毫秒）。 */
+  bucket_ms: z.int(),
+  /** 跨度换算成小时，给「最近 N 小时」这类文案用。 */
   hours: z.int(),
   start_ms: z.int(),
   end_ms: z.int(),
@@ -448,6 +455,24 @@ export const overviewSchema = z.object({
 })
 
 export type Overview = z.output<typeof overviewSchema>
+
+/** 顶栏的节点状态。 */
+export const statusSchema = z.object({
+  online: z.boolean(),
+  /** 查询数据库的往返耗时（毫秒）。 */
+  latency_ms: z.int(),
+  live_sessions: z.int(),
+  streamers: z.int(),
+})
+
+export type SiteStatus = z.output<typeof statusSchema>
+
+/** 首页曲线的时间跨度。 */
+export const OVERVIEW_RANGES = ["24h", "7d", "30d"] as const
+
+export type OverviewRange = (typeof OVERVIEW_RANGES)[number]
+
+export const overviewRangeSchema = z.enum(OVERVIEW_RANGES).catch("24h")
 
 /** GET /api/v1/streamers 的一位主播。会话数、事件数是累计值，其余取自最近一场。 */
 export const streamerSummarySchema = z.object({

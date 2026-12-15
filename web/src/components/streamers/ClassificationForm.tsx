@@ -104,7 +104,7 @@ export function ClassificationForm({
                   key={name}
                   type="button"
                   onClick={() => setDivision(name)}
-                  className="min-h-7 rounded-full bg-fill px-2.5 text-caption text-label-secondary transition-colors hover:bg-row-hover hover:text-label"
+                  className="min-h-7 rounded-sm bg-fill px-2 text-caption text-label-secondary transition-colors hover:bg-row-hover hover:text-label"
                 >
                   {name}
                 </button>

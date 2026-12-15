@@ -6,6 +6,7 @@
  */
 import {
   adminSessionListResponseSchema,
+  statusSchema,
   adminSessionSchema,
   eventPageSchema,
   onlineSamplesResponseSchema,
@@ -18,6 +19,8 @@ import {
   streamerTaxonomySchema,
   type AdminSession,
   type AdminSessionListResponse,
+  type OverviewRange,
+  type SiteStatus,
   type Category,
   type EventPage,
   type OnlineSample,
@@ -78,6 +81,11 @@ export interface SessionPage {
   total: number
 }
 
+export interface OverviewParams {
+  /** 曲线跨度：24h（默认）/ 7d / 30d。 */
+  range?: OverviewRange
+}
+
 export interface StreamerListParams {
   /** 主播名子串、精确 UID 或精确直播间号。 */
   q?: string
@@ -131,7 +139,8 @@ export interface ApiClientOptions {
 }
 
 export interface ApiClient {
-  fetchOverview(signal?: AbortSignal): Promise<Overview>
+  fetchOverview(params?: OverviewParams, signal?: AbortSignal): Promise<Overview>
+  fetchStatus(signal?: AbortSignal): Promise<SiteStatus>
   fetchStreamerList(params: StreamerListParams, signal?: AbortSignal): Promise<StreamerSummary[]>
   fetchSessionList(params: SessionListParams, signal?: AbortSignal): Promise<SessionPage>
   fetchStreamerProfile(
@@ -325,8 +334,17 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const sessionPath = (sessionId: string) => `/api/v1/sessions/${encodeURIComponent(sessionId)}`
 
   return {
-    fetchOverview(signal) {
-      return request("/api/v1/overview", overviewSchema, undefined, signal)
+    fetchOverview(params = {}, signal) {
+      return request(
+        "/api/v1/overview",
+        overviewSchema,
+        { range: params.range },
+        signal,
+      )
+    },
+
+    fetchStatus(signal) {
+      return request("/api/v1/status", statusSchema, undefined, signal)
     },
 
     fetchStreamerList(params, signal) {
@@ -476,6 +494,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 const defaultClient = createApiClient()
 
 export const fetchOverview = defaultClient.fetchOverview
+export const fetchStatus = defaultClient.fetchStatus
 export const fetchAdminSession = defaultClient.fetchAdminSession
 export const adminLogin = defaultClient.adminLogin
 export const adminLogout = defaultClient.adminLogout

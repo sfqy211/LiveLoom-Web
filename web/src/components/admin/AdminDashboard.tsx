@@ -139,7 +139,7 @@ function StreamerAdmin() {
           {(list.data ?? []).map((streamer) => (
             <li
               key={streamer.streamer_uid}
-              className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2.5 transition-colors hover:bg-row-hover sm:px-4"
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3 py-2.5 transition-colors hover:bg-row-hover sm:px-4"
             >
               <div className="min-w-0 flex-1">
                 <p className="flex flex-wrap items-baseline gap-x-2">
@@ -177,7 +177,7 @@ function StreamerAdmin() {
           onChange={(event) => setQuery(event.target.value)}
           placeholder="主播名、UID 或直播间号"
           aria-label="搜索要管理的主播"
-          className="h-9 min-w-0 flex-1 basis-56 rounded-full bg-fill px-4 text-subhead text-label outline-none placeholder:text-label-tertiary focus-visible:ring-2 focus-visible:ring-ring sm:basis-72"
+          className="h-9 min-w-0 flex-1 basis-56 rounded-md bg-fill px-3 text-subhead text-label outline-none placeholder:text-label-tertiary focus-visible:ring-2 focus-visible:ring-ring sm:basis-72"
         />
         <span className="text-caption tabular-nums text-label-tertiary">
           {list.data ? `${formatCount(list.data.length)} 位` : ""}
@@ -225,7 +225,7 @@ function SessionAdmin() {
           }}
           placeholder="主播名、UID 或直播间号"
           aria-label="按主播筛选场次"
-          className="h-9 min-w-0 flex-1 basis-56 rounded-full bg-fill px-4 text-subhead text-label outline-none placeholder:text-label-tertiary focus-visible:ring-2 focus-visible:ring-ring sm:basis-72"
+          className="h-9 min-w-0 flex-1 basis-56 rounded-md bg-fill px-3 text-subhead text-label outline-none placeholder:text-label-tertiary focus-visible:ring-2 focus-visible:ring-ring sm:basis-72"
         />
         <span className="text-caption tabular-nums text-label-tertiary">
           {list.data ? `${formatCount(total)} 场，其中 ${formatCount(withdrawn)} 场已撤回` : ""}
@@ -326,7 +326,7 @@ function AdminSessionRow({
   return (
     <li
       className={cn(
-        "flex flex-wrap items-start gap-x-3 gap-y-2 rounded-2xl px-3 py-2.5 sm:px-4",
+        "flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg px-3 py-2.5 sm:px-4",
         withdrawn ? "opacity-60" : "hover:bg-row-hover",
       )}
     >
@@ -336,7 +336,7 @@ function AdminSessionRow({
             {session.title.trim() || "未填写标题的直播"}
           </span>
           {withdrawn ? (
-            <span className="rounded-full bg-fill px-2 py-0.5 text-caption text-label-secondary">
+            <span className="rounded-sm bg-fill px-1.5 py-0.5 text-caption text-label-secondary">
               已撤回
             </span>
           ) : null}

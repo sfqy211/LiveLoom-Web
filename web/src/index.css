@@ -222,7 +222,8 @@
   min-width: 44px;
   padding: 0 16px;
   border: 0;
-  border-radius: 999px;
+  /* 全站一套圆角：按钮、输入框、卡片都是 8px 级的小圆角，不用胶囊 */
+  border-radius: var(--radius-md);
   background-color: var(--chrome-pill, transparent);
   color: var(--chrome-button-fg, var(--label));
   font-family: inherit;
@@ -325,7 +326,7 @@
   height: 44px;
   min-width: 0;
   padding: 0 10px 0 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   /* 比玻璃栏更透：输入框是「框」不是「面」，不该抢内容层的注意力 */
   background-color: var(--chrome-field, oklch(100% 0 0 / 0.55));
   box-shadow:
@@ -438,7 +439,7 @@
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   padding: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   /* 和搜索框同一套玻璃底色：浅色高透白、深色透墨，不用中性灰 */
   background-color: var(--chrome-field, oklch(100% 0 0 / 0.55));
   box-shadow: inset 0 0 0 0.5px var(--chrome-edge);
@@ -465,7 +466,7 @@
   left: 4px;
   z-index: 0;
   width: calc((100% - 8px) / var(--segmented-count));
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background-color: var(--card);
   /* 轨道本身是高透白，滑块也是白：靠阴影和一圈发丝边把选中态撑出来 */
   box-shadow:
@@ -497,7 +498,7 @@
   min-width: 0;
   padding: 0 16px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--label-secondary);
   font: inherit;

@@ -11,7 +11,7 @@ export function StatusBadge({ ended, className }: StatusBadgeProps) {
   return (
     <span
       className={cn(
-        "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-fill px-2.5",
+        "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-sm bg-fill px-2",
         "text-footnote font-medium text-label-secondary",
         className,
       )}

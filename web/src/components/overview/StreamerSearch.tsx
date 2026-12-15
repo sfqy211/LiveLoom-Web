@@ -171,7 +171,7 @@ export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactEl
         combobox={{ activeIndex: active, listboxId, onNavigate: navigate }}
       />
       {body ? (
-        <div className="chrome-surface chrome-surface--bar absolute inset-x-0 top-[calc(100%+8px)] z-30 overflow-hidden rounded-3xl py-1.5">
+        <div className="chrome-surface chrome-surface--bar absolute inset-x-0 top-[calc(100%+8px)] z-30 overflow-hidden rounded-lg py-1.5">
           {body}
         </div>
       ) : null}

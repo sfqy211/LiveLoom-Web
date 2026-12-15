@@ -62,9 +62,9 @@ export function AdminLogin({ onAuthenticated }: AdminLoginProps): ReactElement {
       <TopBar />
       <PageContainer>
         <div className="mx-auto w-full max-w-md pt-8 sm:pt-16">
-          <div className="material rounded-3xl p-6 sm:p-8">
+          <div className="material rounded-lg p-6 sm:p-8">
             <div className="flex items-center gap-3">
-              <span className="grid size-10 place-items-center rounded-2xl bg-fill text-label-secondary">
+              <span className="grid size-10 place-items-center rounded-lg bg-fill text-label-secondary">
                 <KeyRound className="size-5" aria-hidden="true" />
               </span>
               <div>

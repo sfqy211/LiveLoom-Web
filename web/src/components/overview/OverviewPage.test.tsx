@@ -41,6 +41,8 @@ async function renderOverview(
       component: () => (
         <OverviewPage
           onOpenStreamer={(uid) => opened.push(uid)}
+          range="24h"
+          onRangeChange={() => undefined}
           nav={<SiteNav items={SITE_NAV} />}
         />
       ),
@@ -83,6 +85,8 @@ async function renderWithStreamers() {
       component: () => (
         <OverviewPage
           onOpenStreamer={(uid) => opened.push(uid)}
+          range="24h"
+          onRangeChange={() => undefined}
           nav={<SiteNav items={SITE_NAV} />}
         />
       ),
@@ -104,49 +108,97 @@ async function renderWithStreamers() {
 const searchBox = () => screen.getByRole("combobox", { name: "搜索主播" })
 
 describe("OverviewPage · 结构", () => {
-  it("只有两个 h2：搜索框所在页面的 h1 是隐藏的，可见内容只有曲线", async () => {
+  it("首页是「搜索 + 四格统计 + 一张曲线」", async () => {
     await renderOverview()
 
     expect(screen.getByRole("heading", { level: 1, name: "按主播找回每一场直播" })).toBeInTheDocument()
-    const headings = await screen.findAllByRole("heading", { level: 2 })
-    expect(headings.map((heading) => heading.textContent)).toEqual(["24 小时采集热度"])
-  })
-
-  it("不再有汇总数字卡：累计事件、在录、累计观看这些都不出现在首页", async () => {
-    await renderOverview()
-    await screen.findByRole("combobox", { name: "搜索主播" })
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2, name: "24 小时采集热度" })).toBeInTheDocument(),
-    )
-
-    for (const label of ["累计收录事件", "24h 采集事件", "当前在录", "累计观看", "全站统计"]) {
-      expect(screen.queryByText(label)).not.toBeInTheDocument()
+    expect(searchBox()).toBeInTheDocument()
+    // 四格统计的标签
+    for (const label of ["收录主播", "收录弹幕", "采集用量", "当前在播"]) {
+      expect(await screen.findByText(label)).toBeInTheDocument()
     }
+    // 曲线卡片的标题
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "采集热度" }),
+    ).toBeInTheDocument()
   })
 
-  it("不对数据做任何说明：没有峰值、环比、覆盖率这类句子", async () => {
+  it("统计卡的数字来自归档，采集用量没有数据源时显式留空", async () => {
     await renderOverview()
-    // 只等页面挂载（搜索框是同步渲染的），不依赖懒加载的图表
-    await screen.findByRole("combobox", { name: "搜索主播" })
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2, name: "24 小时采集热度" })).toBeInTheDocument(),
-    )
+    // 等统计真正取回来（卡片占位时数字是「—」）
+    await waitFor(() => {
+      const hostCard = screen.getByText("收录主播").closest("div")?.parentElement
+      expect(hostCard?.textContent).toContain("6")
+    })
 
-    expect(screen.queryByText(/较上一段/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/最忙的是/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/条事件/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/采到了观看人数/)).not.toBeInTheDocument()
+    // 夹具里 6 位主播、1358 条弹幕（数字在统计卡的 <span> 里）
+    const hostCard = screen.getByText("收录主播").closest("div")?.parentElement
+    expect(hostCard?.textContent).toContain("6")
+    const chatCard = screen.getByText("收录弹幕").closest("div")?.parentElement
+    expect(chatCard?.textContent).toContain("1,358")
+    // token 用量没有来源，写「—」而不是 0
+    // 标签是 <p>，它所在的那张卡片是再上一层的 div
+    const usageCard = screen.getByText("采集用量").closest("div")?.parentElement
+    expect(usageCard?.textContent).toContain("—")
+    expect(usageCard?.textContent).toContain("暂未接入计量")
   })
 
-  it("图例只列出四条曲线的名字", async () => {
+  it("统计卡右上角是图标，不是迷你折线图", async () => {
     await renderOverview()
-    await screen.findByRole("combobox", { name: "搜索主播" })
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 2, name: "24 小时采集热度" })).toBeInTheDocument(),
+    const card = (await screen.findByText("收录主播")).closest("div")?.parentElement
+    // 图标是 svg，但没有折线图那种 path 数据 + 渐变
+    expect(card?.querySelector("svg")).toBeTruthy()
+    expect(card?.querySelector("linearGradient")).toBeNull()
+  })
+
+  it("跨度可以在 24 小时 / 近 7 天 / 近 30 天之间切换", async () => {
+    const user = userEvent.setup()
+    const ranges: string[] = []
+    mock.reset(
+      http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
+      http.get(API_PATH.streamers, () => responses.ok({ streamers: [] })),
+    )
+    const queryClient = newQueryClient()
+    const router = createRouter({
+      routeTree: createRootRoute({
+        component: () => (
+          <OverviewPage
+            onOpenStreamer={() => undefined}
+            range="24h"
+            onRangeChange={(next) => ranges.push(next)}
+            nav={<SiteNav items={SITE_NAV} />}
+          />
+        ),
+      }),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+      context: { queryClient },
+      parseSearch,
+      stringifySearch,
+    })
+    await router.load()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
     )
 
+    expect(await screen.findByRole("button", { name: "24小时" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    await user.click(screen.getByRole("button", { name: "近7天" }))
+    await user.click(screen.getByRole("button", { name: "近30天" }))
+
+    expect(ranges).toEqual(["7d", "30d"])
+  })
+
+  it("图例列出四条曲线的名字", async () => {
+    await renderOverview()
+    await screen.findByRole("heading", { level: 2, name: "采集热度" })
+
+    // 图例是同步渲染的（图表本身才懒加载）
     for (const label of ["进场", "弹幕", "礼物", "在线人数"]) {
-      expect(screen.getByText(label)).toBeInTheDocument()
+      expect(await screen.findByText(label)).toBeInTheDocument()
     }
   })
 })
@@ -243,6 +295,7 @@ describe("OverviewPage · empty", () => {
       sessions: 0,
       streamers: 0,
       events: 0,
+      chats: 0,
       watched: 0,
       likes: 0,
       live_sessions: 0,
@@ -251,6 +304,8 @@ describe("OverviewPage · empty", () => {
       first_live_start_ms: null,
     }
     empty.window = {
+      range: "24h",
+      bucket_ms: 3_600_000,
       hours: 24,
       start_ms: 0,
       end_ms: 0,
@@ -294,14 +349,14 @@ describe("OverviewPage · errors", () => {
     await user.click(screen.getAllByRole("button", { name: "重试" })[0])
 
     expect(
-      await screen.findByRole("heading", { level: 2, name: "24 小时采集热度" }),
+      await screen.findByRole("heading", { level: 2, name: "采集热度" }),
     ).toBeInTheDocument()
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
   })
 
   it("只发一次统计请求：没有列表、没有别的接口", async () => {
     await renderOverview()
-    await screen.findByRole("heading", { level: 2, name: "24 小时采集热度" })
+    await screen.findByRole("heading", { level: 2, name: "采集热度" })
 
     expect(requestsTo(mock.requests, "/api/v1/overview")).toHaveLength(1)
     expect(requestsTo(mock.requests, "/api/v1/sessions")).toHaveLength(0)
@@ -311,7 +366,7 @@ describe("OverviewPage · errors", () => {
 describe("OverviewPage · 底部", () => {
   it("不再有独立的场次目录入口，也没有窗口终点这类说明", async () => {
     await renderOverview()
-    await screen.findByRole("heading", { level: 2, name: "24 小时采集热度" })
+    await screen.findByRole("heading", { level: 2, name: "采集热度" })
 
     expect(screen.queryByRole("link", { name: /场次目录/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/截至/)).not.toBeInTheDocument()

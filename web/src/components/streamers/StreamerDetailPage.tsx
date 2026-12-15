@@ -62,7 +62,7 @@ function ProfileHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
       <div className="flex min-w-0 items-start gap-4">
-        <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-fill text-label-secondary">
+        <span className="grid size-14 shrink-0 place-items-center rounded-lg bg-fill text-label-secondary">
           <UserRound className="size-7" aria-hidden="true" />
         </span>
         <div className="min-w-0">
@@ -322,6 +322,7 @@ export function StreamerDetailPage({
     <>
       <TopBar
         nav={nav}
+        status
         leading={
           <ChromeLink href="/streamers" variant="bare" icon={<ChevronLeft />} aria-label="返回主播名录">
             主播
