@@ -1,3 +1,7 @@
 # 本地验证用的构建产物与路由插件缓存
 .preview-*/
 .tanstack/
+
+# 本地环境变量（可能含管理令牌，不进版本库）
+.env.local
+.env.*.local
