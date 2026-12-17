@@ -835,10 +835,78 @@ pub(crate) async fn load_overview(
     })
 }
 
+/// 主播名的拼音检索键。
+///
+/// 把名字里的每个汉字转成全拼（如「鱼鸽鸽」→ `yugege`）与首字母串（`ygg`），
+/// 英文/数字原样保留并小写。存成一列后可以走 `ILIKE '%' || lower(q) || '%'`，
+/// 这样输入 `y` 就能同时命中「鱼鸽鸽」「莱妮娅_Rynia」（英文名）与所有拼音里带 y 的名字。
+pub(crate) fn pinyin_key(name: &str) -> String {
+    use pinyin::ToPinyin;
+    let mut full = String::new();
+    let mut initials = String::new();
+    for ch in name.chars() {
+        if let Some(py) = ch.to_pinyin() {
+            let plain = py.plain();
+            full.push_str(plain);
+            initials.push_str(&plain[..1]);
+        } else if ch.is_ascii_alphanumeric() {
+            let lower = ch.to_ascii_lowercase();
+            full.push(lower);
+            initials.push(lower);
+        }
+    }
+    // 两段用空格隔开：搜索「ygg」只该命中原名首字母串，不该跨段拼出假匹配
+    format!("{full} {initials}")
+}
+
+/// 搜索词命中的主播 UID 集合。
+///
+/// 只在「唯一主播」这一层做匹配（几十到几千行，不随场次数量增长）：
+/// - 主播 UID 或房间号精确匹配；
+/// - 主播名子串（不区分大小写）；
+/// - 主播名拼音的全拼 / 首字母子串（`pinyin_key`），输入任意一个拼音字母都能命中。
+///
+/// 返回 `None` 表示没有搜索词（不过滤）。
+async fn match_streamer_uids(
+    db: &tokio_postgres::Client,
+    keyword: Option<&str>,
+) -> Result<Option<Vec<String>>, ApiError> {
+    let Some(keyword) = keyword else {
+        return Ok(None);
+    };
+    let lowered = keyword.to_lowercase();
+    let rows = db
+        .query(
+            "SELECT s.streamer_uid,
+                    (array_agg(s.streamer_name ORDER BY s.live_start_ms DESC))[1],
+                    (array_agg(s.room_id ORDER BY s.live_start_ms DESC))[1]
+             FROM ll_sessions s
+             WHERE s.withdrawn_at_ms IS NULL
+             GROUP BY s.streamer_uid",
+            &[],
+        )
+        .await?;
+    let mut matched = Vec::new();
+    for row in rows {
+        let uid: String = row.get(0);
+        let name: String = row.get(1);
+        let room_id: String = row.get(2);
+        let pinyin = pinyin_key(&name);
+        if uid == keyword
+            || room_id == keyword
+            || name.to_lowercase().contains(&lowered)
+            || pinyin.contains(&lowered)
+        {
+            matched.push(uid);
+        }
+    }
+    Ok(Some(matched))
+}
+
 /// `GET /api/v1/streamers`
 ///
 /// 主播名录。一位主播一行，统计他有多少场、多少事件，其余字段取最近一场的。
-/// 搜索词 `q` 同时匹配主播名子串、精确 UID 与精确直播间号——首页搜索框的三种输入都走这里。
+/// 搜索词 `q` 同时匹配主播名子串、主播名拼音（全拼或首字母）、精确 UID 与精确直播间号。
 pub async fn list_streamers(
     State(state): State<Arc<Archive>>,
     Query(query): Query<StreamerListQuery>,
@@ -866,7 +934,17 @@ pub async fn list_streamers(
     let unclassified = query.scope.as_deref() == Some("unclassified") && org.is_none();
 
     let db = state.connect().await?;
-    // 先按搜索词收窄场次，再按主播汇总；名字、房间号取最近一场的。
+
+    // 搜索词先在「唯一主播」这一层解析成命中的 UID 列表（含拼音匹配），
+    // 再拿 UID 列表去收窄场次——不在上千万条事件或几十万条场次上逐行算拼音。
+    let matched_uids = match_streamer_uids(&db, keyword).await?;
+    if matched_uids.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(Json(StreamerListResponse {
+            streamers: Vec::new(),
+        }));
+    }
+
+    // 先按 UID 收窄场次，再按主播汇总；名字、房间号取最近一场的。
     // 归属从 ll_streamer_profiles 左连接：没有记录的主播就是「未分类」。
     let rows = db
         .query(
@@ -896,10 +974,7 @@ pub async fn list_streamers(
                         (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
                  FROM ll_sessions s
                  WHERE s.withdrawn_at_ms IS NULL
-                   AND ($1::text IS NULL
-                        OR s.streamer_uid = $1
-                        OR s.room_id = $1
-                        OR s.streamer_name ILIKE '%' || $1 || '%')
+                   AND ($1::text[] IS NULL OR s.streamer_uid = ANY($1::text[]))
              ) s
              LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
              GROUP BY s.streamer_uid, p.org, p.division, p.avatar_url
@@ -908,7 +983,7 @@ pub async fn list_streamers(
                 AND (NOT $4::boolean OR p.org IS NULL OR btrim(p.org) = '')
              ORDER BY max(s.live_start_ms) DESC, s.streamer_uid
              LIMIT $5",
-            &[&keyword, &org, &division, &unclassified, &limit],
+            &[&matched_uids, &org, &division, &unclassified, &limit],
         )
         .await?;
     let streamers = rows
@@ -1311,7 +1386,32 @@ mod tests {
         for bad in ["", "abc:1", "1700000000000:", "1700000000000"] {
             assert!(parse_cursor(bad).is_none(), "{bad}");
         }
-    }}
+    }
+
+    #[test]
+    fn pinyin_key_contains_full_pinyin_and_initials() {
+        let key = pinyin_key("鱼鸽鸽");
+        assert!(key.contains("yugege"), "{key}");
+        assert!(key.contains("ygg"), "{key}");
+    }
+
+    #[test]
+    fn pinyin_key_keeps_ascii_and_ignores_symbols() {
+        let key = pinyin_key("-菫時-");
+        assert!(key.contains("jin"), "{key}");
+        assert!(key.contains("shi"), "{key}");
+        assert!(!key.contains('-'), "{key}");
+        let mixed = pinyin_key("莱妮娅_Rynia");
+        assert!(mixed.contains("rynia"), "{mixed}");
+        assert!(mixed.contains("lainiya"), "{mixed}");
+    }
+
+    #[test]
+    fn pinyin_key_matches_single_letter_query() {
+        assert!(pinyin_key("鱼鸽鸽").contains("y"));
+        assert!(pinyin_key("阿梓从小就很可爱").contains("a"));
+    }
+}
 
 /// 管理端的场次列表。
 ///

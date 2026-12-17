@@ -943,6 +943,16 @@ async fn lists_streamers_with_session_counts() {
     // 搜不到时不编造结果
     let none = get_json(&client, &format!("{}/api/v1/streamers?q=查无此人", server.base)).await;
     assert_eq!(none["streamers"].as_array().unwrap().len(), 0);
+
+    // 拼音检索：输入拼音字母能命中中文名（「测试主播甲」→ ceshi…）
+    let by_pinyin = get_json(&client, &format!("{}/api/v1/streamers?q=ceshi", server.base)).await;
+    assert_eq!(by_pinyin["streamers"].as_array().unwrap().len(), 2);
+    // 首字母缩写也能命中
+    let by_initials = get_json(&client, &format!("{}/api/v1/streamers?q=cszb", server.base)).await;
+    assert_eq!(by_initials["streamers"].as_array().unwrap().len(), 2);
+    // 单个拼音字母（如 y）只在名字或拼音里含 y 时命中
+    let by_letter = get_json(&client, &format!("{}/api/v1/streamers?q=c", server.base)).await;
+    assert_eq!(by_letter["streamers"].as_array().unwrap().len(), 2);
     test_db.drop_schema().await;
 }
 

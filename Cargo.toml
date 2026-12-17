@@ -14,6 +14,7 @@ anyhow = "1"
 axum = "0.8"
 danmaku-kit = "=0.2.0"
 redis = { version = "1.8", default-features = false, features = ["tokio-comp", "connection-manager"] }
+pinyin = { version = "0.11", default-features = false, features = ["plain"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
