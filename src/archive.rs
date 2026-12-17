@@ -86,6 +86,20 @@ impl Archive {
             &[&id, &batch.streamer_uid, &batch.room_id, &batch.streamer_name, &batch.title, &batch.cover_url, &batch.live_start_ms, &observed_until],
         ).await?;
 
+        // 主播头像写在主播档案上：它是「人」的属性，不是某一场的。
+        // 只在批次带了头像时更新，且不碰 org / division；没有档案行就建一行。
+        // 老节点不带头像，不能让它的缺失把新节点写好的头像清掉。
+        if let Some(avatar_url) = batch.avatar_url.as_deref() {
+            tx.execute(
+                "INSERT INTO ll_streamer_profiles (streamer_uid, avatar_url, updated_at_ms)
+                 VALUES ($1, $2, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
+                 ON CONFLICT (streamer_uid) DO UPDATE
+                    SET avatar_url=excluded.avatar_url, updated_at_ms=excluded.updated_at_ms",
+                &[&batch.streamer_uid, &avatar_url],
+            )
+            .await?;
+        }
+
         // 事件整条存进 jsonb：公开归档就是共享内核的 DanmakuEvent，网页端
         // 与客户端渲染同一个对象。事件类型、归类、发送者与时间单独成列，
         // 供过滤、排序与按用户查询使用。

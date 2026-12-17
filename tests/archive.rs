@@ -1668,3 +1668,150 @@ async fn status_reports_online_with_latency() {
     assert!(body["latency_ms"].as_i64().unwrap() >= 0);
     test_db.drop_schema().await;
 }
+
+/// 批次带上主播头像与场次封面：封面写在该场次的 cover_url，头像写进主播档案，
+/// 并且老节点不带这两个字段时不会清掉已有的值。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn batch_carries_cover_and_streamer_avatar() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "封面头像节点").await;
+
+    // 第一场带封面和头像
+    let mut first = batch_with(
+        "51",
+        "头像主播",
+        START,
+        vec![event_at(START, "danmaku", "m1", 1_000, "第一场")],
+    );
+    first["cover_url"] = json!("https://example.com/cover-51.jpg");
+    first["avatar_url"] = json!("https://example.com/avatar-51.jpg");
+    assert_eq!(
+        upload(&client, &server, &token, &first).await.status(),
+        StatusCode::OK
+    );
+
+    // 第二场不带封面和头像（模拟老节点）：不能把头一场的封面或头像清掉
+    let second = batch_with(
+        "51",
+        "头像主播",
+        START + DAY_MS,
+        vec![event_at(START + DAY_MS, "danmaku", "m2", 1_000, "第二场")],
+    );
+    assert_eq!(
+        upload(&client, &server, &token, &second).await.status(),
+        StatusCode::OK
+    );
+
+    // 场次接口：第一场有封面，第二场是 null
+    let all = get_json(&client, &format!("{}/api/v1/sessions?uid=51", server.base)).await;
+    let sessions = all["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2);
+    // 两场标题都是 batch_with 的「测试」，用开播时间区分
+    let by_start = |start: i64| {
+        sessions
+            .iter()
+            .find(|item| item["live_start_ms"].as_i64() == Some(start))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        by_start(START)["cover_url"],
+        "https://example.com/cover-51.jpg"
+    );
+    assert_eq!(by_start(START + DAY_MS)["cover_url"], Value::Null);
+
+    // 名录与详情：头像保留在主播档案上
+    let roster = get_json(&client, &format!("{}/api/v1/streamers?q=51", server.base)).await;
+    let streamer = &roster["streamers"].as_array().unwrap()[0];
+    assert_eq!(streamer["avatar_url"], "https://example.com/avatar-51.jpg");
+    let profile = get_json(&client, &format!("{}/api/v1/streamers/51", server.base)).await;
+    assert_eq!(
+        profile["streamer"]["avatar_url"],
+        "https://example.com/avatar-51.jpg"
+    );
+
+    // 管理端编辑归属（不传 avatar_url）：头像不被抹掉
+    let cookie = admin_cookie(&client, &server.base, ADMIN).await;
+    let saved = client
+        .put(format!("{}/api/v1/admin/streamers/51/profile", server.base))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({"org": "社团A", "division": "歌势"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    let saved_body: Value = saved.json().await.unwrap();
+    assert_eq!(
+        saved_body["avatar_url"],
+        "https://example.com/avatar-51.jpg"
+    );
+    let profile = get_json(&client, &format!("{}/api/v1/streamers/51", server.base)).await;
+    assert_eq!(profile["streamer"]["org"], "社团A");
+    assert_eq!(
+        profile["streamer"]["avatar_url"],
+        "https://example.com/avatar-51.jpg"
+    );
+
+    // 显式传 null 才清空头像
+    let cleared = client
+        .put(format!("{}/api/v1/admin/streamers/51/profile", server.base))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({"org": "社团A", "division": "歌势", "avatar_url": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let cleared_body: Value = cleared.json().await.unwrap();
+    assert_eq!(cleared_body["avatar_url"], Value::Null);
+    let profile = get_json(&client, &format!("{}/api/v1/streamers/51", server.base)).await;
+    assert_eq!(profile["streamer"]["avatar_url"], Value::Null);
+
+    // 新批次再带头像：重新写回
+    let mut third = batch_with(
+        "51",
+        "头像主播",
+        START + 2 * DAY_MS,
+        vec![event_at(
+            START + 2 * DAY_MS,
+            "danmaku",
+            "m3",
+            1_000,
+            "第三场",
+        )],
+    );
+    third["avatar_url"] = json!("https://example.com/avatar-51-new.jpg");
+    assert_eq!(
+        upload(&client, &server, &token, &third).await.status(),
+        StatusCode::OK
+    );
+    let profile = get_json(&client, &format!("{}/api/v1/streamers/51", server.base)).await;
+    assert_eq!(
+        profile["streamer"]["avatar_url"],
+        "https://example.com/avatar-51-new.jpg"
+    );
+
+    // 非法头像地址被拒（422），不写坏数据
+    let mut bad = batch_with(
+        "51",
+        "头像主播",
+        START + 3 * DAY_MS,
+        vec![event_at(
+            START + 3 * DAY_MS,
+            "danmaku",
+            "m4",
+            1_000,
+            "第四场",
+        )],
+    );
+    bad["avatar_url"] = json!("javascript:alert(1)");
+    assert_eq!(
+        upload(&client, &server, &token, &bad).await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    test_db.drop_schema().await;
+}

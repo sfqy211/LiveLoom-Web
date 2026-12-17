@@ -15,12 +15,28 @@ fn bounded_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.contains('\0')
 }
 
+/// 封面/头像地址：只接受 http(s)，限制长度并挡掉控制字符。
+/// 写进 `<img src>` 的值必须在入口就做协议校验。
+fn valid_media_url(value: Option<&String>) -> bool {
+    match value {
+        None => true,
+        Some(url) => {
+            (url.starts_with("https://") || url.starts_with("http://"))
+                && url.len() <= 2048
+                && !url.chars().any(char::is_control)
+        }
+    }
+}
+
 pub(crate) fn validate(batch: &Batch) -> Result<(), ApiError> {
     if !decimal_id(&batch.streamer_uid) || !decimal_id(&batch.room_id) {
         return Err(ApiError::invalid("invalid streamer_uid or room_id"));
     }
     if !bounded_text(&batch.streamer_name, 512) || !bounded_text(&batch.title, 2048) {
         return Err(ApiError::invalid("invalid streamer_name or title"));
+    }
+    if !valid_media_url(batch.cover_url.as_ref()) || !valid_media_url(batch.avatar_url.as_ref()) {
+        return Err(ApiError::invalid("invalid cover_url or avatar_url"));
     }
     if !kit::is_valid_unix_millis(batch.live_start_ms) {
         return Err(ApiError::invalid("live_start_ms must be Unix milliseconds"));
@@ -90,6 +106,7 @@ mod tests {
             streamer_name: "主播".into(),
             title: "标题".into(),
             cover_url: None,
+            avatar_url: None,
             live_start_ms: START,
             events,
             summary: liveloom_contract::SessionSummary::default(),
@@ -141,6 +158,28 @@ mod tests {
         assert_eq!(
             validate(&batch(vec![])).unwrap_err().1,
             "batch has no events"
+        );
+    }
+
+    #[test]
+    fn validates_media_urls_and_allows_missing() {
+        let mut with_media = batch(vec![event("a", 1_800_000_001)]);
+        with_media.cover_url = Some("https://example.com/cover.jpg".into());
+        with_media.avatar_url = Some("https://example.com/avatar.jpg".into());
+        assert!(validate(&with_media).is_ok());
+
+        let mut javascript = batch(vec![event("a", 1_800_000_001)]);
+        javascript.cover_url = Some("javascript:alert(1)".into());
+        assert_eq!(
+            validate(&javascript).unwrap_err().1,
+            "invalid cover_url or avatar_url"
+        );
+
+        let mut control = batch(vec![event("a", 1_800_000_001)]);
+        control.avatar_url = Some("https://example.com/a\n.jpg".into());
+        assert_eq!(
+            validate(&control).unwrap_err().1,
+            "invalid cover_url or avatar_url"
         );
     }
 

@@ -10,11 +10,22 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::Arc;
 
 /// 归属字段的长度上限。社团名和分区名都是人读的标签，不需要更长。
 const MAX_LABEL_CHARS: usize = 60;
+
+/// 把字段区分成「没传」「传了 null」「传了值」三种状态。
+///
+/// 管理端编辑归属时只提交 org / division，不会带 avatar_url——不能因此把录制端
+/// 抓到的头像抹掉。所以缺失 = 保留原值，显式 null = 清空，字符串 = 覆盖。
+fn double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
 
 #[derive(Debug, Deserialize)]
 pub struct ProfileRequest {
@@ -25,8 +36,9 @@ pub struct ProfileRequest {
     #[serde(default)]
     pub division: Option<String>,
     /// 头像地址。录制端抓到会自动写；也允许管理员手填一个地址。
-    #[serde(default)]
-    pub avatar_url: Option<String>,
+    /// 缺省表示保留原值，null 表示清空。
+    #[serde(default, deserialize_with = "double_option")]
+    pub avatar_url: Option<Option<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -74,35 +86,78 @@ pub(crate) async fn set_profile(
     let org = clean_label(request.org.as_deref(), "org")?;
     let division = clean_label(request.division.as_deref(), "division")?;
     // 头像只接受 http(s)：写进 <img src> 的东西不做协议校验会留下注入面。
-    let avatar_url = clean_label(request.avatar_url.as_deref(), "avatar_url")?
-        .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
+    // 字段缺省时 request.avatar_url 是 None（保留原值）；显式 null 是 Some(None)（清空）。
+    let avatar_update = match request.avatar_url {
+        None => None,
+        Some(raw) => Some(
+            clean_label(raw.as_deref(), "avatar_url")?
+                .filter(|url| url.starts_with("https://") || url.starts_with("http://")),
+        ),
+    };
 
     let db = state.connect().await?;
     // 只允许给已经收录的主播打标签：UID 打错时不该在库里留下一条孤立的归属记录。
     if db
-        .query_opt("SELECT 1 FROM ll_sessions WHERE streamer_uid=$1 LIMIT 1", &[&uid])
+        .query_opt(
+            "SELECT 1 FROM ll_sessions WHERE streamer_uid=$1 LIMIT 1",
+            &[&uid],
+        )
         .await?
         .is_none()
     {
         return Err(ApiError::not_found("unknown streamer"));
     }
 
-    if org.is_none() && division.is_none() && avatar_url.is_none() {
-        // 全空 = 回到未分类：删掉记录比留一条空行更干净，
-        // 也让「未分类」在数据库里只有一个表示法（没有行）。
-        db.execute("DELETE FROM ll_streamer_profiles WHERE streamer_uid=$1", &[&uid])
-            .await?;
-    } else {
-        db.execute(
-            "INSERT INTO ll_streamer_profiles (streamer_uid, org, division, avatar_url, updated_at_ms)
-             VALUES ($1,$2,$3,$4, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
-             ON CONFLICT (streamer_uid) DO UPDATE
-                SET org=excluded.org, division=excluded.division,
-                    avatar_url=excluded.avatar_url, updated_at_ms=excluded.updated_at_ms",
-            &[&uid, &org, &division, &avatar_url],
-        )
-        .await?;
-    }
+    let avatar_url = match avatar_update {
+        None => {
+            // 没传头像（管理端编辑归属的常态）：只改 org / division，保留录制端写好的头像。
+            if org.is_none() && division.is_none() {
+                db.execute(
+                    "DELETE FROM ll_streamer_profiles WHERE streamer_uid=$1",
+                    &[&uid],
+                )
+                .await?;
+            } else {
+                db.execute(
+                    "INSERT INTO ll_streamer_profiles (streamer_uid, org, division, updated_at_ms)
+                     VALUES ($1,$2,$3, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
+                     ON CONFLICT (streamer_uid) DO UPDATE
+                        SET org=excluded.org, division=excluded.division,
+                            updated_at_ms=excluded.updated_at_ms",
+                    &[&uid, &org, &division],
+                )
+                .await?;
+            }
+            db.query_opt(
+                "SELECT avatar_url FROM ll_streamer_profiles WHERE streamer_uid=$1",
+                &[&uid],
+            )
+            .await?
+            .and_then(|row| row.get::<_, Option<String>>(0))
+        }
+        Some(avatar_url) => {
+            if org.is_none() && division.is_none() && avatar_url.is_none() {
+                // 全空 = 回到未分类：删掉记录比留一条空行更干净，
+                // 也让「未分类」在数据库里只有一个表示法（没有行）。
+                db.execute(
+                    "DELETE FROM ll_streamer_profiles WHERE streamer_uid=$1",
+                    &[&uid],
+                )
+                .await?;
+            } else {
+                db.execute(
+                    "INSERT INTO ll_streamer_profiles (streamer_uid, org, division, avatar_url, updated_at_ms)
+                     VALUES ($1,$2,$3,$4, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
+                     ON CONFLICT (streamer_uid) DO UPDATE
+                        SET org=excluded.org, division=excluded.division,
+                            avatar_url=excluded.avatar_url, updated_at_ms=excluded.updated_at_ms",
+                    &[&uid, &org, &division, &avatar_url],
+                )
+                .await?;
+            }
+            avatar_url
+        }
+    };
 
     Ok(Json(ProfileResponse {
         streamer_uid: uid.to_string(),
