@@ -9,11 +9,12 @@ import {
 import { useSessionPage, useStreamerProfile, SESSION_PAGE_SIZE } from "@/lib/api"
 import { formatCount, formatDayLabel } from "@/lib/format"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
-import { ChevronLeft, ChevronRight, Radio, RotateCcw, UserRound } from "lucide-react"
+import { ChevronLeft, ChevronRight, Radio, RotateCcw } from "lucide-react"
 import type { ReactNode } from "react"
 import { ActivityHeatmap } from "./ActivityHeatmap"
 import { describeStreamerError } from "./presenters"
 import { Classification } from "./Classification"
+import { StreamerAvatar } from "./StreamerAvatar"
 import { describeClassification } from "./classification-copy"
 import { describeActivity } from "./heatmap"
 import { RangeFilter } from "./RangeFilter"
@@ -62,9 +63,7 @@ function ProfileHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
       <div className="flex min-w-0 items-start gap-4">
-        <span className="grid size-14 shrink-0 place-items-center rounded-lg bg-fill text-label-secondary">
-          <UserRound className="size-7" aria-hidden="true" />
-        </span>
+        <StreamerAvatar src={streamer.avatar_url} size="md" />
         <div className="min-w-0">
           <h1 className="break-words text-title-2 text-label sm:text-large-title">
             {streamer.streamer_name.trim() || `UID ${streamer.streamer_uid}`}

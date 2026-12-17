@@ -2,10 +2,11 @@ import { SearchField } from "@/components/glass"
 import { useStreamerList, type StreamerSummary } from "@/lib/api"
 import { formatCount } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { Loader2, Search as SearchIcon, UserRound } from "lucide-react"
+import { Loader2, Search as SearchIcon } from "lucide-react"
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react"
 import { Classification } from "@/components/streamers/Classification"
 import { normalizeQuery } from "@/components/streamers/presenters"
+import { StreamerAvatar } from "@/components/streamers/StreamerAvatar"
 
 /** 输入停顿多久才发请求。再短会在每一击键上打一次数据库。 */
 const SEARCH_DEBOUNCE_MS = 250
@@ -125,9 +126,7 @@ export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactEl
               index === active ? "bg-row-hover" : "bg-transparent",
             )}
           >
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-fill text-label-secondary">
-              <UserRound className="size-4" aria-hidden="true" />
-            </span>
+            <StreamerAvatar src={streamer.avatar_url} />
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-baseline gap-x-2">
                 <span className="truncate text-subhead font-semibold text-label">
