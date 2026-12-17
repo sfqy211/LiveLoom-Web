@@ -202,7 +202,7 @@ describe("StreamerDetailPage · normal", () => {
     expect(url.searchParams.has("offset")).toBe(false)
   })
 
-  it("每场直播是一张卡片，带封面与状态", async () => {
+  it("每场直播是一张卡片：有封面时画封面，没封面时不留占位块，状态始终可见", async () => {
     // 同一个主播两场：一场带封面、一场没有（老数据），两种都要能画
     const twoSessions = [
       sessions[0],
@@ -225,9 +225,11 @@ describe("StreamerDetailPage · normal", () => {
     expect(withCover).toBeTruthy()
     // B 站 CDN 防盗链：封面必须不带 referrer
     expect(withCover?.querySelector("img")).toHaveAttribute("referrerPolicy", "no-referrer")
-    // 没有封面的一场用占位，不留破图
+    // 没有封面的一场：不留一块占位图，状态与标题直接排在卡片里
     const withoutCover = rows.find((row) => !row.querySelector("img"))
     expect(withoutCover).toBeTruthy()
+    expect(withoutCover?.textContent).toContain("没有封面的那场")
+    expect(withoutCover?.textContent).toContain("已结束")
   })
 })
 
