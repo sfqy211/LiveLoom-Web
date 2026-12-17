@@ -491,8 +491,6 @@ export const streamerSummarySchema = z.object({
   division: z.nullable(z.string()),
   /** 主播头像。没有时为 null，界面用名字首字兜底。 */
   avatar_url: z.nullable(z.string()),
-  /** 最近一场的封面。卡片主视觉；没有时为 null。 */
-  cover_url: z.nullable(z.string()),
   /** 最近一场的开播时间（毫秒）。 */
   latest_live_start_ms: z.int(),
   /** 在播时已播时长（毫秒）；不在播为 null。 */

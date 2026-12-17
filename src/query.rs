@@ -362,8 +362,6 @@ pub struct StreamerSummary {
     pub division: Option<String>,
     /// 主播头像。没有头像时为 null，前端用名字首字兜底。
     pub avatar_url: Option<String>,
-    /// 最近一场的封面。卡片上用它当主视觉；老数据或没抓到封面时为 null。
-    pub cover_url: Option<String>,
     /// 最近一场的开播时间。在播时前端拿它算已播时长。
     pub latest_live_start_ms: i64,
     /// 在播时：最近一场开始到现在多久（毫秒）；不在播时为 null。
@@ -960,9 +958,7 @@ pub async fn list_streamers(
                     p.org,
                     p.division,
                     p.avatar_url,
-                    (array_agg(s.cover_url ORDER BY s.live_start_ms DESC))[1],
                     max(s.live_start_ms),
-                    (array_agg(s.observed_until_ms ORDER BY s.live_start_ms DESC))[1],
                     (array_agg(s.watched ORDER BY s.live_start_ms DESC))[1],
                     (SELECT coalesce(max(o.online), 0) FROM ll_online_samples o
                      WHERE o.session_id = (SELECT session_id FROM ll_sessions
@@ -1001,17 +997,16 @@ pub async fn list_streamers(
             org: normalize_label(row.get(9)),
             division: normalize_label(row.get(10)),
             avatar_url: row.get(11),
-            cover_url: row.get(12),
-            latest_live_start_ms: row.get(13),
+            latest_live_start_ms: row.get(12),
             // 在播的场次：从开播到现在多久。不在播就是 null——前端据此决定
             // 显示「开播时长」还是「距上次直播」。
             live_elapsed_ms: if row.get::<_, bool>(8) {
-                Some((now_ms() - row.get::<_, i64>(13)).max(0))
+                Some((now_ms() - row.get::<_, i64>(12)).max(0))
             } else {
                 None
             },
-            online_peak: row.get(16),
-            watched: row.get(15),
+            online_peak: row.get(14),
+            watched: row.get(13),
         })
         .collect();
     Ok(Json(StreamerListResponse { streamers }))

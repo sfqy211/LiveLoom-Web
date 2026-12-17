@@ -1,12 +1,12 @@
 import type { StreamerSummary } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { Link } from "@tanstack/react-router"
-import { Film } from "lucide-react"
 import { useEffect, useState } from "react"
 import { formatCount, formatDayLabel } from "@/lib/format"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
 import { Classification } from "./Classification"
 import { streamerName } from "./presenters"
+import { StreamerAvatar } from "./StreamerAvatar"
 
 /**
  * 卡片上的两种时间：
@@ -32,30 +32,6 @@ function useTimes(live: boolean, liveElapsedMs: number | null, lastStartMs: numb
   return { elapsed, sinceLast: Math.max(0, now - lastStartMs) }
 }
 
-/** 卡片封面：最近一场的封面；没有就退到一块极简的占位。 */
-function Cover({ streamer }: { streamer: StreamerSummary }) {
-  const [failed, setFailed] = useState(false)
-  if (!streamer.cover_url || failed) {
-    return (
-      <div className="grid size-full place-items-center bg-fill/60 text-label-disabled">
-        <Film className="size-5" aria-hidden="true" />
-      </div>
-    )
-  }
-  return (
-    <img
-      src={streamer.cover_url}
-      alt=""
-      aria-hidden="true"
-      loading="lazy"
-      decoding="async"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="size-full object-cover"
-    />
-  )
-}
-
 /**
  * 时长的紧凑写法：`04:55:47`。
  *
@@ -78,7 +54,7 @@ export interface StreamerTileProps {
 }
 
 /**
- * 名录里的一位主播，照参考图的版式：左封面、右名字与归属标签，底部一排数据。
+ * 名录里的一位主播：左头像、右名字与归属标签，底部一排数据。
  *
  * 三格数字各有口径：
  * - 场次：归档里这一位的总场次；
@@ -116,9 +92,7 @@ export function StreamerTile({ streamer }: StreamerTileProps) {
         )}
       >
         <div className="flex gap-2 p-2">
-          <span className="relative size-16 shrink-0 overflow-hidden rounded-md bg-fill">
-            <Cover streamer={streamer} />
-          </span>
+          <StreamerAvatar src={streamer.avatar_url} size="lg" className="self-start" />
           <div className="flex min-w-0 flex-1 flex-col">
             {/* 名字一行；直播状态放这一行的最右，标签压到最小一档 */}
             <p className="flex items-start gap-1">

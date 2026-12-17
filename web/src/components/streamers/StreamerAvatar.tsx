@@ -5,8 +5,8 @@ import { useState } from "react"
 export interface StreamerAvatarProps {
   /** 头像地址。为空时直接用占位图标。 */
   src: string | null
-  /** 尺寸：搜索候选的列表用小一号，详情页头部用大一号。 */
-  size?: "sm" | "md"
+  /** 尺寸：搜索候选用 sm，详情页头部用 md，名录卡片用 lg。 */
+  size?: "sm" | "md" | "lg"
   className?: string
 }
 
@@ -19,8 +19,9 @@ export interface StreamerAvatarProps {
  */
 export function StreamerAvatar({ src, size = "sm", className }: StreamerAvatarProps) {
   const [failed, setFailed] = useState(false)
-  const box = size === "md" ? "size-14 rounded-lg" : "size-9 rounded-xl"
-  const icon = size === "md" ? "size-7" : "size-4"
+  const box =
+    size === "lg" ? "size-16 rounded-md" : size === "md" ? "size-14 rounded-lg" : "size-9 rounded-xl"
+  const icon = size === "lg" ? "size-8" : size === "md" ? "size-7" : "size-4"
 
   if (!src || failed) {
     return (

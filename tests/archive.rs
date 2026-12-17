@@ -930,6 +930,9 @@ async fn lists_streamers_with_session_counts() {
     assert_eq!(streamers[0]["session_count"], 2);
     assert_eq!(streamers[0]["event_count"], 2);
     assert_eq!(streamers[1]["streamer_name"], "测试主播乙");
+    // 名录只带主播头像，不带场次封面——封面只描述单场，不是主播的属性
+    assert!(streamers[0].get("avatar_url").is_some());
+    assert!(streamers[0].get("cover_url").is_none());
 
     // 名字子串
     let by_name = get_json(&client, &format!("{}/api/v1/streamers?q=主播乙", server.base)).await;
