@@ -52,6 +52,11 @@ pub struct Batch {
     /// 带 `default`：加上这个字段前的节点仍然能正常上传，服务端把缺失当作「没有封面」。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover_url: Option<String>,
+    /// 主播头像（B 站 `face`）。老节点不上传，归档里的主播档案保持原值。
+    ///
+    /// 和 `cover_url` 一样带 `default`：缺失时服务端不写头像字段，不会抹掉已有头像。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
     /// 开播锚点，Unix 毫秒，来自 B 站 `live_time`。
     /// 事件时间在 `DanmakuEvent::timestamp`，单位是秒。
     pub live_start_ms: i64,
@@ -239,6 +244,30 @@ mod tests {
         })))
         .unwrap();
         assert_eq!(parsed.events.len(), 1);
+    }
+
+    #[test]
+    fn carries_room_cover_and_streamer_avatar() {
+        let parsed = Batch::from_value_checked(batch(json!({
+            "cover_url": "https://i0.hdslb.com/bfs/live/cover.jpg",
+            "avatar_url": "https://i1.hdslb.com/bfs/face/avatar.jpg",
+        })))
+        .unwrap();
+        assert_eq!(
+            parsed.cover_url.as_deref(),
+            Some("https://i0.hdslb.com/bfs/live/cover.jpg")
+        );
+        assert_eq!(
+            parsed.avatar_url.as_deref(),
+            Some("https://i1.hdslb.com/bfs/face/avatar.jpg")
+        );
+    }
+
+    #[test]
+    fn old_recorder_without_media_fields_is_still_accepted() {
+        let parsed = Batch::from_value_checked(batch(json!({}))).unwrap();
+        assert_eq!(parsed.cover_url, None);
+        assert_eq!(parsed.avatar_url, None);
     }
 
     #[test]
