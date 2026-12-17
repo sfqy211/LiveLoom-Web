@@ -232,10 +232,14 @@ export function useSetStreamerProfile(): UseMutationResult<
   })
 }
 
-export function useStreamerList(params: StreamerListParams): UseQueryResult<StreamerSummary[], ApiError> {
+export function useStreamerList(
+  params: StreamerListParams,
+  options: { enabled?: boolean } = {},
+): UseQueryResult<StreamerSummary[], ApiError> {
   return useQuery<StreamerSummary[], ApiError>({
     queryKey: streamerKeys.list(params),
     queryFn: ({ signal }) => fetchStreamerList(params, signal),
+    enabled: options.enabled ?? true,
     placeholderData: keepPreviousData,
     // 有人在播时轮询：开播/下播要能及时反映到卡片上（30 秒偏慢，用 15 秒）。
     // 一个人都没在播就不轮询——纯归档数据不会自己变。

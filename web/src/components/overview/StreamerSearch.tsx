@@ -2,6 +2,7 @@ import { SearchField } from "@/components/glass"
 import { useStreamerList, type StreamerSummary } from "@/lib/api"
 import { formatCount } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { LayoutGroup, motion, useReducedMotion } from "motion/react"
 import { Loader2, Search as SearchIcon } from "lucide-react"
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react"
 import { Classification } from "@/components/streamers/Classification"
@@ -17,28 +18,39 @@ const MAX_SUGGESTIONS = 6
 const SEARCH_PLACEHOLDER = "搜索主播名、UID 或直播间号"
 const SEARCH_LABEL = "搜索主播"
 
+/** 唤起动效：时长与缓动和设计系统里的 `--ease-sheet` 同一手感。 */
+const OVERLAY_DURATION = 0.3
+const PANEL_EASE = [0.32, 0.72, 0, 1] as const
+/** 共享布局动画的 id：页面上的搜索栏与浮层里的搜索框是同一个「元素」，位移由它串起来。 */
+const SEARCH_LAYOUT_ID = "streamer-search-box"
+
 export interface StreamerSearchProps {
   /** 选中某位主播：跳去他的详情页。 */
   onOpenStreamer: (uid: string) => void
 }
 
 /**
- * 首页的搜索框：边打边搜，直接在下面列出匹配的主播。
+ * 首页的搜索入口：平时是页面上的一个搜索栏外观的按钮，点一下唤起浮层。
  *
- * 行为：
+ * 唤起时：背景模糊压暗，搜索框本体从页面上的原位滑到屏幕中间偏上，输入框自动获得焦点；
+ * 关闭时再滑回原位。起止是同一个元素（共享 layoutId），所以位移有始有终。
+ * 然后边打边搜：
  * - 每 250ms 防抖后拿当前的词查一次名录（后端按名字子串 / 精确 UID / 精确房间号匹配）；
  * - 候选里点一下就进那位主播的详情页；
- * - 键盘：上下移动、Esc 收起、回车进当前高亮的那位（没有高亮就进第一位）；
- * - 没有输入时不发请求，只显示一条提示。
+ * - 键盘：上下移动、Esc 关闭浮层、回车进当前高亮的那位（没有高亮就进第一位）；
+ * - 点背景、按 Esc 关闭浮层，焦点回到页面上的搜索栏。
  *
  * 没有「搜索」按钮：搜索即输入，进人即跳转。
  */
 export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactElement {
   const listboxId = useId()
+  const panelRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const reducedMotion = useReducedMotion()
+  const [open, setOpen] = useState(false)
   const [keyword, setKeyword] = useState("")
   const [debounced, setDebounced] = useState<string | undefined>(undefined)
   const [active, setActive] = useState(-1)
-  const [open, setOpen] = useState(false)
 
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => {
@@ -46,25 +58,64 @@ export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactEl
     return () => window.clearTimeout(timer.current)
   }, [keyword])
 
-  const list = useStreamerList({ q: debounced })
-  const suggestions = (list.data ?? []).slice(0, MAX_SUGGESTIONS)
-  // 空输入不展开：清空之后不应残留下一次的结果
-  const visible = open && debounced !== undefined && keyword.trim().length > 0 && !list.isError
+  // 浮层没打开、或者还没输入时不查名录：避免每次开合都打一次全量列表。
+  const list = useStreamerList({ q: debounced }, { enabled: open && debounced !== undefined })
+  // 空输入不展开：清空之后不应残留下一次的结果。
+  // 防抖有 250ms，清空后这一小段里 `debounced` 还是旧词，所以用「搜索词是否为空」+ `isFetching`
+  // 一起判断：词空了就立刻收，不必等防抖到点。
+  const hasQuery = keyword.trim().length > 0
+  const visible = open && hasQuery && debounced !== undefined && !list.isError
+  // 词变了正在取新结果、或者旧结果还是上一次的词：都还没到「可展示」的状态
+  const settled = debounced === normalizeQuery(keyword)
+  const suggestions = settled ? (list.data ?? []).slice(0, MAX_SUGGESTIONS) : []
+
+  const close = useCallback(() => {
+    setOpen(false)
+    setKeyword("")
+    setDebounced(undefined)
+    setActive(-1)
+    // 浮层卸掉之后把焦点还给触发按钮，键盘用户不会丢焦点
+    window.requestAnimationFrame(() => triggerRef.current?.focus())
+  }, [])
+
+  // 浮层打开时锁住页面滚动；关闭或卸载时恢复
+  useEffect(() => {
+    if (!open) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [open])
+
+  // Esc 关闭浮层：输入框里有候选时 SearchField 会把 Esc 交给 onNavigate，
+  // 没有候选时走这里兜底。
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault()
+        close()
+      }
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => document.removeEventListener("keydown", onKeyDown)
+  }, [open, close])
 
   const openStreamer = useCallback(
     (streamer: StreamerSummary) => {
-      setOpen(false)
+      close()
       onOpenStreamer(streamer.streamer_uid)
     },
-    [onOpenStreamer],
+    [close, onOpenStreamer],
   )
 
   const navigate = (key: "ArrowDown" | "ArrowUp" | "Escape" | "Enter"): boolean => {
-    if (!visible || suggestions.length === 0) return false
     if (key === "Escape") {
-      setOpen(false)
+      close()
       return true
     }
+    if (!visible || suggestions.length === 0) return false
     if (key === "ArrowDown") {
       setActive((prev) => (prev + 1) % suggestions.length)
       return true
@@ -82,13 +133,37 @@ export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactEl
     setKeyword(value)
     // 词一变就把高亮复位：否则回车会进到上一个词里的第 N 位
     setActive(-1)
-    setOpen(true)
+  }
+
+  /**
+   * 把 Tab 焦点圈在面板里（输入框与清除按钮）。
+   * 面板里可聚焦的元素很少，不值得为它引入一套完整的焦点陷阱。
+   */
+  const trapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab") return
+    const panel = panelRef.current
+    if (!panel) return
+    const focusables = Array.from(
+      panel.querySelectorAll<HTMLElement>(
+        'input, button, [href], [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => !element.hasAttribute("disabled"))
+    if (focusables.length === 0) return
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    }
   }
 
   let body: ReactElement | null
   if (!visible) {
     body = null
-  } else if (list.isPending || list.isFetching) {
+  } else if (!settled || list.isPending || list.isFetching) {
     body = (
       <p
         className="flex items-center gap-2 px-4 py-3 text-subhead text-label-secondary"
@@ -157,23 +232,98 @@ export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactEl
   }
 
   return (
-    <div className="relative mx-auto w-full max-w-2xl text-left">
-      <SearchField
-        value={keyword}
-        onChange={handleChange}
-        onFocus={() => setOpen(true)}
-        // 失焦收下拉，但要给点击留一点时间（mousedown 已经处理了，这里只是收尾）
-        onBlur={() => setOpen(false)}
-        size="lg"
-        aria-label={SEARCH_LABEL}
-        placeholder={SEARCH_PLACEHOLDER}
-        combobox={{ activeIndex: active, listboxId, onNavigate: navigate }}
-      />
-      {body ? (
-        <div className="chrome-surface chrome-surface--bar absolute inset-x-0 top-[calc(100%+8px)] z-30 overflow-hidden rounded-lg py-1.5">
-          {body}
+    <LayoutGroup>
+      {/* 页面上的静态搜索栏：长得像输入框，点开后在浮层里编辑。
+          打开时留一个同尺寸的占位，页面不会因为按钮消失而跳动。 */}
+      {open ? (
+        <div
+          aria-hidden="true"
+          data-size="lg"
+          className="chrome-input chrome-search-trigger invisible mx-auto w-full max-w-2xl"
+        >
+          <span className="chrome-input__icon">
+            <SearchIcon aria-hidden="true" />
+          </span>
+          <span className="chrome-search-trigger__placeholder">{SEARCH_PLACEHOLDER}</span>
         </div>
-      ) : null}
-    </div>
+      ) : (
+        <motion.button
+          ref={triggerRef}
+          layoutId={SEARCH_LAYOUT_ID}
+          transition={{
+            duration: reducedMotion ? 0.01 : OVERLAY_DURATION,
+            ease: PANEL_EASE,
+          }}
+          type="button"
+          aria-label={SEARCH_LABEL}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => setOpen(true)}
+          data-size="lg"
+          className="chrome-input chrome-search-trigger mx-auto w-full max-w-2xl"
+        >
+          <span className="chrome-input__icon">
+            <SearchIcon aria-hidden="true" />
+          </span>
+          <span className="chrome-search-trigger__placeholder">{SEARCH_PLACEHOLDER}</span>
+        </motion.button>
+      )}
+
+      {/* 背景层常驻、只切透明度：淡出比卸载更容易控制；面板本身没有内容时不可交互 */}
+      <div
+        className="search-overlay"
+        data-open={open ? "true" : "false"}
+        aria-hidden={open ? undefined : true}
+        role="presentation"
+        onClick={close}
+      >
+        <div className="search-overlay__stage">
+          {open ? (
+            <div
+              ref={panelRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={SEARCH_LABEL}
+              className="search-overlay__panel"
+              // 点面板内部不触发背景的关闭
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={trapTab}
+            >
+              {/* 只有搜索框本身参与共享布局动画（从页面原位滑到这里）。
+                  候选项必须放在它外面：如果包在同一个 layoutId 里，展开候选会改变
+                  元素高度，Framer Motion 会把输入框和列表一起压缩再展开。 */}
+              <motion.div
+                layoutId={SEARCH_LAYOUT_ID}
+                transition={{
+                  duration: reducedMotion ? 0.01 : OVERLAY_DURATION,
+                  ease: PANEL_EASE,
+                }}
+                className="rounded-lg shadow-popover"
+              >
+                <SearchField
+                  value={keyword}
+                  onChange={handleChange}
+                  autoFocus
+                  size="lg"
+                  aria-label={SEARCH_LABEL}
+                  placeholder={SEARCH_PLACEHOLDER}
+                  combobox={{ activeIndex: active, listboxId, onNavigate: navigate }}
+                />
+              </motion.div>
+              {body ? (
+                <motion.div
+                  initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: reducedMotion ? 0.01 : 0.18, ease: PANEL_EASE }}
+                  className="chrome-surface chrome-surface--bar absolute inset-x-0 top-[calc(100%+8px)] overflow-hidden rounded-lg py-1.5 shadow-popover"
+                >
+                  {body}
+                </motion.div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </LayoutGroup>
   )
 }

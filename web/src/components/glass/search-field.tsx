@@ -12,6 +12,8 @@ export interface SearchFieldProps {
   onSubmit?: (value: string) => void
   /** 输入框获得焦点。候选列表要在重新聚焦时展开。 */
   onFocus?: () => void
+  /** 挂载后自动聚焦。浮层搜索框用：点开即能直接输入。 */
+  autoFocus?: boolean
   /** 输入框失去焦点。候选列表要据此收起。 */
   onBlur?: () => void
   /**
@@ -51,6 +53,7 @@ export function SearchField({
   onSubmit,
   onFocus,
   onBlur,
+  autoFocus = false,
   className,
   placeholder = "搜索主播",
   size = "md",
@@ -96,6 +99,7 @@ export function SearchField({
         type="search"
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        autoFocus={autoFocus}
         onFocus={onFocus}
         onBlur={onBlur}
         onCompositionStart={() => setComposing(true)}

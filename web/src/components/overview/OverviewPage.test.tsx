@@ -105,14 +105,23 @@ async function renderWithStreamers() {
   return { opened }
 }
 
+/** 首页搜索栏的触发按钮（打开浮层前，输入框不在页面上）。 */
+const searchTrigger = () => screen.getByRole("button", { name: "搜索主播" })
+/** 打开浮层后的输入框。 */
 const searchBox = () => screen.getByRole("combobox", { name: "搜索主播" })
+
+/** 点一下页面上的搜索栏，唤起搜索浮层。 */
+async function openSearch(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(searchTrigger())
+  return screen.getByRole("combobox", { name: "搜索主播" })
+}
 
 describe("OverviewPage · 结构", () => {
   it("首页是「搜索 + 四格统计 + 一张曲线」", async () => {
     await renderOverview()
 
     expect(screen.getByRole("heading", { level: 1, name: "按主播找回每一场直播" })).toBeInTheDocument()
-    expect(searchBox()).toBeInTheDocument()
+    expect(searchTrigger()).toBeInTheDocument()
     // 四格统计的标签
     for (const label of ["收录主播", "收录弹幕", "采集用量", "当前在播"]) {
       expect(await screen.findByText(label)).toBeInTheDocument()
@@ -204,12 +213,15 @@ describe("OverviewPage · 结构", () => {
 })
 
 describe("OverviewPage · live search", () => {
-  it("不再有搜索按钮：输入即搜，候选直接出现在下面", async () => {
+  it("点搜索栏唤起浮层，输入即搜，候选直接出现在下面", async () => {
     const user = userEvent.setup()
     await renderWithStreamers()
 
+    // 唤起之前没有输入框；点搜索栏之后出现浮层
+    expect(screen.queryByRole("combobox", { name: "搜索主播" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "搜索" })).not.toBeInTheDocument()
-    await user.type(searchBox(), "夜航")
+    const input = await openSearch(user)
+    await user.type(input, "夜航")
 
     // 防抖之后候选出现
     expect(await screen.findByRole("option", { name: /夜航星/ })).toBeInTheDocument()
@@ -219,7 +231,7 @@ describe("OverviewPage · live search", () => {
     const user = userEvent.setup()
     const { opened } = await renderWithStreamers()
 
-    await user.type(searchBox(), "433351")
+    await user.type(await openSearch(user), "433351")
     const option = await screen.findByRole("option", { name: /夜航星/ })
     await user.click(option)
 
@@ -230,7 +242,7 @@ describe("OverviewPage · live search", () => {
     const user = userEvent.setup()
     const { opened } = await renderWithStreamers()
 
-    await user.type(searchBox(), "赛事")
+    await user.type(await openSearch(user), "赛事")
     await screen.findByRole("option", { name: /赛事频道/ })
     await user.keyboard("{Enter}")
 
@@ -243,7 +255,7 @@ describe("OverviewPage · live search", () => {
 
     // 「事」匹配「赛事频道」；夹具里只有一位，换用能命中两位的词并不稳妥，
     // 所以这里直接验证「有候选时上下键可移动」这一条链路。
-    await user.type(searchBox(), "事")
+    await user.type(await openSearch(user), "事")
     const options = await screen.findAllByRole("option")
     expect(options.length).toBeGreaterThan(0)
 
@@ -261,7 +273,7 @@ describe("OverviewPage · live search", () => {
     const user = userEvent.setup()
     await renderWithStreamers()
 
-    await user.type(searchBox(), "查无此人")
+    await user.type(await openSearch(user), "查无此人")
 
     expect(await screen.findByText(/没有找到名字、UID 或直播间号匹配/)).toBeInTheDocument()
   })
@@ -270,7 +282,7 @@ describe("OverviewPage · live search", () => {
     const user = userEvent.setup()
     await renderWithStreamers()
 
-    await user.type(searchBox(), "夜航")
+    await user.type(await openSearch(user), "夜航")
     await screen.findByRole("option", { name: /夜航星/ })
     const before = requestsTo(mock.requests, "/api/v1/streamers").length
 
@@ -284,7 +296,11 @@ describe("OverviewPage · live search", () => {
 
   it("提示语说明可以输入主播名、UID 与直播间号", async () => {
     await renderWithStreamers()
-    expect(searchBox()).toHaveAttribute("placeholder", "搜索主播名、UID 或直播间号")
+    expect(searchTrigger().textContent).toContain("搜索主播名、UID 或直播间号")
+    expect(await openSearch(userEvent.setup())).toHaveAttribute(
+      "placeholder",
+      "搜索主播名、UID 或直播间号",
+    )
   })
 })
 

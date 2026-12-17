@@ -430,6 +430,86 @@
   width: 100%;
   height: 100%;
 }
+/* 首页搜索栏的静态形态：一个长得像输入框的按钮，点开后在浮层里编辑。
+   视觉与 .chrome-input[data-size="lg"] 同源，点开时搜索框像是被「唤起」到屏幕中央。 */
+.chrome-search-trigger {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: text;
+}
+.chrome-search-trigger:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    inset 0 1px 2px oklch(0% 0 0 / 0.03);
+}
+.dark .chrome-search-trigger:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    inset 0 1px 2px oklch(0% 0 0 / 0.18);
+}
+.chrome-search-trigger__placeholder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--label-secondary);
+  /* 与 .chrome-input[data-size="lg"] input 的字号保持一致 */
+  font-size: var(--text-body);
+}
+@media (min-width: 40rem) {
+  .chrome-search-trigger__placeholder {
+    font-size: var(--text-title-3);
+  }
+}
+
+/* 唤起的搜索浮层：背景模糊压暗，搜索框本体从页面上的原位滑到中间偏上。
+   层级在顶栏（z-40）之上、弹窗（z-50）之下。
+   常驻 DOM、只切换 opacity：淡出比卸载好控制；关闭时 pointer-events 关掉不挡点击。 */
+.search-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background-color: oklch(0% 0 0 / 0.18);
+  -webkit-backdrop-filter: blur(8px) saturate(0.92);
+  backdrop-filter: blur(8px) saturate(0.92);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-enter) var(--ease-out-quart);
+}
+.search-overlay[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.dark .search-overlay {
+  background-color: oklch(0% 0 0 / 0.5);
+}
+/* 舞台只负责把面板摆到「中间偏上」；位移由共享 layoutId 的动画完成，
+   所以面板本身用普通流式定位，不写 fixed / translate。 */
+.search-overlay__stage {
+  position: fixed;
+  inset: 0;
+  z-index: 46;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(6rem, 30svh, 16rem) 0.75rem 0;
+  pointer-events: none;
+}
+.search-overlay__panel {
+  position: relative;
+  width: min(42rem, 100%);
+  pointer-events: auto;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .search-overlay {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background-color: oklch(0% 0 0 / 0.35);
+  }
+}
 
 /* 分段控件：一条药丸轨道，选中的那格浮起一块实心滑块。
    滑块用 transform 位移，切换时滑动而不是跳变；减弱动态效果时直接到位。 */
