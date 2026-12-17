@@ -29,6 +29,7 @@ async fn serve(url: &str) -> Server {
     let state = Archive::open(Settings {
         database_url: url.into(),
         admin_token: ADMIN.into(),
+        redis_url: None,
     })
     .await
     .unwrap();

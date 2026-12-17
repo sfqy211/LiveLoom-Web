@@ -1,5 +1,6 @@
 mod archive;
 mod auth;
+mod cache;
 mod events;
 mod nodes;
 mod profiles;
@@ -26,6 +27,8 @@ use uuid::Uuid;
 pub struct Settings {
     pub database_url: String,
     pub admin_token: String,
+    /// Redis 连接串。留空则不启用缓存——站点照常可用，只是首页统计会慢。
+    pub redis_url: Option<String>,
 }
 
 impl Settings {
@@ -34,6 +37,7 @@ impl Settings {
             database_url: env::var("DATABASE_URL").context("DATABASE_URL is required")?,
             admin_token: env::var("LIVELOOM_ADMIN_TOKEN")
                 .context("LIVELOOM_ADMIN_TOKEN is required")?,
+            redis_url: env::var("LIVELOOM_REDIS_URL").ok().filter(|value| !value.trim().is_empty()),
         })
     }
 }
@@ -44,6 +48,8 @@ pub struct Archive {
     admin_token: [u8; 32],
     /// 浏览器会话表（内存）。见 `auth` 模块。
     sessions: auth::Sessions,
+    /// 查询缓存（Redis）。见 `cache` 模块；未配置 Redis 时是禁用状态。
+    cache: cache::Cache,
 }
 
 pub(crate) struct ApiError(StatusCode, Cow<'static, str>);
@@ -129,6 +135,7 @@ impl Archive {
                 && settings.admin_token.bytes().all(|c| c.is_ascii_graphic()),
             "admin token must be nonempty printable ASCII without spaces"
         );
+        let cache = cache::Cache::connect(settings.redis_url.as_deref()).await;
         let state = Arc::new(Self {
             db: settings
                 .database_url
@@ -136,6 +143,7 @@ impl Archive {
                 .context("invalid database configuration")?,
             admin_token: Sha256::digest(settings.admin_token).into(),
             sessions: auth::Sessions::default(),
+            cache,
         });
         let mut client = state
             .connect()

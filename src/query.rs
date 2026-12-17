@@ -269,7 +269,7 @@ pub struct RoomChangesResponse {
 }
 
 /// 首页的全量统计。数字全部来自数据库，没有推算值。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct OverviewTotals {
     /// 归档里的场次总数。
     pub sessions: i64,
@@ -294,7 +294,7 @@ pub struct OverviewTotals {
 }
 
 /// 统计窗口里的一个小时。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct OverviewBucket {
     /// 这一小时的起点，Unix 毫秒。
     pub at_ms: i64,
@@ -315,7 +315,7 @@ pub struct OverviewBucket {
 }
 
 /// 统计窗口：以最近一条事件为终点往回数若干小时。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct OverviewWindow {
     /// 当前跨度：`24h` / `7d` / `30d`。前端据此高亮切换按钮。
     pub range: String,
@@ -334,7 +334,7 @@ pub struct OverviewWindow {
     pub buckets: Vec<OverviewBucket>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct OverviewResponse {
     pub totals: OverviewTotals,
     pub window: OverviewWindow,
@@ -630,25 +630,44 @@ pub async fn overview(
     Query(query): Query<OverviewQuery>,
 ) -> Result<Json<OverviewResponse>, ApiError> {
     let spec = WindowSpec::parse(query.range.as_deref());
+    let key = crate::cache::overview_key(spec.label);
+    if let Some(cached) = state.cache_get::<OverviewResponse>(&key).await {
+        return Ok(Json(cached));
+    }
+    let response = load_overview(&state, spec.label).await?;
+    state.cache_set(&key, &response).await;
+    Ok(Json(response))
+}
+
+/// 真正查库计算首页统计。抽出来单独给缓存包装器调用。
+pub(crate) async fn load_overview(
+    state: &Arc<Archive>,
+    range_label: &str,
+) -> Result<OverviewResponse, ApiError> {
+    let spec = WindowSpec::parse(Some(range_label));
 
     let db = state.connect().await?;
+    // 事件总数与弹幕数合并成一次扫描：分开写要各扫一遍 ll_events，上千万行时差别明显。
     let row = db
         .query_one(
             "SELECT (SELECT count(*) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
                     (SELECT count(DISTINCT streamer_uid) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
-                    (SELECT count(*) FROM ll_events e
-                     JOIN ll_sessions s ON s.session_id = e.session_id
-                     WHERE s.withdrawn_at_ms IS NULL),
-                    (SELECT count(*) FROM ll_events e
-                     JOIN ll_sessions s ON s.session_id = e.session_id
-                     WHERE s.withdrawn_at_ms IS NULL AND e.event_type = 'danmaku'),
+                    events.total,
+                    events.chats,
                     (SELECT coalesce(sum(watched),0)::bigint FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
                     (SELECT count(watched) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
                     (SELECT coalesce(sum(likes),0)::bigint FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
                     (SELECT count(*) FROM ll_sessions WHERE NOT ended AND withdrawn_at_ms IS NULL),
                     (SELECT count(DISTINCT streamer_uid) FROM ll_sessions WHERE NOT ended AND withdrawn_at_ms IS NULL),
                     (SELECT min(live_start_ms) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
-                    (SELECT max(event_ts_ms) FROM ll_events)",
+                    (SELECT max(event_ts_ms) FROM ll_events)
+             FROM (
+                 SELECT count(*) AS total,
+                        count(*) FILTER (WHERE e.event_type = 'danmaku') AS chats
+                 FROM ll_events e
+                 JOIN ll_sessions s ON s.session_id = e.session_id
+                 WHERE s.withdrawn_at_ms IS NULL
+             ) events",
             &[],
         )
         .await?;
@@ -667,7 +686,7 @@ pub async fn overview(
     let last_event_ms: Option<i64> = row.get(10);
 
     let Some(last_event_ms) = last_event_ms else {
-        return Ok(Json(OverviewResponse {
+        return Ok(OverviewResponse {
             totals,
             window: OverviewWindow {
                 range: spec.label.to_string(),
@@ -680,7 +699,7 @@ pub async fn overview(
                 peak: None,
                 buckets: Vec::new(),
             },
-        }));
+        });
     };
 
     // 窗口终点：最近一条事件所在桶的下一格整点，让最后一段是完整的一桶。
@@ -800,7 +819,7 @@ pub async fn overview(
         .get(0);
     let window_events: i64 = events_per_bucket.iter().sum();
 
-    Ok(Json(OverviewResponse {
+    Ok(OverviewResponse {
         totals,
         window: OverviewWindow {
             range: spec.label.to_string(),
@@ -813,7 +832,7 @@ pub async fn overview(
             peak,
             buckets,
         },
-    }))
+    })
 }
 
 /// `GET /api/v1/streamers`
@@ -1292,8 +1311,7 @@ mod tests {
         for bad in ["", "abc:1", "1700000000000:", "1700000000000"] {
             assert!(parse_cursor(bad).is_none(), "{bad}");
         }
-    }
-}
+    }}
 
 /// 管理端的场次列表。
 ///

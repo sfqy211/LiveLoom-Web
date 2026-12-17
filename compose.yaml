@@ -14,6 +14,16 @@ services:
       timeout: 3s
       retries: 30
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
   api:
     build:
       context: .
@@ -22,6 +32,8 @@ services:
     stop_signal: SIGINT
     environment:
       DATABASE_URL: postgres://liveloom:${POSTGRES_PASSWORD}@db/liveloom?sslmode=disable
+      # 首页统计缓存。留空也可以启动，只是不走缓存。
+      LIVELOOM_REDIS_URL: redis://redis:6379
       # 管理面板的登录密码。浏览器只拿它换一个 HttpOnly 会话 cookie，
       # 密码本身不会进前端构建。
       LIVELOOM_ADMIN_TOKEN: ${LIVELOOM_ADMIN_TOKEN:?set a separate random admin token}
@@ -32,6 +44,8 @@ services:
       - "127.0.0.1:${LIVELOOM_API_PORT:-8080}:8080"
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test:
