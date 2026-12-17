@@ -102,8 +102,8 @@ export interface StreamerListParams {
 export interface StreamerProfileInput {
   org: string | null
   division: string | null
-  /** 头像地址；null 表示清掉。录制端抓到会自动写入。 */
-  avatarUrl: string | null
+  /** 头像地址。undefined 表示保留原值（录制端写好的头像不动），null 表示清掉。 */
+  avatarUrl?: string | null
 }
 
 /** 管理端场次列表的筛选条件。 */
@@ -448,13 +448,14 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       // 写接口走 PUT；成功时 200 带回规整后的值，这里只要「成功/失败」，
       // 返回值由调用方重新拉一次名录获得。
       // 字段名转成后端的 snake_case：前端用 camelCase，接口用 snake_case。
+      // avatarUrl 没传时整个键不出现（后端保留原值），不再发 null 把录制端抓的头像抹掉。
       return writeRequest(
         `/api/v1/admin/streamers/${encodeURIComponent(uid)}/profile`,
         "PUT",
         {
           org: input.org,
           division: input.division,
-          avatar_url: input.avatarUrl,
+          ...(input.avatarUrl !== undefined ? { avatar_url: input.avatarUrl } : {}),
         },
         signal,
       )

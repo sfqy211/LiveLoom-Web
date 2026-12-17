@@ -223,7 +223,7 @@ export function useSetStreamerProfile(): UseMutationResult<
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ uid, org, division, avatarUrl }) =>
-      setStreamerProfile(uid, { org, division, avatarUrl: avatarUrl ?? null }),
+      setStreamerProfile(uid, { org, division, avatarUrl }),
     onSuccess: () => {
       // 归属会出现在名录、分类汇总、详情页和点阵的天数变体里：
       // 按前缀失效整个 ["streamers"]，不要只清某一天的缓存键。

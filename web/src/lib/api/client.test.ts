@@ -335,8 +335,32 @@ describe("管理端凭据", () => {
     )
 
     const client = createApiClient()
-    await client.setStreamerProfile("42", { org: "社团", division: "分区", avatarUrl: null })
+    await client.setStreamerProfile("42", { org: "社团", division: "分区" })
     expect(seen).toEqual([null])
+  })
+
+  it("编辑归属不发送 avatar_url，显式清空时才发 null", async () => {
+    const bodies: unknown[] = []
+    mock.reset(
+      http.put(API_PATH.adminProfile, async ({ request }) => {
+        bodies.push(await request.json())
+        return responses.ok({ streamer_uid: "42", org: null, division: null })
+      }),
+    )
+
+    const client = createApiClient()
+    await client.setStreamerProfile("42", { org: "社团", division: "分区" })
+    await client.setStreamerProfile("42", { org: "社团", division: "分区", avatarUrl: null })
+    await client.setStreamerProfile("42", {
+      org: "社团",
+      division: "分区",
+      avatarUrl: "https://example.com/avatar.jpg",
+    })
+    expect(bodies).toEqual([
+      { org: "社团", division: "分区" },
+      { org: "社团", division: "分区", avatar_url: null },
+      { org: "社团", division: "分区", avatar_url: "https://example.com/avatar.jpg" },
+    ])
   })
 
   it("撤回是 DELETE，恢复是 POST，都不带 body", async () => {
