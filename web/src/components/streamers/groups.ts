@@ -2,6 +2,7 @@
  * 名录的分组规则：社团 → 分区 → 主播。纯函数，单独放一个文件好测。
  */
 import type { StreamerSummary } from "@/lib/api"
+import { UNSORTED_ORG_LABEL } from "./classification-copy"
 
 /** 一个分区，或者「这个社团下没有分区」的那一堆。 */
 export interface DivisionGroup {
@@ -12,7 +13,7 @@ export interface DivisionGroup {
 
 /** 一个社团：自己带一组主播，或者拆成若干分区。 */
 export interface OrgGroup {
-  /** 社团名；null 表示「未分类」。 */
+  /** 社团名；null 表示「个人势/其他社团」。 */
   name: string | null
   /** 社团直属的主播（没有分区的那些）。 */
   direct: StreamerSummary[]
@@ -28,8 +29,8 @@ export interface OrgGroup {
  * - 社团里有人没填分区：这些直接挂在社团下面（`direct`）；
  * - 社团里所有人都填了分区：`direct` 为空，只显示分区。
  *
- * 未分类（org 为 null）同样可以有分区，所以它和普通社团走同一条路径，
- * 只是标题写成「未分类」。
+ * 没有社团（org 为 null）的主播归为「个人势/其他社团」，同样可以有分区，
+ * 和普通社团走同一条路径，只是标题写成「个人势/其他社团」。
  */
 export function groupStreamers(streamers: readonly StreamerSummary[]): OrgGroup[] {
   const byOrg = new Map<string | null, Map<string | null, StreamerSummary[]>>()
@@ -62,7 +63,7 @@ export function groupStreamers(streamers: readonly StreamerSummary[]): OrgGroup[
         total: direct.length + named.reduce((sum, group) => sum + group.streamers.length, 0),
       }
     })
-    // 有名字的社团在前、按名字排；未分类永远垫底
+    // 有名字的社团在前、按名字排；个人势/其他社团永远垫底
     .sort((a, b) => {
       if (a.name === null) return 1
       if (b.name === null) return -1
@@ -70,3 +71,7 @@ export function groupStreamers(streamers: readonly StreamerSummary[]): OrgGroup[
     })
 }
 
+/** 分组标题：没有社团的分组统一显示「个人势/其他社团」。 */
+export function orgLabel(name: string | null): string {
+  return name ?? UNSORTED_ORG_LABEL
+}

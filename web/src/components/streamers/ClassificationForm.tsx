@@ -52,7 +52,7 @@ export function ClassificationForm({
         <DialogHeader>
           <DialogTitle id={titleId}>所属与分区</DialogTitle>
           <DialogDescription>
-            编辑「{streamerName(streamer)}」的归属。社团留空就是未分类，这时仍然可以填分区。
+            编辑「{streamerName(streamer)}」的归属。社团留空就归到「个人势/其他社团」，这时仍然可以填分区。
           </DialogDescription>
         </DialogHeader>
 
@@ -62,7 +62,7 @@ export function ClassificationForm({
             <Input
               value={org}
               onChange={(event) => setOrg(event.target.value)}
-              placeholder="留空 = 未分类"
+              placeholder="留空 = 个人势/其他社团"
               list={orgListId}
               maxLength={60}
               autoComplete="off"
@@ -78,7 +78,7 @@ export function ClassificationForm({
             <span className="text-footnote text-label-secondary">
               分区
               {org.trim() ? <span className="text-label-tertiary">（社团下的分区）</span> : (
-                <span className="text-label-tertiary">（未分类也可以有分区）</span>
+                <span className="text-label-tertiary">（个人势/其他社团也可以有分区）</span>
               )}
             </span>
             <Input

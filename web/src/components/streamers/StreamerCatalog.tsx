@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils"
 import { ChevronRight } from "lucide-react"
 import { useId, useMemo, useState } from "react"
 import { StreamerTileGrid } from "./StreamerTile"
-import { groupStreamers, type OrgGroup, type DivisionGroup } from "./groups"
+import { groupStreamers, orgLabel, type OrgGroup, type DivisionGroup } from "./groups"
 
 /** 折叠按钮：一行标题，右侧箭头旋转 90° 表示展开。 */
 function Disclosure({
@@ -97,7 +97,7 @@ export function StreamerCatalog({ streamers, busy = false }: StreamerCatalogProp
         {groups.map((group) => {
           const orgOpen = !collapsedOrgs.has(orgKey(group))
           const orgPanelId = `${baseId}-org-${orgKey(group)}`
-          const label = group.name ?? "未分类"
+          const label = orgLabel(group.name)
           // 只有一种分区、且没有直属主播时，社团和分区是同一层信息，
           // 再折一层只会多一次点击，所以直接把分区标题省掉。
           const redundantDivision =

@@ -106,7 +106,7 @@ npm run lint
   `POST /api/v1/admin/login` 换一个 HttpOnly + SameSite=Strict 的会话（服务端只存 SHA-256，
   12 小时过期，进程重启即失效）。千万不要再把管理令牌注入前端构建——那等于发给每个访客。
 - **主播归属是「人」的属性**（`ll_streamer_profiles`）：社团 `org` 与分区 `division` 各自独立，
-  `org` 为空就是「未分类」，未分类也允许有分区。写入口
+  `org` 为空就是「个人势/其他社团」，个人势/其他社团也允许有分区。写入口
   `PUT /api/v1/admin/streamers/{uid}/profile`（需管理员会话）。
 - **撤回是软删**（`ll_sessions.withdrawn_at_ms`）：公开查询全部过滤已撤回的场次，
   管理端仍然看得见并能恢复；`ll_withdrawals` 仍然是「这一场不许再上传」的墓碑。

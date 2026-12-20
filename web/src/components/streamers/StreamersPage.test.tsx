@@ -119,7 +119,7 @@ describe("StreamersPage · 分类折叠视图", () => {
     // 社团作为一级标题出现，人数写在右侧
     expect(await screen.findByRole("button", { name: /夜航社.*1/ })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /赛事组.*1/ })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: /未分类.*1/ })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /个人势\/其他社团.*1/ })).toBeInTheDocument()
     // 三位主播都在
     for (const name of ["夜航星", "赛事频道", "小梦不睡觉"]) {
       expect(screen.getByRole("link", { name: new RegExp(name) })).toBeInTheDocument()
@@ -161,9 +161,9 @@ describe("StreamersPage · 分类折叠视图", () => {
     const user = userEvent.setup()
     await renderStreamers()
     // 夹具里夜航社只有一个分区「歌势」且无直属主播 -> 分区不可折叠，
-    // 用赛事组验证「有直属主播 + 分区」的形态太脆，这里直接用未分类验证：
-    // 未分类只有一位带分区的直辖主播，它应当直接可点，不需要再折一层。
-    const unclassified = await screen.findByRole("button", { name: /未分类.*1/ })
+    // 用赛事组验证「有直属主播 + 分区」的形态太脆，这里直接用个人势/其他社团验证：
+    // 个人势/其他社团只有一位带分区的直辖主播，它应当直接可点，不需要再折一层。
+    const unclassified = await screen.findByRole("button", { name: /个人势\/其他社团.*1/ })
     await user.click(unclassified)
     await user.click(unclassified)
 
@@ -237,7 +237,7 @@ describe("groupStreamers", () => {
     division,
   })
 
-  it("按社团再按分区归组，未分类排在最后", () => {
+  it("按社团再按分区归组，个人势/其他社团排在最后", () => {
     const groups = groupStreamers([
       make("a", "星海社", "歌势"),
       make("b", "星海社", "杂谈"),
@@ -246,7 +246,7 @@ describe("groupStreamers", () => {
       make("e", null, null),
     ])
 
-    // 有名字的社团按中文拼音排序（赛事组 sài < 星海社 xīng），未分类永远垫底
+    // 有名字的社团按中文拼音排序（赛事组 sài < 星海社 xīng），个人势/其他社团永远垫底
     expect(groups.map((group) => group.name)).toEqual(["赛事组", "星海社", null])
     const star = groups.find((group) => group.name === "星海社")!
     expect(star.total).toBe(2)
@@ -255,7 +255,7 @@ describe("groupStreamers", () => {
     // 赛事组：没有分区的直接挂在社团下
     const esports = groups.find((group) => group.name === "赛事组")!
     expect(esports.direct.map((s) => s.streamer_uid)).toEqual(["c"])
-    // 未分类：有分区的和没分区的都在同一组
+    // 个人势/其他社团：有分区的和没分区的都在同一组
     const unclassified = groups.find((group) => group.name === null)!
     expect(unclassified.total).toBe(2)
     expect(unclassified.divisions.map((d) => d.name)).toEqual(["深夜档"])

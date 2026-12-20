@@ -485,9 +485,9 @@ export const streamerSummarySchema = z.object({
   first_live_start_ms: z.int(),
   last_live_start_ms: z.int(),
   live: z.boolean(),
-  /** 所属社团。null 表示「未分类」。 */
+  /** 所属社团。null 表示「个人势/其他社团」。 */
   org: z.nullable(z.string()),
-  /** 所属分区。未分类的主播也可以有。 */
+  /** 所属分区。个人势/其他社团的主播也可以有。 */
   division: z.nullable(z.string()),
   /** 主播头像。没有时为 null，界面用名字首字兜底。 */
   avatar_url: z.nullable(z.string()),
@@ -518,7 +518,7 @@ export type OrgEntry = z.output<typeof orgEntrySchema>
 
 export const streamerTaxonomySchema = z.object({
   orgs: z.array(orgEntrySchema),
-  /** 没有社团的主播数，对应界面上的「未分类」。 */
+  /** 没有社团的主播数，对应界面上的「个人势/其他社团」。 */
   unclassified: z.int(),
 })
 

@@ -93,12 +93,12 @@ export interface StreamerListParams {
   org?: string
   /** 只看这个分区的主播。 */
   division?: string
-  /** `unclassified` 只看未分类（没有社团）的主播。 */
+  /** `unclassified` 只看个人势/其他社团（没有社团）的主播。 */
   scope?: "unclassified"
   limit?: number
 }
 
-/** 写入主播归属的请求体。两个字段都给 null 就是清空（回到未分类）。 */
+/** 写入主播归属的请求体。两个字段都给 null 就是清空（回到个人势/其他社团）。 */
 export interface StreamerProfileInput {
   org: string | null
   division: string | null
