@@ -1,119 +1,198 @@
-//! 首页统计的 Redis 缓存。
-//!
-//! `/api/v1/overview` 的累计数字要扫描整张 `ll_events`（上千万行），
-//! 即使走覆盖索引也要秒级。这些数字只在新批次入库、撤回或恢复场次时变化，
-//! 所以放进 Redis：命中时几毫秒返回，写入路径上主动失效。
-//!
-//! Redis 是可选依赖：`LIVELOOM_REDIS_URL` 为空或启动时连不上，缓存层退化成
-//! 永远 miss 的旁路——请求照常查数据库，只是慢一点，不会让整个站点不可用。
+//! 首页统计。命中时只读 Redis，录制期间合并批次后在后台刷新。
+//! 撤回和恢复立即失效，避免后台任务将变更前的快照重新写回。
 
+use crate::{
+    query::{load_overview, OverviewResponse},
+    ApiError, Archive,
+};
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::AsyncCommands;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+use tokio::sync::{mpsc, Mutex};
+use uuid::Uuid;
 
-/// 缓存的存活时间。数据变更会主动失效，TTL 是兜底：
-/// 即使某次失效没打中，最迟这么久之后也会读到新数字。
-const CACHE_TTL_SECS: u64 = 600;
-
-/// 首页统计的三个跨度各缓存一份。
-const OVERVIEW_KEY_PREFIX: &str = "liveloom:overview:";
-const OVERVIEW_RANGES: [&str; 3] = ["24h", "7d", "30d"];
+const RANGES: [&str; 3] = ["24h", "7d", "30d"];
+// Redis 暂时失联导致刷新通知丢失时，限制旧快照的寿命。
+const TTL_SECS: u64 = 60;
+type OverviewResult = (OverviewResponse, &'static str);
 
 pub(crate) struct Cache {
     conn: Option<ConnectionManager>,
+    prefix: String,
+    // 三种跨度独立排队，同一进程的并发冷请求共用一次计算。
+    locks: [Mutex<()>; RANGES.len()],
+    refresh: mpsc::Sender<()>,
 }
 
 impl Cache {
-    /// 不启用缓存（没有配置 Redis，或启动时连不上）。
-    pub(crate) fn disabled() -> Self {
-        Self { conn: None }
+    pub(crate) async fn connect(
+        url: Option<&str>,
+        namespace: String,
+    ) -> anyhow::Result<(Self, mpsc::Receiver<()>)> {
+        let (refresh, updates) = mpsc::channel(1);
+        let mut cache = Self {
+            conn: None,
+            prefix: format!("liveloom:overview:{namespace}"),
+            locks: std::array::from_fn(|_| Mutex::new(())),
+            refresh,
+        };
+        if let Some(url) = url.map(str::trim).filter(|url| !url.is_empty()) {
+            let client = redis::Client::open(url)
+                .map_err(|_| anyhow::anyhow!("invalid LIVELOOM_REDIS_URL"))?;
+            let config = ConnectionManagerConfig::new()
+                .set_connection_timeout(Some(Duration::from_millis(100)))
+                .set_response_timeout(Some(Duration::from_millis(100)))
+                .set_number_of_retries(0);
+            let mut conn = ConnectionManager::new_lazy_with_config(client, config)?;
+            match redis::cmd("PING").query_async::<String>(&mut conn).await {
+                Ok(_) => eprintln!("Redis overview cache ready"),
+                Err(error) => {
+                    eprintln!("Redis unavailable, using PostgreSQL until reconnect: {error}")
+                }
+            }
+            cache.conn = Some(conn);
+        } else {
+            eprintln!("Redis overview cache disabled");
+        }
+        Ok((cache, updates))
     }
 
-    /// 尝试连接 Redis。连不上只打一行日志，然后退回禁用状态。
-    pub(crate) async fn connect(url: Option<&str>) -> Self {
-        let Some(url) = url.map(str::trim).filter(|value| !value.is_empty()) else {
-            return Self::disabled();
+    pub(crate) fn changed(&self) {
+        // 队列容量为一，持续上传也只积累一次待刷新操作。
+        let _ = self.refresh.try_send(());
+    }
+
+    fn key(&self, range: &str) -> String {
+        format!("{}:{range}", self.prefix)
+    }
+
+    async fn read(&self, key: &str) -> redis::RedisResult<Option<OverviewResponse>> {
+        let Some(mut conn) = self.conn.clone() else {
+            return Ok(None);
         };
-        let client = match redis::Client::open(url) {
-            Ok(client) => client,
+        let data: Option<Vec<u8>> = conn.get(key).await?;
+        Ok(data.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+    }
+
+    async fn store(&self, key: &str, version: &str, data: Vec<u8>) -> redis::RedisResult<bool> {
+        let Some(mut conn) = self.conn.clone() else {
+            return Ok(false);
+        };
+        // 撤回、恢复会更换版本号。其他实例的旧查询也不能覆盖新结果。
+        redis::cmd("EVAL")
+            .arg(
+                "if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+                  redis.call('SETEX', KEYS[2], ARGV[2], ARGV[3])
+                  return 1",
+            )
+            .arg(2)
+            .arg(self.key("version"))
+            .arg(key)
+            .arg(version)
+            .arg(TTL_SECS)
+            .arg(data)
+            .query_async(&mut conn)
+            .await
+    }
+
+    pub(crate) async fn invalidate(&self) {
+        let Some(mut conn) = self.conn.clone() else {
+            return;
+        };
+        let keys = RANGES.map(|range| self.key(range));
+        let result: redis::RedisResult<()> = redis::pipe()
+            .atomic()
+            .cmd("SET")
+            .arg(self.key("version"))
+            .arg(Uuid::new_v4().to_string())
+            .ignore()
+            .cmd("DEL")
+            .arg(&keys)
+            .ignore()
+            .query_async(&mut conn)
+            .await;
+        if let Err(error) = result {
+            eprintln!("overview invalidation failed: {error}");
+        }
+    }
+}
+
+impl Archive {
+    pub(crate) fn start_overview_refresh(self: &Arc<Self>, mut updates: mpsc::Receiver<()>) {
+        if self.cache.conn.is_none() {
+            return;
+        }
+        let archive = Arc::downgrade(self);
+        tokio::spawn(async move {
+            // 首次启动预热默认跨度。之后仅在收到新批次时更新。
+            loop {
+                {
+                    let Some(state) = archive.upgrade() else {
+                        return;
+                    };
+                    for range in RANGES {
+                        if let Err(error) = state.refresh_overview(range, true).await {
+                            eprintln!("overview refresh failed ({range}): {}", error.1);
+                        }
+                    }
+                }
+                if updates.recv().await.is_none() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let _ = updates.try_recv();
+            }
+        });
+    }
+
+    pub(crate) async fn overview(&self, range: &str) -> Result<OverviewResult, ApiError> {
+        match self.cache.read(&self.cache.key(range)).await {
+            Ok(Some(data)) => return Ok((data, "HIT")),
+            Ok(None) if self.cache.conn.is_some() => {
+                if let Some(result) = self.refresh_overview(range, false).await? {
+                    return Ok(result);
+                }
+            }
+            _ => {}
+        }
+        Ok((load_overview(self, range).await?, "BYPASS"))
+    }
+
+    async fn refresh_overview(
+        &self,
+        range: &str,
+        background: bool,
+    ) -> Result<Option<OverviewResult>, ApiError> {
+        let cache = &self.cache;
+        let index = RANGES
+            .iter()
+            .position(|label| *label == range)
+            .expect("validated range");
+        let _guard = cache.locks[index].lock().await;
+        let key = cache.key(range);
+        match cache.read(&key).await {
+            Ok(Some(data)) if !background => return Ok(Some((data, "HIT"))),
+            Ok(None) if background && range != "24h" => return Ok(None),
+            Err(_) => return Ok(None),
+            _ => {}
+        }
+        let Some(mut conn) = cache.conn.clone() else {
+            return Ok(None);
+        };
+        let version_key = cache.key("version");
+        let Ok(version) = conn.get::<_, Option<String>>(&version_key).await else {
+            return Ok(None);
+        };
+        let data = load_overview(self, range).await?;
+        let bytes = serde_json::to_vec(&data)?;
+        let source = match cache.store(&key, &version.unwrap_or_default(), bytes).await {
+            Ok(true) => "MISS",
+            Ok(false) => "BYPASS",
             Err(error) => {
-                eprintln!("redis cache disabled: invalid url: {error}");
-                return Self::disabled();
+                eprintln!("overview cache write failed: {error}");
+                "BYPASS"
             }
         };
-        // 超时压短：Redis 慢或不可达时不能把请求拖住，失败就退回数据库。
-        let config = ConnectionManagerConfig::new()
-            .set_connection_timeout(Some(Duration::from_secs(2)))
-            .set_response_timeout(Some(Duration::from_secs(1)))
-            .set_number_of_retries(1);
-        match client.get_connection_manager_with_config(config).await {
-            Ok(conn) => Self { conn: Some(conn) },
-            Err(error) => {
-                eprintln!("redis cache disabled: {error}");
-                Self::disabled()
-            }
-        }
-    }
-
-    pub(crate) fn enabled(&self) -> bool {
-        self.conn.is_some()
-    }
-
-    fn connection(&self) -> Option<ConnectionManager> {
-        self.conn.clone()
-    }
-
-    /// 读缓存；反序列化失败当作未命中。
-    pub(crate) async fn get_json<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        let mut conn = self.connection()?;
-        let raw: Option<String> = conn.get(key).await.ok()?;
-        raw.as_deref().and_then(|text| serde_json::from_str(text).ok())
-    }
-
-    /// 写缓存；写失败不影响请求结果。
-    pub(crate) async fn set_json<T: Serialize>(&self, key: &str, value: &T) {
-        let Some(mut conn) = self.connection() else {
-            return;
-        };
-        let Ok(raw) = serde_json::to_string(value) else {
-            return;
-        };
-        let _: Result<(), _> = conn.set_ex(key, raw, CACHE_TTL_SECS).await;
-    }
-
-    pub(crate) async fn delete(&self, keys: &[String]) {
-        let Some(mut conn) = self.connection() else {
-            return;
-        };
-        for key in keys {
-            let _: Result<(), _> = conn.del(key).await;
-        }
-    }
-}
-
-pub(crate) fn overview_key(range: &str) -> String {
-    format!("{OVERVIEW_KEY_PREFIX}{range}")
-}
-
-pub(crate) fn overview_keys() -> Vec<String> {
-    OVERVIEW_RANGES.iter().map(|range| overview_key(range)).collect()
-}
-
-impl crate::Archive {
-    pub(crate) async fn cache_get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        self.cache.get_json(key).await
-    }
-
-    pub(crate) async fn cache_set<T: Serialize>(&self, key: &str, value: &T) {
-        self.cache.set_json(key, value).await;
-    }
-
-    /// 让首页统计的三个跨度全部失效。场次入库、撤回、恢复后调用。
-    pub(crate) async fn invalidate_overview(&self) {
-        if self.cache.enabled() {
-            self.cache.delete(&overview_keys()).await;
-        }
+        Ok(Some((data, source)))
     }
 }

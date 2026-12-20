@@ -1015,6 +1015,35 @@ async fn overview_totals_and_window() {
     test_db.drop_schema().await;
 }
 
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn overview_backfill_and_overlapping_batches_count_each_event_once() {
+    let db = TestDb::new().await;
+    let server = serve(&db.url).await;
+    let client = Client::new();
+    let (_, token) = issue_node(&client, &format!("{}/api/v1/nodes", server.base), "回填").await;
+    let first = event("a", 1000, "旧事件");
+    let source = batch(vec![first.clone()]);
+    assert_eq!(upload(&client, &server, &token, &source).await.status(), StatusCode::OK);
+    drop(server);
+
+    // 模拟只有历史明细的旧库，重新启动完成回填。
+    db.db.batch_execute(&format!("DROP TABLE {}.ll_overview_hours", db.schema))
+        .await.unwrap();
+    let server = serve(&db.url).await;
+    let overlap = batch(vec![first, event("b", DAY_MS + 1000, "新事件")]);
+    assert_eq!(upload(&client, &server, &token, &overlap).await.status(), StatusCode::OK);
+    drop(server);
+    let server = serve(&db.url).await;
+    let url = format!("{}/api/v1/overview", server.base);
+    let overview = get_json(&client, &url).await;
+    assert_eq!(overview["totals"]["events"], 2);
+    assert_eq!(overview["totals"]["chats"], 2);
+    assert_eq!(overview["window"]["events"], 1);
+    assert_eq!(overview["window"]["previous_events"], 1);
+    db.drop_schema().await;
+}
+
 /// 空归档：统计全 0，窗口为空，不拿本机时钟编一个窗口出来。
 #[tokio::test]
 #[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
@@ -1663,6 +1692,9 @@ async fn status_reports_online_with_latency() {
     let test_db = TestDb::new().await;
     let server = serve(&test_db.url).await;
     let client = Client::new();
+    let ping = client.get(format!("{}/api/v1/ping", server.base)).send().await.unwrap();
+    assert_eq!(ping.status(), StatusCode::NO_CONTENT);
+    assert_eq!(ping.headers()[CACHE_CONTROL], "no-store");
     let body = get_json(&client, &format!("{}/api/v1/status", server.base)).await;
     assert_eq!(body["online"], true);
     assert!(body["latency_ms"].as_i64().unwrap() >= 0);

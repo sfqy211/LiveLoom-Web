@@ -10,24 +10,31 @@ mod timeline;
 use anyhow::{ensure, Context};
 use axum::{
     extract::{rejection::JsonRejection, DefaultBodyLimit, Path, Request, State},
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    http::{
+        header::{AUTHORIZATION, CACHE_CONTROL},
+        HeaderMap, StatusCode,
+    },
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
     Extension, Json, Router,
 };
+use bb8_postgres::PostgresConnectionManager;
 use liveloom_contract::Batch;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, env, sync::Arc};
 use subtle::ConstantTimeEq;
-use tokio_postgres::{Client, NoTls, Transaction};
+use tokio_postgres::{NoTls, Transaction};
 use uuid::Uuid;
+
+pub const LOCAL_REDIS: &str = "redis://127.0.0.1:6379";
+type PgManager = PostgresConnectionManager<NoTls>;
 
 pub struct Settings {
     pub database_url: String,
     pub admin_token: String,
-    /// Redis 连接串。留空则不启用缓存——站点照常可用，只是首页统计会慢。
+    /// 默认连接本机 Redis。显式留空可关闭缓存。
     pub redis_url: Option<String>,
 }
 
@@ -37,18 +44,19 @@ impl Settings {
             database_url: env::var("DATABASE_URL").context("DATABASE_URL is required")?,
             admin_token: env::var("LIVELOOM_ADMIN_TOKEN")
                 .context("LIVELOOM_ADMIN_TOKEN is required")?,
-            redis_url: env::var("LIVELOOM_REDIS_URL").ok().filter(|value| !value.trim().is_empty()),
+            redis_url: Some(env::var("LIVELOOM_REDIS_URL").unwrap_or_else(|_| LOCAL_REDIS.into()))
+                .filter(|url| !url.trim().is_empty()),
         })
     }
 }
 
 pub struct Archive {
-    db: tokio_postgres::Config,
+    db: bb8::Pool<PgManager>,
     /// 管理员密码的 SHA-256。密码本身只来自环境变量，不落库、不进前端。
     admin_token: [u8; 32],
     /// 浏览器会话表（内存）。见 `auth` 模块。
     sessions: auth::Sessions,
-    /// 查询缓存（Redis）。见 `cache` 模块；未配置 Redis 时是禁用状态。
+    /// 首页统计缓存与后台刷新通知。
     cache: cache::Cache,
 }
 
@@ -135,38 +143,50 @@ impl Archive {
                 && settings.admin_token.bytes().all(|c| c.is_ascii_graphic()),
             "admin token must be nonempty printable ASCII without spaces"
         );
-        let cache = cache::Cache::connect(settings.redis_url.as_deref()).await;
-        let state = Arc::new(Self {
-            db: settings
-                .database_url
-                .parse()
-                .context("invalid database configuration")?,
-            admin_token: Sha256::digest(settings.admin_token).into(),
-            sessions: auth::Sessions::default(),
-            cache,
-        });
-        let mut client = state
-            .connect()
-            .await
-            .context("database connection failed")?;
+        let manager = PgManager::new_from_stringlike(settings.database_url, NoTls)
+            .context("invalid database configuration")?;
+        let db = bb8::Pool::builder()
+            .max_size(16)
+            .connection_timeout(std::time::Duration::from_secs(5))
+            .build(manager)
+            .await?;
+        let mut client = db.get().await.context("database connection failed")?;
         let tx = client.transaction().await?;
         schema_lock(&tx).await?;
         tx.batch_execute(include_str!("schema.sql")).await?;
         // 把旧结构（payload 单列）的事件表迁移到提列结构。幂等，可重复执行。
         tx.batch_execute(include_str!("migrate-events.sql")).await?;
-        tx.batch_execute(include_str!("migrate-summary.sql")).await?;
+        tx.batch_execute(include_str!("migrate-summary.sql"))
+            .await?;
+        tx.batch_execute(include_str!("migrate-overview.sql"))
+            .await?;
+        let namespace: String = tx
+            .query_one(
+                "SELECT current_database() || ':' || current_schema() || ':' ||
+                        'll_overview_hours'::regclass::oid::text",
+                &[],
+            )
+            .await?
+            .get(0);
         tx.commit().await?;
+        drop(client);
+        let (cache, updates) =
+            cache::Cache::connect(settings.redis_url.as_deref(), namespace).await?;
+        let state = Arc::new(Self {
+            db,
+            admin_token: Sha256::digest(settings.admin_token).into(),
+            sessions: auth::Sessions::default(),
+            cache,
+        });
+        state.start_overview_refresh(updates);
         Ok(state)
     }
 
-    pub(crate) async fn connect(&self) -> Result<Client, tokio_postgres::Error> {
-        let (client, connection) = self.db.connect(NoTls).await?;
-        tokio::spawn(async move {
-            if connection.await.is_err() {
-                eprintln!("Archive database connection ended unexpectedly.");
-            }
-        });
-        Ok(client)
+    pub(crate) async fn connect(&self) -> Result<bb8::PooledConnection<'_, PgManager>, ApiError> {
+        self.db.get().await.map_err(|error| {
+            eprintln!("database pool unavailable: {error}");
+            ApiError::unavailable()
+        })
     }
 }
 
@@ -214,12 +234,12 @@ async fn ingest(
         Ok(Json(value)) => match Batch::from_value_checked(value) {
             Ok(batch) => batch,
             Err(reason) => {
-                nodes::active_node(&state.connect().await?, credential).await?;
+                nodes::active_node(&*state.connect().await?, credential).await?;
                 return Ok(ApiError::invalid_owned(reason).into_response());
             }
         },
         Err(rejection) => {
-            nodes::active_node(&state.connect().await?, credential).await?;
+            nodes::active_node(&*state.connect().await?, credential).await?;
             return Ok(ApiError::invalid_owned(rejection.body_text()).into_response());
         }
     };
@@ -242,6 +262,11 @@ async fn restore_session(
 ) -> Result<StatusCode, ApiError> {
     state.restore(id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// 浏览器只测到 API 的 HTTP 往返，避免轮询占用数据库连接。
+async fn ping() -> impl IntoResponse {
+    (StatusCode::NO_CONTENT, [(CACHE_CONTROL, "no-store")])
 }
 
 async fn health(State(state): State<Arc<Archive>>) -> Result<Json<Value>, ApiError> {
@@ -276,6 +301,7 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route("/api/v1/admin/me", get(auth::me));
     // 公开只读查询：不需要认证。
     let public = Router::new()
+        .route("/api/v1/ping", get(ping))
         .route("/api/v1/status", get(query::status))
         .route("/api/v1/overview", get(query::overview))
         .route("/api/v1/streamers", get(query::list_streamers))

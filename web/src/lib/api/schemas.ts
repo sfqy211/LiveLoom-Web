@@ -456,7 +456,7 @@ export const overviewSchema = z.object({
 
 export type Overview = z.output<typeof overviewSchema>
 
-/** 顶栏的节点状态。 */
+/** 兼容 /status 的数据库状态与统计数据。 */
 export const statusSchema = z.object({
   online: z.boolean(),
   /** 查询数据库的往返耗时（毫秒）。 */

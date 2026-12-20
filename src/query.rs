@@ -11,6 +11,7 @@
 use crate::{ApiError, Archive};
 use axum::{
     extract::{Path, Query, State},
+    response::IntoResponse,
     Json,
 };
 use serde::{Deserialize, Serialize};
@@ -626,64 +627,64 @@ pub async fn list_sessions(
 pub async fn overview(
     State(state): State<Arc<Archive>>,
     Query(query): Query<OverviewQuery>,
-) -> Result<Json<OverviewResponse>, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     let spec = WindowSpec::parse(query.range.as_deref());
-    let key = crate::cache::overview_key(spec.label);
-    if let Some(cached) = state.cache_get::<OverviewResponse>(&key).await {
-        return Ok(Json(cached));
-    }
-    let response = load_overview(&state, spec.label).await?;
-    state.cache_set(&key, &response).await;
-    Ok(Json(response))
+    let (response, source) = state.overview(spec.label).await?;
+    Ok((
+        [("cache-control", "no-store"), ("x-overview-cache", source)],
+        Json(response),
+    ))
 }
 
-/// 真正查库计算首页统计。抽出来单独给缓存包装器调用。
 pub(crate) async fn load_overview(
-    state: &Arc<Archive>,
+    state: &Archive,
     range_label: &str,
 ) -> Result<OverviewResponse, ApiError> {
     let spec = WindowSpec::parse(Some(range_label));
-
-    let db = state.connect().await?;
-    // 事件总数与弹幕数合并成一次扫描：分开写要各扫一遍 ll_events，上千万行时差别明显。
+    let mut client = state.connect().await?;
+    // 多条查询使用同一个快照，采集批次不能只出现在累计值或曲线的一边。
+    let db = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await?;
     let row = db
         .query_one(
-            "SELECT (SELECT count(*) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
-                    (SELECT count(DISTINCT streamer_uid) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
-                    events.total,
-                    events.chats,
-                    (SELECT coalesce(sum(watched),0)::bigint FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
-                    (SELECT count(watched) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
-                    (SELECT coalesce(sum(likes),0)::bigint FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
-                    (SELECT count(*) FROM ll_sessions WHERE NOT ended AND withdrawn_at_ms IS NULL),
-                    (SELECT count(DISTINCT streamer_uid) FROM ll_sessions WHERE NOT ended AND withdrawn_at_ms IS NULL),
-                    (SELECT min(live_start_ms) FROM ll_sessions WHERE withdrawn_at_ms IS NULL),
-                    (SELECT max(event_ts_ms) FROM ll_events)
+            "SELECT s.*, h.events, h.chats, (SELECT max(hour_ms) FROM ll_overview_hours)
              FROM (
-                 SELECT count(*) AS total,
-                        count(*) FILTER (WHERE e.event_type = 'danmaku') AS chats
-                 FROM ll_events e
-                 JOIN ll_sessions s ON s.session_id = e.session_id
-                 WHERE s.withdrawn_at_ms IS NULL
-             ) events",
+                 SELECT count(*), count(DISTINCT streamer_uid),
+                        coalesce(sum(watched),0)::bigint, count(watched),
+                        coalesce(sum(likes),0)::bigint,
+                        count(*) FILTER (WHERE NOT ended),
+                        count(DISTINCT streamer_uid) FILTER (WHERE NOT ended),
+                        min(live_start_ms)
+                 FROM ll_sessions WHERE withdrawn_at_ms IS NULL
+             ) s CROSS JOIN (
+                 SELECT coalesce(sum(events),0)::bigint AS events,
+                        coalesce(sum(chats),0)::bigint AS chats
+                 FROM ll_overview_hours JOIN ll_sessions USING (session_id)
+                 WHERE withdrawn_at_ms IS NULL
+             ) h",
             &[],
         )
         .await?;
     let totals = OverviewTotals {
         sessions: row.get(0),
         streamers: row.get(1),
-        events: row.get(2),
-        chats: row.get(3),
-        watched: row.get(4),
-        watched_sessions: row.get(5),
-        likes: row.get(6),
-        live_sessions: row.get(7),
-        live_streamers: row.get(8),
-        first_live_start_ms: row.get(9),
+        events: row.get(8),
+        chats: row.get(9),
+        watched: row.get(2),
+        watched_sessions: row.get(3),
+        likes: row.get(4),
+        live_sessions: row.get(5),
+        live_streamers: row.get(6),
+        first_live_start_ms: row.get(7),
     };
     let last_event_ms: Option<i64> = row.get(10);
 
     let Some(last_event_ms) = last_event_ms else {
+        db.commit().await?;
         return Ok(OverviewResponse {
             totals,
             window: OverviewWindow {
@@ -704,22 +705,18 @@ pub(crate) async fn load_overview(
     let end_ms = (last_event_ms / spec.bucket_ms + 1) * spec.bucket_ms;
     let start_ms = end_ms - spec.buckets * spec.bucket_ms;
 
-    // 按桶聚合事件，按类型分列。一条 SQL 拿完，避免为每条曲线各查一次。
+    // 三种跨度都按整小时对齐。上一周期只需要合计，归入 -1 桶。
     let event_rows = db
         .query(
-            "SELECT ((e.event_ts_ms - $1) / $2)::bigint AS bucket,
-                    count(*),
-                    count(*) FILTER (WHERE e.event_type = 'entry'),
-                    count(*) FILTER (WHERE e.event_type = 'danmaku'),
-                    count(*) FILTER (WHERE e.category = 'gift')
-             FROM ll_events e
-             JOIN ll_sessions s ON s.session_id = e.session_id
-             WHERE s.withdrawn_at_ms IS NULL
-               AND e.event_ts_ms >= $1 AND e.event_ts_ms < $3
+            "SELECT CASE WHEN hour_ms < $1 THEN -1 ELSE (hour_ms - $1) / $2 END AS bucket,
+                    sum(events)::bigint, sum(entries)::bigint, sum(chats)::bigint, sum(gifts)::bigint
+             FROM ll_overview_hours JOIN ll_sessions USING (session_id)
+             WHERE withdrawn_at_ms IS NULL AND hour_ms >= $3 AND hour_ms < $4
              GROUP BY bucket",
-            &[&start_ms, &spec.bucket_ms, &end_ms],
+            &[&start_ms, &spec.bucket_ms, &(start_ms - spec.span_ms), &end_ms],
         )
         .await?;
+    let mut previous_events = 0;
     let len = spec.buckets as usize;
     let mut events_per_bucket = vec![0i64; len];
     let mut entries_per_bucket = vec![0i64; len];
@@ -727,7 +724,9 @@ pub(crate) async fn load_overview(
     let mut gifts_per_bucket = vec![0i64; len];
     for row in event_rows {
         let bucket: i64 = row.get(0);
-        if let Some(index) = usize::try_from(bucket).ok().filter(|index| *index < len) {
+        if bucket == -1 {
+            previous_events = row.get(1);
+        } else if let Some(index) = usize::try_from(bucket).ok().filter(|index| *index < len) {
             events_per_bucket[index] = row.get(1);
             entries_per_bucket[index] = row.get(2);
             chats_per_bucket[index] = row.get(3);
@@ -768,6 +767,7 @@ pub(crate) async fn load_overview(
             &[&start_ms, &end_ms],
         )
         .await?;
+    db.commit().await?;
     let spans: Vec<(i64, i64)> = session_rows
         .iter()
         .map(|row| (row.get(0), row.get(1)))
@@ -805,16 +805,6 @@ pub(crate) async fn load_overview(
         buckets.push(bucket);
     }
 
-    // 紧邻的前一个等长窗口，用来算「较上一段变化多少」。
-    let previous_events: i64 = db
-        .query_one(
-            "SELECT count(*) FROM ll_events e
-             JOIN ll_sessions s ON s.session_id = e.session_id
-             WHERE s.withdrawn_at_ms IS NULL AND e.event_ts_ms >= $1 AND e.event_ts_ms < $2",
-            &[&(start_ms - spec.span_ms), &start_ms],
-        )
-        .await?
-        .get(0);
     let window_events: i64 = events_per_bucket.iter().sum();
 
     Ok(OverviewResponse {
@@ -1511,18 +1501,14 @@ pub async fn admin_list_sessions(
 
 /// `GET /api/v1/status`
 ///
-/// 顶栏上「节点状态」那一格的数据：站点与归档服务的连通情况。
-///
-/// 这个接口自己去查数据库，所以 HTTP 200 本身就意味着「API 活着」；
-/// 只要数据库也通，就返回 `online: true` 与统计数字。数据库不通时这个
-/// 请求会以 503 结束，前端据此显示「离线」——不需要额外的探针。
+/// 保留原有数据库状态与统计接口供现有调用方使用。顶栏探活使用 /ping。
 #[derive(Debug, Serialize)]
 pub struct StatusResponse {
     /// 归档服务与数据库都可用。
     pub online: bool,
-    /// 最近一次查询数据库用了多久（毫秒）。给「12ms」那个数字用。
+    /// 获取连接并查询数据库的耗时（毫秒）。
     pub latency_ms: i64,
-    /// 当前仍在录制中的场次数，顶栏上顺带提一句。
+    /// 当前仍在录制中的场次数。
     pub live_sessions: i64,
     /// 收录过的主播数。
     pub streamers: i64,

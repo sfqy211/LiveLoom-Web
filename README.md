@@ -79,6 +79,21 @@ docker compose up -d --wait
 站点 <http://127.0.0.1:4173/>，API 健康检查 <http://127.0.0.1:8080/health>。
 两个端口默认只监听本机。
 
+### 首页缓存与延迟
+
+Compose 默认启动 PostgreSQL 和 Redis。直接运行 API 时，从当前目录的 `.env` 读取配置，进程环境变量优先。
+原生启动需要 `DATABASE_URL` 和 `LIVELOOM_ADMIN_TOKEN`。默认使用 `redis://127.0.0.1:6379`，
+端口空闲时会从 PATH 启动仅监听本机的 `redis-server`，退出时一并关闭。指定其他
+`LIVELOOM_REDIS_URL` 可连接已有服务，显式留空可关闭 Redis。Redis 不可用时自动回退到 PostgreSQL 并尝试重连。
+
+- API 进程最多使用 16 个 PostgreSQL 连接。首次升级在迁移事务中按场次和小时回填历史事件，期间写入会等待。
+  之后由数据库触发器随新增事件更新汇总，重复上报的事件只计一次。
+- 首页按 24 小时、7 天和 30 天分别缓存，启动时预热 24 小时。录制期间合并约一秒内的更新，后台刷新已有快照。
+  撤回、恢复场次立即清缓存，缓存有效期上限为 60 秒。可在浏览器网络面板查看 `X-Overview-Cache`，
+  `HIT` 表示命中，`MISS` 表示回源后存入 Redis，`BYPASS` 表示直接使用数据库结果。
+- 顶栏每 30 秒访问 `/api/v1/ping` 测量 HTTP 往返，接口只返回 204。`/health` 用于检查数据库连通性。
+  CDN 可长期缓存 `/assets/` 下的带哈希资源，入口 HTML 需重新验证，`/api/` 应透传至 API。
+
 ### 只跑前端（对接本机 API）
 
 ```bash

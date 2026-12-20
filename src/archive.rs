@@ -342,7 +342,7 @@ impl Archive {
         )
         .await?;
         tx.commit().await?;
-        self.invalidate_overview().await;
+        self.cache.changed();
         Ok((id, false))
     }
 
@@ -370,7 +370,8 @@ impl Archive {
         )
         .await?;
         tx.commit().await?;
-        self.invalidate_overview().await;
+        drop(db);
+        self.cache.invalidate().await;
         Ok(())
     }
 
@@ -393,7 +394,8 @@ impl Archive {
             return Err(ApiError::not_found("session is not withdrawn"));
         }
         tx.commit().await?;
-        self.invalidate_overview().await;
+        drop(db);
+        self.cache.invalidate().await;
         Ok(())
     }
 }

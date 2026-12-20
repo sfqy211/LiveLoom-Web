@@ -1,16 +1,7 @@
 import { useSiteStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
-/**
- * 顶栏右侧的节点状态。
- *
- * 一个圆点 + 一句话：绿点是「在线」，红点是「连不上」，灰点是「正在确认」。
- * 数字部分是最近一次请求的往返耗时——它比任何「健康检查通过」都更能说明
- * 此刻这条链路快不快。
- *
- * 轮询 30 秒一次；页面回到前台时立即确认一次（`refetchInterval` 之外的行为
- * 交给 TanStack Query 的默认 focus 刷新）。
- */
+/** 每 30 秒测一次浏览器到 API 的 HTTP 往返耗时。 */
 export function NodeStatus({ className }: { className?: string }) {
   const status = useSiteStatus()
 
@@ -26,7 +17,7 @@ export function NodeStatus({ className }: { className?: string }) {
     )
   }
 
-  const online = status.data?.online === true && !status.isError
+  const online = status.isSuccess
 
   return (
     <span
@@ -35,7 +26,7 @@ export function NodeStatus({ className }: { className?: string }) {
         online ? "text-label-secondary" : "text-danger",
         className,
       )}
-      title={online ? "归档服务与数据库都可用" : "归档服务当前不可达"}
+      title={online ? "浏览器到归档服务的 HTTP 往返耗时" : "归档服务当前不可达"}
     >
       <span
         className={cn("size-1.5 rounded-full", online ? "bg-success" : "bg-danger")}
@@ -43,8 +34,7 @@ export function NodeStatus({ className }: { className?: string }) {
       />
       {online ? (
         <span className="tabular-nums">
-          节点在线
-          {status.data ? `（${status.data.latency_ms}ms）` : ""}
+          节点在线（{status.data}ms）
         </span>
       ) : (
         "节点离线"

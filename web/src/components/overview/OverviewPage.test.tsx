@@ -9,7 +9,7 @@ import {
 } from "@tanstack/react-router"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { http } from "msw"
+import { http, HttpResponse } from "msw"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
 import { STREAMERS, overviewFixture } from "@/test/fixtures/api-overview"
@@ -18,6 +18,7 @@ import { parseSearch, stringifySearch } from "@/lib/search-params"
 import { newQueryClient } from "@/test/fixtures/query-client"
 
 const mock = createApiMock()
+const ping = http.get("*/api/v1/ping", () => new HttpResponse(null, { status: 204 }))
 
 beforeAll(() => mock.listen())
 afterEach(() => mock.reset())
@@ -31,6 +32,7 @@ async function renderOverview(
   handler = http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
 ) {
   mock.reset(
+    ping,
     handler,
     http.get(API_PATH.streamers, () => responses.ok({ streamers: [] })),
   )
@@ -65,6 +67,7 @@ async function renderOverview(
 /** 首页 + 两位主播：边打边搜的测试用这份目录替身。 */
 async function renderWithStreamers() {
   mock.reset(
+    ping,
     http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
     http.get(API_PATH.streamers, ({ request }) => {
       const q = new URL(request.url).searchParams.get("q")?.toLowerCase()
@@ -122,6 +125,9 @@ describe("OverviewPage · 结构", () => {
 
     expect(screen.getByRole("heading", { level: 1, name: "按主播找回每一场直播" })).toBeInTheDocument()
     expect(searchTrigger()).toBeInTheDocument()
+    expect(await screen.findByText(/节点在线（\d+ms）/)).toBeInTheDocument()
+    expect(requestsTo(mock.requests, "/api/v1/ping")).toHaveLength(1)
+    expect(requestsTo(mock.requests, "/api/v1/status")).toHaveLength(0)
     // 四格统计的标签
     for (const label of ["收录主播", "收录弹幕", "采集用量", "当前在播"]) {
       expect(await screen.findByText(label)).toBeInTheDocument()
@@ -164,6 +170,7 @@ describe("OverviewPage · 结构", () => {
     const user = userEvent.setup()
     const ranges: string[] = []
     mock.reset(
+      ping,
       http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
       http.get(API_PATH.streamers, () => responses.ok({ streamers: [] })),
     )

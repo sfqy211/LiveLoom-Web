@@ -140,6 +140,7 @@ export interface ApiClientOptions {
 
 export interface ApiClient {
   fetchOverview(params?: OverviewParams, signal?: AbortSignal): Promise<Overview>
+  ping(signal?: AbortSignal): Promise<number>
   fetchStatus(signal?: AbortSignal): Promise<SiteStatus>
   fetchStreamerList(params: StreamerListParams, signal?: AbortSignal): Promise<StreamerSummary[]>
   fetchSessionList(params: SessionListParams, signal?: AbortSignal): Promise<SessionPage>
@@ -262,7 +263,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
    */
   async function exchange(
     path: string,
-    init: { method?: string; body?: unknown },
+    init: { method?: string; body?: unknown; cache?: RequestCache },
     query: QueryParams | undefined,
     signal: AbortSignal | undefined,
   ): Promise<{ status: number; body: string; contentType: string }> {
@@ -286,6 +287,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
           // 这里显式写 credentials 只是为了以后换成跨子域部署时不至于丢 cookie。
           credentials: "same-origin",
           method: init.method ?? "GET",
+          cache: init.cache,
           // 写请求才带 body 与 JSON 头；读请求保持原来的形态
           body: init.body === undefined ? undefined : JSON.stringify(init.body),
           headers: {
@@ -341,6 +343,27 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         { range: params.range },
         signal,
       )
+    },
+
+    async ping(signal) {
+      const path = "/api/v1/ping"
+      const started = performance.now()
+      const { status } = await exchange(path, { cache: "no-store" }, undefined, signal)
+      if (status !== 204) throw new ApiError("http", "节点探测响应异常", status)
+      // 首页渲染可能阻塞 fetch 回调，优先取浏览器记录的请求发出到首字节到达时间。
+      const url = new URL(baseUrl + path, window.location.href)
+      const entry = performance.getEntriesByName?.(url.href, "resource").at(-1) as
+        | PerformanceResourceTiming
+        | undefined
+      if (
+        entry &&
+        entry.startTime >= started &&
+        entry.requestStart > 0 &&
+        entry.responseStart >= entry.requestStart
+      ) {
+        return Math.round(entry.responseStart - entry.requestStart)
+      }
+      return Math.round(performance.now() - started)
     },
 
     fetchStatus(signal) {
@@ -495,6 +518,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 const defaultClient = createApiClient()
 
 export const fetchOverview = defaultClient.fetchOverview
+export const ping = defaultClient.ping
 export const fetchStatus = defaultClient.fetchStatus
 export const fetchAdminSession = defaultClient.fetchAdminSession
 export const adminLogin = defaultClient.adminLogin

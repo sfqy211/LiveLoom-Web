@@ -23,7 +23,7 @@ import {
   fetchEventPage,
   fetchOnline,
   fetchOverview,
-  fetchStatus,
+  ping,
   fetchRoomChanges,
   fetchSessionDetail,
   fetchAdminSession,
@@ -43,7 +43,6 @@ import {
 import type {
   AdminSession,
   OverviewRange,
-  SiteStatus,
   AdminSessionListResponse,
   Category,
   EventPage,
@@ -194,10 +193,12 @@ export const OVERVIEW_POLL_MS = 30_000
 export function useOverview(range: OverviewRange = "24h"): UseQueryResult<Overview, ApiError> {
   return useQuery<Overview, ApiError>({
     queryKey: overviewKeys.range(range),
-    queryFn: ({ signal }) => fetchOverview({ range }, signal),
+    // 保留在途的小响应，让 StrictMode 重挂载和快速切回同一跨度复用它。
+    queryFn: () => fetchOverview({ range }),
     // 切换跨度时先留着上一张图，避免整块闪成骨架
     placeholderData: keepPreviousData,
-    refetchInterval: (query) => (query.state.data?.totals.live_sessions ? OVERVIEW_POLL_MS : false),
+    // 当前无人开播时也需要发现新场次。
+    refetchInterval: OVERVIEW_POLL_MS,
     retry,
   })
 }
@@ -427,14 +428,11 @@ export function useRestoreSession(): UseMutationResult<void, ApiError, string> {
   return useSessionVisibilityMutation(restoreSession)
 }
 
-/**
- * 顶栏的节点状态。轮询比页面数据慢一档：它只是给访客一个「服务在不在」的信号，
- * 不必每 15 秒确认一次。
- */
-export function useSiteStatus(): UseQueryResult<SiteStatus, ApiError> {
-  return useQuery<SiteStatus, ApiError>({
+/** 顶栏显示浏览器测得的 HTTP 往返毫秒数。 */
+export function useSiteStatus(): UseQueryResult<number, ApiError> {
+  return useQuery<number, ApiError>({
     queryKey: overviewKeys.status,
-    queryFn: ({ signal }) => fetchStatus(signal),
+    queryFn: () => ping(),
     refetchInterval: 30_000,
     retry: false,
   })

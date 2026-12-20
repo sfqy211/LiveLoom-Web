@@ -10,32 +10,45 @@ ALTER TABLE ll_events ADD COLUMN IF NOT EXISTS category text;
 ALTER TABLE ll_events ADD COLUMN IF NOT EXISTS uid bigint;
 ALTER TABLE ll_events ADD COLUMN IF NOT EXISTS username text;
 
--- 从 payload 回填。payload 是完整的 DanmakuEvent：
---   type  -> event_type
---   uid   -> uid（u64，0 表示无发送者）
---   username -> username
-UPDATE ll_events SET
-    event_type = COALESCE(event_type, payload->>'type'),
-    uid = COALESCE(uid, COALESCE((payload->>'uid')::bigint, 0)),
-    username = COALESCE(username, COALESCE(payload->>'username', ''))
-WHERE event_type IS NULL OR uid IS NULL OR username IS NULL;
+-- 已完成迁移的库只查系统目录，避免每次启动都扫描两遍历史事件。
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'll_events'::regclass
+          AND attname IN ('event_type', 'category', 'uid', 'username')
+          AND NOT attnotnull AND NOT attisdropped
+    ) THEN
+        RETURN;
+    END IF;
 
--- 分类规则与 DanmakuKit 的 eventCategory 一致。
-UPDATE ll_events SET category = CASE
-    WHEN event_type IN (
-        'gift', 'guard', 'superChat', 'superChatDelete',
-        'redEnvelopeStart', 'redEnvelopeResult',
-        'lotteryStart', 'lotteryResult', 'mvp'
-    ) THEN 'gift'
-    WHEN event_type IN (
-        'entry', 'entryEffect', 'like', 'likes', 'userBlock',
-        'roomMeta', 'roomMuteOn', 'roomMuteOff',
-        'watched', 'online', 'onlineRank',
-        'modAssign', 'modRevoke', 'modList'
-    ) THEN 'activity'
-    ELSE 'chat'
-END
-WHERE category IS NULL;
+    -- 从 payload 回填。payload 是完整的 DanmakuEvent：
+    --   type  -> event_type
+    --   uid   -> uid（u64，0 表示无发送者）
+    --   username -> username
+    UPDATE ll_events SET
+        event_type = COALESCE(event_type, payload->>'type'),
+        uid = COALESCE(uid, COALESCE((payload->>'uid')::bigint, 0)),
+        username = COALESCE(username, COALESCE(payload->>'username', ''))
+    WHERE event_type IS NULL OR uid IS NULL OR username IS NULL;
+
+    -- 分类规则与 DanmakuKit 的 eventCategory 一致。
+    UPDATE ll_events SET category = CASE
+        WHEN event_type IN (
+            'gift', 'guard', 'superChat', 'superChatDelete',
+            'redEnvelopeStart', 'redEnvelopeResult',
+            'lotteryStart', 'lotteryResult', 'mvp'
+        ) THEN 'gift'
+        WHEN event_type IN (
+            'entry', 'entryEffect', 'like', 'likes', 'userBlock',
+            'roomMeta', 'roomMuteOn', 'roomMuteOff',
+            'watched', 'online', 'onlineRank',
+            'modAssign', 'modRevoke', 'modList'
+        ) THEN 'activity'
+        ELSE 'chat'
+    END
+    WHERE category IS NULL;
+END $$;
 
 -- 回填完成后收紧约束。
 ALTER TABLE ll_events ALTER COLUMN event_type SET NOT NULL;

@@ -12,9 +12,7 @@ ENTRYPOINT ["liveloom-web"]
 
 FROM node:24-alpine AS site-build
 WORKDIR /web
-# @danmaku-kit/ui 以仓库内 vendored tgz 安装，因此 npm ci 前要连 vendor/ 一起复制。
 COPY web/package*.json ./
-COPY web/vendor vendor
 RUN npm ci
 COPY web .
 RUN npm run build
