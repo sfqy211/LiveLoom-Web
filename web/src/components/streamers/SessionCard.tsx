@@ -31,7 +31,7 @@ export function SessionCard({ session, showStreamer = false }: SessionCardProps)
       <Link
         to="/sessions/$sessionId"
         params={{ sessionId: session.session_id }}
-        className="group flex flex-col overflow-hidden rounded-lg bg-fill/40 transition-colors hover:bg-row-hover active:bg-row-active"
+        className="material group flex h-full flex-col overflow-hidden rounded-xl border border-border transition-colors hover:border-tint/50 active:border-tint"
       >
         {hasCover ? (
           <div className="relative aspect-video w-full overflow-hidden bg-fill">

@@ -65,6 +65,7 @@ export default function Showcase() {
         <div className="flex flex-col gap-6">
           <Section title="按钮">
             <ChromeButton>默认</ChromeButton>
+            <ChromeButton variant="glass">液态玻璃</ChromeButton>
             <ChromeButton variant="filled">有底</ChromeButton>
             <ChromeButton variant="primary">主操作</ChromeButton>
             <ChromeButton variant="bare">无底</ChromeButton>

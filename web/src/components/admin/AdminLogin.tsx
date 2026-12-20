@@ -1,4 +1,4 @@
-import { ChromeButton, PageContainer, TopBar } from "@/components/glass"
+import { BrandMark, ChromeButton, GlassLayer, PageContainer, TopBar } from "@/components/glass"
 import { Input } from "@/components/ui/input"
 import { useAdminLogin } from "@/lib/api"
 import { useState, type FormEvent } from "react"
@@ -38,13 +38,15 @@ export function AdminLogin({ setup }: { setup: boolean }) {
     <>
       <TopBar />
       <PageContainer>
-        <div className="mx-auto w-full max-w-md pt-8 sm:pt-16">
-          <div className="material rounded-lg p-6 sm:p-8">
+        <div className="mx-auto w-full max-w-md pt-[clamp(1rem,10svh,7rem)]">
+          <div className="login-sheet relative rounded-3xl p-6 sm:p-8">
+            <GlassLayer frosted />
+            <BrandMark className="mb-5 size-10 text-tint" />
             <h1 className="text-title-2 text-label">{setup ? "创建超级管理员" : "账号登录"}</h1>
             <p className="mt-2 text-footnote text-label-secondary">
               {setup
                 ? "首次启动，请使用服务端 LIVELOOM_ADMIN_TOKEN 完成一次性初始化。"
-                : "管理员和贡献者使用云端账号登录。浏览归档、收藏主播无需登录。"}
+                : "管理员和贡献者在此登录。浏览归档、收藏主播无需登录。"}
             </p>
             <form className="mt-6 grid gap-4 text-footnote text-label-secondary" onSubmit={submit}>
               {setup ? (

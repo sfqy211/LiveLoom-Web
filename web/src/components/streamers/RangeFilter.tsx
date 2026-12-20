@@ -1,5 +1,4 @@
-import { ChromeButton, DatePicker } from "@/components/glass"
-import { cn } from "@/lib/utils"
+import { ChromeButton, DatePicker, SegmentedControl } from "@/components/glass"
 import { CalendarRange } from "lucide-react"
 import { RANGE_OPTIONS, type RangeValue } from "./range-values"
 
@@ -21,40 +20,19 @@ export interface RangeFilterProps {
 export function RangeFilter({ range, onRangeChange, day, onDayChange }: RangeFilterProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <div
-        role="group"
+      <SegmentedControl
         aria-label="按时间段筛选场次"
-        className={cn("chrome-segmented", day && "opacity-60")}
-      >
-        {RANGE_OPTIONS.map((option) => {
-          const selected = !day && option.value === range
-          return (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={selected}
-              className="chrome-segmented__item"
-              onClick={() => {
-                onDayChange(undefined)
-                onRangeChange(option.value)
-              }}
-            >
-              {option.label}
-            </button>
-          )
-        })}
-      </div>
-      <DatePicker
-        value={day}
-        onChange={(next) => {
-          if (next) {
-            onDayChange(next)
-          } else {
-            // 清掉日期 = 回到范围筛选
-            onDayChange(undefined)
-          }
+        mode="buttons"
+        size="sm"
+        options={RANGE_OPTIONS}
+        value={day ? undefined : range}
+        onChange={(value) => {
+          onDayChange(undefined)
+          onRangeChange(value)
         }}
+        className="range-control"
       />
+      <DatePicker value={day} onChange={onDayChange} />
       {day ? (
         <ChromeButton size="sm" onClick={() => onDayChange(undefined)}>
           回到时间段

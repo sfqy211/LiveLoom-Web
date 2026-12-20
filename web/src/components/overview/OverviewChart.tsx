@@ -3,9 +3,10 @@ import type { OverviewBucket } from "@/lib/api"
 import { formatCount } from "@/lib/format"
 import { useId, type ReactElement } from "react"
 import {
+  Area,
   CartesianGrid,
+  ComposedChart,
   Line,
-  LineChart,
   Tooltip,
   XAxis,
   YAxis,
@@ -112,7 +113,7 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
   const data = buckets
 
   return (
-    <LineChart
+    <ComposedChart
       responsive
       data={data}
       margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
@@ -121,7 +122,7 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
       className="size-full text-label-secondary"
     >
       <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1" className="text-chart-1">
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1" className="text-chart-2">
           <stop offset="0%" stopColor="currentColor" stopOpacity={0.16} />
           <stop offset="100%" stopColor="currentColor" stopOpacity={0} />
         </linearGradient>
@@ -177,8 +178,10 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
         activeDot={{ r: 4 }}
         isAnimationActive={false}
       />
-      <Line
+      <Area
         yAxisId="counts"
+        fill={`url(#${gradientId})`}
+        fillOpacity={1}
         dataKey="chats"
         name="弹幕"
         type="monotone"
@@ -216,6 +219,6 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
         activeDot={{ r: 4 }}
         isAnimationActive={false}
       />
-    </LineChart>
+    </ComposedChart>
   )
 }

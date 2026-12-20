@@ -26,7 +26,7 @@ function RoleSelect({
 }) {
   return (
     <select
-      className="h-10 rounded-md border border-separator bg-card px-2 text-subhead"
+      className="chrome-select h-10 px-3 text-subhead"
       aria-label="角色"
       disabled={disabled}
       value={role}
@@ -103,7 +103,7 @@ export function AccountsPanel({ account }: { account: Account }) {
       <MaterialCard className="grid gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-body font-semibold">创建账号</h2>
-          <ChromeButton onClick={() => invite.mutate()} disabled={invite.isPending}>
+          <ChromeButton variant="glass" onClick={() => invite.mutate()} disabled={invite.isPending}>
             生成贡献者邀请码
           </ChromeButton>
         </div>

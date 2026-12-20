@@ -12,9 +12,9 @@
    规则：组件只用语义 token（text-label / bg-material …），不写裸色值。
    三层材质：
    - 控制层  .chrome-*。浮在滚动内容之上的顶栏、按钮、输入框、分段控件、弹层。
-             半透明填充 + 背景模糊 + 极淡内描边，不用实时折射。
+             由 Creativoma 折射小面积控件，通栏和高频列表采用静态样式。
    - 内容层  .material。承载正文的卡片，半透明、无背景模糊，长列表不糊也不卡。
-   - 壁纸    .wallpaper。固定的彩色光晕，给控制层提供可透出的底色。
+   - 壁纸    .wallpaper。静态曲面与点阵，给控制层提供可透出的底色。
    ========================================================================== */
 
 /* ---------- 1. 调色板：苹果系统色，明暗成对 ---------- */
@@ -24,7 +24,7 @@
   --system-yellow: oklch(86.5% 0.177 90.4);
   --system-green: oklch(73% 0.194 147.4);
   --system-mint: oklch(74.8% 0.13 189);
-  --system-teal: oklch(70% 0.111 212.7);
+  --system-teal: oklch(55% 0.103 191);
   --system-cyan: oklch(70.7% 0.133 233.9);
   --system-blue: oklch(60.3% 0.218 257.4);
   --system-indigo: oklch(52.9% 0.191 278.3);
@@ -40,51 +40,48 @@
   --system-mint: oklch(85.1% 0.114 198);
   --system-teal: oklch(77.1% 0.118 212);
   --system-cyan: oklch(81.7% 0.119 227.7);
-  --system-blue: oklch(62.4% 0.206 255.5);
-  --system-indigo: oklch(55.6% 0.203 278.1);
+  --system-blue: oklch(75% 0.14 248);
+  --system-indigo: oklch(73% 0.147 288);
   --system-purple: oklch(65.6% 0.227 312.4);
   --system-pink: oklch(65.8% 0.232 16);
   --system-brown: oklch(66.5% 0.064 73);
 }
 
-/* ---------- 2. 语义 token：按用途命名，全部满足 WCAG AA（正文 ≥ 4.5:1） ----------
+/* ---------- 2. 语义 token：按用途命名，正文对比度目标 ≥ 4.5:1 ----------
    苹果系统蓝 #007AFF 配白字只有 4.0:1，所以拆成三个：
    --tint 文字与图标、--tint-fill 填充按钮、--system-blue 图表与装饰。
    苹果的次级 / 三级标签灰在白底上只有 4.6:1 和 3.3:1，三级的不达标，
    所以这里整体压深一档：三级文字在白底、材质卡片和页面底色上都不低于 4.5:1。 */
 :root {
-  --background: oklch(96.3% 0.007 286.3);
-  --label: oklch(22.7% 0.004 286.1);
-  --label-secondary: oklch(46% 0.006 286.2);
-  /* 在填充色（--fill / --fill-strong）上只有 4.0:1 和 3.3:1：放在填充色上的文字用 secondary */
-  --label-tertiary: oklch(54% 0.007 286.2);
-  --label-disabled: oklch(83.1% 0.007 286.2);
-  --card: oklch(100% 0 0);
-  --fill: oklch(92.3% 0.007 286.3);
-  --fill-strong: oklch(86.2% 0.007 286.3);
-  --separator: oklch(0% 0 0 / 0.08);
-  --row-hover: oklch(0% 0 0 / 0.045);
-  --row-active: oklch(0% 0 0 / 0.08);
-  --tint: oklch(52.2% 0.177 255.8);
-  --tint-fill: oklch(56.3% 0.193 256.2);
+  --background: #eff5ff;
+  --label: #142846;
+  --label-secondary: #344e70;
+  --label-tertiary: #4b6080;
+  --label-disabled: #79899d;
+  --card: #f8fbff;
+  --fill: #e6eefb;
+  --fill-strong: #d4e1f6;
+  --separator: rgb(44 75 122 / 12%);
+  --row-hover: rgb(59 113 203 / 7%);
+  --row-active: rgb(59 113 203 / 13%);
+  --tint: #1455b4;
+  --tint-fill: #185ecb;
   --tint-foreground: oklch(100% 0 0);
   --success: oklch(52.5% 0.14 147.9);
   --danger: oklch(55.3% 0.225 27.3);
   /* 语义色的不透明填充变体：配白色文字，明暗两个模式通用。 */
   --danger-fill: oklch(55.3% 0.225 27.3);
   --warning: oklch(55.2% 0.192 35.3);
-  --border: oklch(0% 0 0 / 0.08);
-  --input: oklch(0% 0 0 / 0.12);
+  --border: rgb(52 82 130 / 13%);
+  --input: rgb(55 87 148 / 23%);
   --ring: var(--tint);
 
-  /* 内容层材质 */
-  --material-fill: oklch(100% 0 0 / 0.74);
-  --material-fill-raised: oklch(100% 0 0 / 0.92);
-  --material-hairline: oklch(0% 0 0 / 0.05);
-  --material-rim: oklch(100% 0 0 / 0.9);
-  --material-inset: oklch(0% 0 0 / 0.035);
+  --material-fill: rgb(251 253 255 / 81%);
+  --material-fill-raised: rgb(252 253 255 / 96%);
+  --material-hairline: rgb(57 90 150 / 13%);
+  --material-rim: rgb(255 255 255 / 92%);
+  --material-inset: rgb(63 110 182 / 6%);
 
-  /* 共享弹幕组件的配色：跟随本系统的文字层级 */
   --danmaku-text-light: var(--label);
   --danmaku-entry-text-light: var(--label-secondary);
   --danmaku-muted-light: var(--label-tertiary);
@@ -95,19 +92,18 @@
   --danmaku-menu-hover-light: var(--row-hover);
 }
 .dark {
-  --background: oklch(22% 0.008 285.7);
-  --label: oklch(96.3% 0.007 286.3);
-  --label-secondary: oklch(75.2% 0.006 286.3);
-  --label-tertiary: oklch(68.1% 0.007 286.2);
-  /* 禁用态不要求正文对比度，但压在深色玻璃栏上要比 40% 再亮一点才看得见「这里有个按钮」 */
-  --label-disabled: oklch(55% 0.004 286.3);
-  --card: oklch(29.4% 0.004 286.2);
-  --fill: oklch(34.9% 0.003 286.2);
-  --fill-strong: oklch(40.2% 0.003 286.3);
-  --separator: oklch(100% 0 0 / 0.1);
-  --row-hover: oklch(100% 0 0 / 0.06);
-  --row-active: oklch(100% 0 0 / 0.1);
-  --tint: oklch(70% 0.16 251.8);
+  --background: #0b142d;
+  --label: #f1f6ff;
+  --label-secondary: #d1e0fa;
+  --label-tertiary: #b1c6e8;
+  --label-disabled: #8596ae;
+  --card: #15233e;
+  --fill: #253959;
+  --fill-strong: #31486b;
+  --separator: rgb(185 214 255 / 14%);
+  --row-hover: rgb(161 205 255 / 10%);
+  --row-active: rgb(161 205 255 / 16%);
+  --tint: #92ccff;
   /* 深色下的语义色要更亮：在页面底色、卡片、较亮的玻璃上都不低于 4.5:1。 */
   --success: oklch(75.6% 0.208 147);
   --danger: oklch(73.5% 0.15 27);
@@ -115,11 +111,11 @@
   --border: oklch(100% 0 0 / 0.1);
   --input: oklch(100% 0 0 / 0.16);
 
-  --material-fill: oklch(29.4% 0.004 286.2 / 0.66);
-  --material-fill-raised: oklch(31% 0.006 286.2 / 0.9);
-  --material-hairline: oklch(100% 0 0 / 0.08);
-  --material-rim: oklch(100% 0 0 / 0.08);
-  --material-inset: oklch(0% 0 0 / 0.22);
+  --material-fill: rgb(13 28 57 / 84%);
+  --material-fill-raised: rgb(22 37 65 / 97%);
+  --material-hairline: rgb(189 215 255 / 12%);
+  --material-rim: rgb(211 235 255 / 15%);
+  --material-inset: rgb(3 14 34 / 23%);
 
   --danmaku-menu-bg-dark: oklch(26% 0.012 286 / 0.96);
   --danmaku-menu-border-dark: var(--border);
@@ -142,58 +138,136 @@
   font-size: 0.88em;
 }
 
-/* ---------- 2b. 控制层：顶栏、按钮、输入框、分段控件 ----------
-   控制层只有两种材质：玻璃栏和栏内的实心药丸。不做实时折射——那需要一张烘焙的背景位移图，
-   在深色下极容易变成一圈发亮的白边，屏上有七八个玻璃面时还会拖慢滚动。
-   这里用「半透明填充 + 背景模糊 + 极淡内描边」达到同样的层次，一层 CSS 就够，没有运行时开销。
-   浅色下亮边是必要的层次；深色下把内描边压到 4%，避免反光。 */
+/* ---------- 2b. 控件。折射层与宿主共用圆角，保持原生事件及焦点。 ---------- */
 :root {
-  --chrome-fill: oklch(100% 0 0 / 0.62);
-  --chrome-fill-pressed: oklch(100% 0 0 / 0.88);
-  --chrome-edge: oklch(100% 0 0 / 0.7);
-  --chrome-hairline: oklch(0% 0 0 / 0.07);
-  --chrome-blur: 14px;
-  --chrome-shadow: 0 1px 2px oklch(40% 0.04 260 / 0.05);
+  --glass-tint: rgb(255 255 255 / 31%);
+  --glass-overlay: rgb(249 252 255 / 88%);
+  --glass-edge: rgb(255 255 255 / 78%);
+  --glass-shade: rgb(32 62 117 / 16%);
+  --glass-thumb: rgb(255 255 255 / 78%);
+  --glass-shadow:
+    inset 0 1px 1px var(--glass-edge),
+    inset 0 0 0 1px var(--glass-edge),
+    0 2px 3px var(--glass-shade),
+    0 9px 19px -7px var(--glass-shade);
+  --bar-fill: rgb(244 249 255 / 57%);
 }
 .dark {
-  --chrome-fill: oklch(24% 0.006 286 / 0.52);
-  --chrome-fill-pressed: oklch(32% 0.008 286 / 0.62);
-  --chrome-edge: oklch(100% 0 0 / 0.04);
-  --chrome-hairline: oklch(100% 0 0 / 0.04);
-  --chrome-shadow: 0 1px 2px oklch(0% 0 0 / 0.3);
+  --glass-tint: rgb(9 21 47 / 26%);
+  --glass-overlay: rgb(15 30 60 / 88%);
+  --glass-edge: rgb(212 236 255 / 30%);
+  --glass-shade: rgb(0 8 32 / 39%);
+  --glass-thumb: rgb(194 221 255 / 22%);
+  --bar-fill: rgb(10 22 47 / 65%);
 }
 
-/* 玻璃面：栏、卡片。::before 负责填充和模糊，内容在它之上。 */
-.chrome-surface {
-  position: relative;
-  isolation: isolate;
-  box-shadow:
-    inset 0 0 0 0.5px var(--chrome-edge),
-    var(--chrome-shadow);
-}
-.chrome-surface::before {
-  content: "";
-  position: absolute;
+.glass-layer {
   inset: 0;
   z-index: -1;
+  pointer-events: none;
   border-radius: inherit;
-  background-color: var(--chrome-fill);
-  -webkit-backdrop-filter: blur(var(--chrome-blur)) saturate(1.6);
-  backdrop-filter: blur(var(--chrome-blur)) saturate(1.6);
-  transition: background-color var(--duration-state) var(--ease-out-quart);
+  user-select: none;
 }
-/* 顶栏固定在内容之上，糊化要更重一点，滚过的文字才不会透出来 */
-.chrome-surface--bar {
-  /* 信息站里顶栏要一直停在密集内容之上，糊化比控件重一点，但比原来克制 */
-  --chrome-blur: 18px;
+.glass-fallback {
+  position: absolute;
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
-@media (prefers-reduced-transparency: reduce) {
-  :root {
-    --chrome-fill: oklch(100% 0 0 / 0.94);
+.chrome-input,
+.chrome-button--glass,
+.chrome-segmented,
+.chrome-nav,
+.account-nav {
+  position: relative;
+  isolation: isolate;
+  box-shadow: var(--glass-shadow);
+}
+.chrome-surface,
+.login-sheet {
+  --glass-tint: var(--glass-overlay);
+  isolation: isolate;
+  box-shadow: var(--glass-shadow), var(--shadow-popover);
+}
+.login-sheet {
+  --glass-tint: color-mix(in srgb, var(--card) 65%, transparent);
+}
+.site-bar {
+  background: var(--bar-fill);
+  border-bottom: 1px solid var(--material-hairline);
+  box-shadow: inset 0 -1px var(--material-rim);
+  -webkit-backdrop-filter: blur(17px) saturate(1.2);
+  backdrop-filter: blur(17px) saturate(1.2);
+}
+.site-bar__controls {
+  grid-column: 1 / -1;
+}
+@media (min-width: 52rem) {
+  .site-bar__inner:has(.site-bar__controls) {
+    grid-template-columns: 1fr auto 1fr;
   }
-  .dark {
-    --chrome-fill: oklch(24% 0.006 286 / 0.94);
+  .site-bar__controls {
+    grid-column: 2;
+    grid-row: 1;
   }
+}
+
+.chrome-nav,
+.account-nav {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+}
+.chrome-nav {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  white-space: nowrap;
+}
+.account-nav {
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+  border-radius: 24px;
+  padding: 4px;
+}
+.chrome-nav > button,
+.account-nav > button {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: var(--label-secondary);
+  font-size: var(--text-footnote);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--duration-state), color var(--duration-state);
+}
+.account-nav > button {
+  min-height: 38px;
+  font-size: var(--text-subhead);
+  flex: auto;
+}
+.chrome-nav > button:hover,
+.account-nav > button:hover {
+  color: var(--label);
+  background: var(--row-hover);
+}
+.chrome-nav__thumb,
+.chrome-nav > button[aria-pressed="true"],
+.account-nav > button[aria-pressed="true"],
+.chrome-segmented__thumb {
+  background-color: var(--glass-thumb);
+  color: var(--label);
+  font-weight: 600;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 1px var(--glass-edge), 0 1px 4px var(--glass-shade);
+}
+.chrome-nav__thumb {
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  transition: transform var(--duration-enter) var(--ease-out-quart);
+  pointer-events: none;
 }
 
 /* 栏内的控件：实心药丸。高度 36 / 44 / 52，md 是默认的 44（触控目标）。 */
@@ -207,8 +281,7 @@
   min-width: 44px;
   padding: 0 16px;
   border: 0;
-  /* 全站一套圆角：按钮、输入框、卡片都是 8px 级的小圆角，不用胶囊 */
-  border-radius: var(--radius-md);
+  border-radius: 999px;
   background-color: var(--chrome-pill, transparent);
   color: var(--chrome-button-fg, var(--label));
   font-family: inherit;
@@ -273,8 +346,13 @@
   height: 22px;
 }
 
-/* 有底的药丸（日期、清除这类栏内控件） */
+/* 重复出现在场次和管理行中的按钮只用填色和描边。 */
+.chrome-button--glass[aria-pressed="true"] {
+  color: var(--tint);
+  background: var(--row-active);
+}
 .chrome-button--filled {
+  box-shadow: inset 0 0 0 1px var(--material-hairline);
   --chrome-pill: var(--fill);
 }
 .dark .chrome-button--filled {
@@ -288,6 +366,10 @@
 .chrome-button--primary:not(:disabled):hover {
   background-color: color-mix(in oklab, var(--tint-fill) 88%, var(--label));
 }
+.chrome-button--primary:disabled {
+  color: var(--label-secondary);
+  background: var(--fill-strong);
+}
 /* 栏内的文字项（站名、返回）：平时无底，悬停和按下才浮出一层 */
 .chrome-button--bare {
   --chrome-pill: transparent;
@@ -300,53 +382,27 @@
   background-color: var(--row-active);
 }
 
-/* 搜索输入框：药丸形状，聚焦时描边变成强调色。
-   底色不用中性灰（灰压在彩色壁纸上会显脏，和白色卡片也割裂），
-   改成跟着壁纸走的透明玻璃：浅色是高透白，深色是更透的墨。
-   两者明暗差得很开，一眼就知道现在是哪个模式。 */
+/* 搜索面与触发按钮同尺寸，保证共享布局动画稳定。 */
 .chrome-input {
   display: flex;
   align-items: center;
   gap: 8px;
   height: 44px;
   min-width: 0;
-  padding: 0 10px 0 14px;
-  border-radius: var(--radius-md);
-  /* 比玻璃栏更透：输入框是「框」不是「面」，不该抢内容层的注意力 */
-  background-color: var(--chrome-field, oklch(100% 0 0 / 0.55));
-  box-shadow:
-    inset 0 0 0 0.5px var(--chrome-edge),
-    inset 0 1px 2px oklch(0% 0 0 / 0.03),
-    0 1px 2px oklch(40% 0.04 260 / 0.04);
-  -webkit-backdrop-filter: blur(16px) saturate(1.5);
-  backdrop-filter: blur(16px) saturate(1.5);
-  transition:
-    background-color var(--duration-state) var(--ease-out-quart),
-    box-shadow var(--duration-state) var(--ease-out-quart);
+  padding: 0 10px 0 16px;
+  border-radius: 999px;
+  transition: background-color var(--duration-state), box-shadow var(--duration-state);
 }
-/* 深色下不是「更暗的灰」，而是几乎全透的墨：让壁纸的冷光透进来，
-   和旁边不透明的卡片形成前后层次。 */
-.dark .chrome-input {
-  --chrome-field: oklch(9% 0.012 275 / 0.55);
-  box-shadow:
-    inset 0 0 0 0.5px var(--chrome-edge),
-    inset 0 1px 2px oklch(0% 0 0 / 0.18),
-    0 1px 2px oklch(0% 0 0 / 0.2);
-}
-@media (prefers-reduced-transparency: reduce) {
-  .chrome-input {
-    background-color: var(--card);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+.search-overlay .chrome-input {
+  --glass-tint: var(--glass-overlay);
 }
 .chrome-input:focus-within {
-  box-shadow: inset 0 0 0 1.5px var(--tint);
+  box-shadow: var(--glass-shadow), 0 0 0 2px var(--ring);
 }
-/* 首页这类「一页只有一个搜索框」的场合用大号：60px 高，图标和字号一起放大。
+/* 大号搜索框用于首页和管理面板。
    窄屏退回正文尺寸，否则提示语会被挤出两行。 */
 .chrome-input[data-size="lg"] {
-  height: 60px;
+  height: 54px;
   gap: 12px;
   padding: 0 12px 0 20px;
 }
@@ -425,14 +481,7 @@
   cursor: text;
 }
 .chrome-search-trigger:hover {
-  box-shadow:
-    inset 0 0 0 1px var(--border),
-    inset 0 1px 2px oklch(0% 0 0 / 0.03);
-}
-.dark .chrome-search-trigger:hover {
-  box-shadow:
-    inset 0 0 0 1px var(--border),
-    inset 0 1px 2px oklch(0% 0 0 / 0.18);
+  background-color: var(--row-hover);
 }
 .chrome-search-trigger__placeholder {
   flex: 1;
@@ -480,7 +529,7 @@
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: clamp(6rem, 30svh, 16rem) 0.75rem 0;
+  padding: clamp(1rem, 24dvh, 14rem) 0.75rem 0;
   pointer-events: none;
 }
 .search-overlay__panel {
@@ -499,58 +548,24 @@
 /* 分段控件：一条药丸轨道，选中的那格浮起一块实心滑块。
    滑块用 transform 位移，切换时滑动而不是跳变；减弱动态效果时直接到位。 */
 .chrome-segmented {
-  position: relative;
+  --track-padding: 4px;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  padding: 4px;
-  border-radius: var(--radius-md);
-  /* 和搜索框同一套玻璃底色：浅色高透白、深色透墨，不用中性灰 */
-  background-color: var(--chrome-field, oklch(100% 0 0 / 0.55));
-  box-shadow: inset 0 0 0 0.5px var(--chrome-edge);
-  -webkit-backdrop-filter: blur(16px) saturate(1.5);
-  backdrop-filter: blur(16px) saturate(1.5);
-}
-.dark .chrome-segmented {
-  --chrome-field: oklch(9% 0.012 275 / 0.55);
-}
-@media (prefers-reduced-transparency: reduce) {
-  .chrome-segmented {
-    background-color: var(--card);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+  padding: var(--track-padding);
+  border-radius: 999px;
+  max-width: 100%;
 }
 .chrome-segmented[data-size="sm"] {
-  padding: 3px;
+  --track-padding: 3px;
 }
 .chrome-segmented__thumb {
   position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 4px;
-  z-index: 0;
-  width: calc((100% - 8px) / var(--segmented-count));
-  border-radius: var(--radius-sm);
-  background-color: var(--card);
-  /* 轨道本身是高透白，滑块也是白：靠阴影和一圈发丝边把选中态撑出来 */
-  box-shadow:
-    0 1px 3px oklch(0% 0 0 / 0.16),
-    0 0 0 0.5px oklch(0% 0 0 / 0.06);
+  inset: var(--track-padding) auto var(--track-padding) var(--track-padding);
+  width: calc((100% - 2 * var(--track-padding)) / var(--segmented-count));
   transform: translateX(calc(100% * var(--segmented-index)));
   transition: transform var(--duration-enter) var(--ease-out-quart);
   pointer-events: none;
-}
-.dark .chrome-segmented__thumb {
-  background-color: oklch(100% 0 0 / 0.14);
-  box-shadow:
-    0 1px 3px oklch(0% 0 0 / 0.4),
-    0 0 0 0.5px oklch(100% 0 0 / 0.06);
-}
-@media (prefers-reduced-motion: reduce) {
-  .chrome-segmented__thumb {
-    transition: none;
-  }
 }
 .chrome-segmented__item {
   position: relative;
@@ -563,7 +578,7 @@
   min-width: 0;
   padding: 0 16px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: none;
   color: var(--label-secondary);
   font: inherit;
@@ -578,7 +593,7 @@
   padding: 0 12px;
   font-size: var(--text-footnote);
 }
-.chrome-segmented__item[aria-selected="true"] {
+.chrome-segmented__item:is([aria-selected="true"], [aria-pressed="true"]) {
   color: var(--label);
   font-weight: 600;
 }
@@ -701,8 +716,8 @@
   --color-system-purple: var(--system-purple);
   --color-system-pink: var(--system-pink);
   --color-system-brown: var(--system-brown);
-  --color-chart-1: var(--system-blue);
-  --color-chart-2: var(--system-teal);
+  --color-chart-1: var(--system-teal);
+  --color-chart-2: var(--system-blue);
   --color-chart-3: var(--system-indigo);
   --color-chart-4: var(--system-pink);
   --color-chart-5: var(--system-orange);
@@ -778,19 +793,20 @@
 
 /* ---------- 5. 内容层材质 ---------- */
 @layer components {
-  /* 磨砂材质：内容层。半透明、无背景模糊，正文在它上面始终清晰。 */
-  /* 卡片：实底 + 一条细描边。不做半透明磨砂——密集内容里
-     半透明会让相邻卡片的边界糊在一起，读起来累。 */
-  .material {
-    background-color: var(--card);
-    box-shadow: inset 0 0 0 1px var(--border);
-  }
-
+  /* 大面积内容只合成静态底色，长列表不创建逐行滤镜。 */
+  .material,
   .material-raised {
-    background-color: var(--card);
-    box-shadow:
-      inset 0 0 0 1px var(--border),
-      var(--shadow-float);
+    background: linear-gradient(140deg, var(--material-rim), transparent 44%) top / 100% 1px no-repeat,
+      var(--material-fill);
+    box-shadow: inset 0 0 0 1px var(--material-hairline), var(--shadow-card);
+  }
+  .material-raised {
+    background: var(--material-fill-raised);
+    box-shadow: inset 0 0 0 1px var(--material-hairline), var(--shadow-float);
+  }
+  .catalog-shell {
+    background: color-mix(in srgb, var(--material-fill) 60%, transparent);
+    box-shadow: inset 0 0 0 1px var(--material-hairline);
   }
 
   /* 材质内部的凹槽：时间线列表、输入区、代码块 */
@@ -798,9 +814,6 @@
     background-color: var(--material-inset);
     box-shadow: inset 0 0 0 1px var(--material-hairline);
   }
-
-  /* 用户要求降低透明度时，内容层改成不透明（玻璃组件库自己对这一项也有处理） */
-
 
   .ui-label {
     font-weight: 500;
@@ -816,26 +829,157 @@
   }
 }
 
-/* ---------- 6. 背景：纯色 + 点阵网格 ----------
-   信息站的背景不该抢注意力：一层极淡的底色，加一层 24px 间距的点阵，
-   让大块留白有质感但不干扰读数。深色下点阵压得更暗。
-   不再有彩色光晕——那是「产品官网」的做法，和「密集信息」冲突。 */
+/* ---------- 6. 冰雾 / 夜航 ---------- */
 :root {
-  --background: oklch(97.4% 0.002 286);
-  --dot: oklch(0% 0 0 / 0.07);
+  --wall-sky: #f6fcff;
+  --wall-aqua: #cef0f7;
+  --wall-blue: #a5cbf5;
+  --wall-indigo: #9faeee;
+  --wall-lilac: #ded9fd;
+  --wall-light: #ffffff;
+  --wall-opacity: 0.78;
+  --dot: rgb(70 112 175 / 12%);
 }
 .dark {
-  --background: oklch(17.8% 0.004 286);
-  --dot: oklch(100% 0 0 / 0.055);
+  --wall-sky: #4c7994;
+  --wall-aqua: #2694a2;
+  --wall-blue: #3047a4;
+  --wall-indigo: #101c45;
+  --wall-lilac: #886add;
+  --wall-light: #74d9ff;
+  --wall-opacity: 0.48;
+  --dot: rgb(188 221 255 / 7%);
 }
 
 .wallpaper {
   position: fixed;
   inset: 0;
-  z-index: -1;
   pointer-events: none;
-  background-color: var(--background);
-  background-image: radial-gradient(var(--dot) 1px, transparent 1.1px);
-  background-size: 24px 24px;
-  background-position: -1px -1px;
+  overflow: hidden;
+  background: var(--background);
+}
+.wallpaper svg {
+  position: absolute;
+  width: max(115%, 120svh);
+  height: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  opacity: var(--wall-opacity);
+}
+.wallpaper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(var(--dot) 0.9px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(transparent 15%, color-mix(in srgb, var(--background) 50%, transparent));
+}
+
+/* ---------- 7. 管理表单、弹层和窄屏 ---------- */
+[data-slot="input"],
+.chrome-select {
+  min-height: 42px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-xl);
+  padding-inline: 14px;
+  color: var(--label);
+  background-color: color-mix(in srgb, var(--card) 70%, transparent);
+  box-shadow: inset 0 1px 2px var(--material-hairline);
+}
+.chrome-select {
+  cursor: pointer;
+}
+[data-slot="dialog-content"] {
+  background-color: var(--material-fill-raised);
+  box-shadow: var(--glass-shadow), var(--shadow-popover);
+  border-radius: var(--radius-3xl);
+}
+
+@media (max-width: 40rem) {
+  .site-bar .chrome-button--bare {
+    padding-inline: 4px;
+    gap: 5px;
+  }
+  .chrome-nav > button {
+    padding-inline: 8px;
+  }
+  .account-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+  .account-nav:has(> button:nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .account-nav > button {
+    font-size: var(--text-footnote);
+    padding-inline: 4px;
+  }
+  .chrome-segmented.range-control {
+    width: 100%;
+  }
+  .chrome-segmented.range-control .chrome-segmented__item,
+  .site-bar__controls .chrome-segmented__item {
+    padding-inline: 2px;
+    font-size: var(--text-caption);
+  }
+  .site-bar__controls .chrome-segmented__item {
+    white-space: normal;
+    line-height: 1.2;
+  }
+  [data-slot="input"],
+  .chrome-select {
+    font-size: 1rem;
+  }
+}
+@media (max-width: 23rem) {
+  .site-bar__inner:has(.chrome-nav) {
+    grid-template-columns: auto 1fr auto;
+  }
+  .chrome-nav > button {
+    padding-inline: 4px;
+    font-size: var(--text-caption);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chrome-nav__thumb,
+  .chrome-segmented__thumb,
+  .chrome-button,
+  .chrome-input,
+  .search-overlay {
+    transition: none;
+  }
+  .chrome-button:not(:disabled):active {
+    scale: 1;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .wallpaper,
+  .glass-layer {
+    display: none;
+  }
+  .site-bar,
+  .chrome-surface,
+  .chrome-input,
+  .chrome-button--glass,
+  .chrome-segmented,
+  .chrome-nav,
+  .account-nav,
+  .login-sheet,
+  .material,
+  .catalog-shell,
+  [data-slot="dialog-content"],
+  [data-slot="input"],
+  .chrome-select {
+    background: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .chrome-segmented__thumb,
+  .chrome-nav__thumb,
+  .account-nav button[aria-pressed="true"],
+  .chrome-nav button[aria-pressed="true"] {
+    background: var(--fill-strong);
+    outline: 1px solid var(--tint);
+  }
 }

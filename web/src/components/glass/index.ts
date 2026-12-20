@@ -16,6 +16,7 @@
  *
  * 这一层由外壳维护；页面缺什么就在页面内用 token 写局部实现，不要改这里的文件。
  */
+export { GlassLayer } from "./glass-layer"
 export { TopBar } from "./top-bar"
 export { BackButton } from "./back-button"
 export { SiteNav, type SiteNavItem } from "./site-nav"

@@ -9,6 +9,8 @@ export function ThemeToggle({ className }: { className?: string }) {
 
   return (
     <ChromeButton
+      variant="glass"
+      size="sm"
       icon={toDark ? <Moon /> : <Sun />}
       aria-label={toDark ? "切换到深色模式" : "切换到浅色模式"}
       title={toDark ? "切换到深色模式" : "切换到浅色模式"}

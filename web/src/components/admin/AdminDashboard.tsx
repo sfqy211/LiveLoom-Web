@@ -1,4 +1,12 @@
-import { ChromeButton, ChromeLink, MaterialCard, PageContainer, StateView, TopBar } from "@/components/glass"
+import {
+  ChromeButton,
+  ChromeLink,
+  GlassLayer,
+  MaterialCard,
+  PageContainer,
+  StateView,
+  TopBar,
+} from "@/components/glass"
 import {
   useAdminSessionList,
   useRestoreSession,
@@ -64,36 +72,32 @@ export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDash
         }
         nav={
           canManage ? (
-            <nav aria-label="管理导航" className="flex items-center gap-0.5">
-              <ChromeButton
-                variant="bare"
-                aria-pressed={showingDirectory}
-                onClick={() => selectArchive()}
-                className={cn(
-                  "!px-2 !text-footnote sm:!px-3",
-                  showingDirectory && "!bg-row-active font-semibold",
-                )}
-              >
+            <nav aria-label="管理导航" className="chrome-nav">
+              <GlassLayer />
+              <button type="button" aria-pressed={showingDirectory} onClick={() => selectArchive()}>
                 选择主播
-              </ChromeButton>
-              <ChromeButton
-                variant="bare"
+              </button>
+              <button
+                type="button"
                 aria-pressed={panel === "archive" && scope === "all"}
                 onClick={() => selectArchive("all")}
-                className={cn(
-                  "!px-2 !text-footnote sm:!px-3",
-                  panel === "archive" && scope === "all" && "!bg-row-active font-semibold",
-                )}
               >
                 全部场次
-              </ChromeButton>
+              </button>
             </nav>
           ) : (
             <span className="text-subhead font-semibold">贡献中心</span>
           )
         }
         controls={
-          <ChromeButton icon={<LogOut />} aria-label="退出登录" onClick={onLogout} className="!px-2">
+          <ChromeButton
+            variant="glass"
+            size="sm"
+            icon={<LogOut />}
+            aria-label="退出登录"
+            onClick={onLogout}
+            className="!px-2"
+          >
             <span className="hidden sm:inline">退出</span>
           </ChromeButton>
         }
@@ -112,7 +116,8 @@ export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDash
             </div>
           )}
         </div>
-        <nav aria-label="账号导航" className="mb-4 flex flex-wrap gap-1 border-b border-separator">
+        <nav aria-label="账号导航" className="account-nav mb-4">
+          <GlassLayer />
           {tabs
             .filter((tab) => tab.visible)
             .map((tab) => (
@@ -120,12 +125,6 @@ export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDash
                 type="button"
                 key={tab.id}
                 aria-pressed={panel === tab.id}
-                className={cn(
-                  "min-h-11 border-b-2 px-2 text-subhead sm:px-3",
-                  panel === tab.id
-                    ? "border-tint font-semibold text-tint"
-                    : "border-transparent text-label-secondary hover:text-label",
-                )}
                 onClick={() => (tab.id === "archive" && uid ? selectArchive() : setPanel(tab.id))}
               >
                 {tab.label}

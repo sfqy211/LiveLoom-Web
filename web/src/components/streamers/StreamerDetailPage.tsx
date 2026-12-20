@@ -73,7 +73,7 @@ function ProfileHeader({
             <h1 className="break-all text-title-2 text-label sm:text-large-title">
               {streamer.streamer_name.trim() || `UID ${streamer.streamer_uid}`}
             </h1>
-            <ChromeButton size="sm" aria-pressed={saved} title="收藏只保存在此浏览器"
+            <ChromeButton variant="glass" size="sm" aria-pressed={saved} title="收藏只保存在此浏览器"
               icon={<Star className={saved ? "fill-current text-tint" : undefined} />}
               onClick={() => setSaveError(!toggleFavorite(streamer.streamer_uid))}>
               {saved ? "已收藏" : "收藏"}
@@ -213,7 +213,7 @@ export function StreamerDetailPage({
           {/* 窄屏没有点阵，用一句话交代活跃度，避免这段信息整块消失。
               这里只数窗口内的场次（activity 的合计），不拿累计场次冒充。 */}
           <p className="text-footnote text-label-secondary lg:hidden">
-            移动端不画点阵。按时间段在下面筛：{describeActivity(profile.data.activity, profile.data.days)}
+            {describeActivity(profile.data.activity, profile.data.days)}
           </p>
         </MaterialCard>
 

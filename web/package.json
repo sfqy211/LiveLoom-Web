@@ -12,6 +12,7 @@
     "lint": "eslint ."
   },
   "dependencies": {
+    "@creativoma/liquid-glass": "1.6.0",
     "@danmaku-kit/ui": "^0.1.0",
     "@fontsource-variable/onest": "^5.3.2",
     "@tailwindcss/vite": "^4.3.5",

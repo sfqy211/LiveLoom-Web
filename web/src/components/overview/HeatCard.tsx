@@ -1,4 +1,4 @@
-import { MaterialCard } from "@/components/glass"
+import { MaterialCard, SegmentedControl } from "@/components/glass"
 import { Skeleton } from "@/components/ui/skeleton"
 import { OVERVIEW_RANGES, type ApiError, type Overview, type OverviewRange } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -18,7 +18,7 @@ const OverviewChart = lazy(() => import("./OverviewChart"))
  * 搜索、四格统计和卡片内边距，剩下的都给图。矮屏有下限，不会压成一条缝。
  */
 const CHART_FRAME =
-  "h-[clamp(14rem,calc(100svh-24rem),34rem)] w-full"
+  "h-[clamp(14rem,calc(100svh-32rem),28rem)] w-full lg:h-[clamp(14rem,calc(100svh-26.5rem),34rem)]"
 
 export interface HeatCardProps {
   overview: Overview | undefined
@@ -38,38 +38,7 @@ const RANGE_LABELS: Record<OverviewRange, string> = {
   "30d": "近30天",
 }
 
-/** 右上角的跨度切换。一排文字按钮，选中的那条用强调色。 */
-function RangeSwitch({
-  range,
-  onChange,
-}: {
-  range: OverviewRange
-  onChange: (range: OverviewRange) => void
-}) {
-  return (
-    <div role="group" aria-label="选择曲线跨度" className="flex items-center gap-1">
-      {OVERVIEW_RANGES.map((option) => {
-        const active = option === range
-        return (
-          <button
-            key={option}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onChange(option)}
-            className={cn(
-              "rounded-md px-2 py-1 text-footnote transition-colors",
-              active
-                ? "bg-fill font-semibold text-label"
-                : "text-label-secondary hover:bg-row-hover hover:text-label",
-            )}
-          >
-            {RANGE_LABELS[option]}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
+const rangeOptions = OVERVIEW_RANGES.map((value) => ({ value, label: RANGE_LABELS[value] }))
 
 function ChartSkeleton() {
   return (
@@ -155,7 +124,14 @@ export function HeatCard({
         <h2 id={headingId} className="text-subhead font-semibold text-label">
           采集热度
         </h2>
-        <RangeSwitch range={range} onChange={onRangeChange} />
+        <SegmentedControl
+          aria-label="选择曲线跨度"
+          mode="buttons"
+          size="sm"
+          options={rangeOptions}
+          value={range}
+          onChange={onRangeChange}
+        />
       </div>
       <div className="mt-2 flex flex-1 flex-col">{body}</div>
     </MaterialCard>

@@ -5,6 +5,7 @@ import { Popover as PopoverPrimitive } from "radix-ui"
 import { zhCN } from "date-fns/locale"
 import { Calendar } from "@/components/ui/calendar"
 import { formatDayLabel, fromDateInput, toDateInput } from "@/lib/format"
+import { GlassLayer } from "./glass-layer"
 import { ChromeButton } from "./chrome-button"
 
 export interface DatePickerProps {
@@ -18,13 +19,11 @@ function shiftDay(day: string, offset: number): string | undefined {
   const date = fromDateInput(day)
   if (!date) return undefined
   // 用本地日历字段做加减，不经过时间戳，不受夏令时影响。
-  return toDateInput(
-    new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset),
-  )
+  return toDateInput(new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset))
 }
 
 const quickButton =
-  "inline-flex min-h-11 items-center rounded-full px-3 text-subhead font-medium text-tint " +
+  "inline-flex min-h-11 items-center rounded-full px-2 sm:px-3 text-subhead font-medium text-tint " +
   "transition-colors hover:bg-row-hover active:bg-row-active disabled:text-label-disabled " +
   "disabled:hover:bg-transparent"
 
@@ -62,7 +61,8 @@ export function DatePicker({ value, onChange, className }: DatePickerProps) {
     >
       <PopoverPrimitive.Trigger asChild>
         <ChromeButton
-          variant={selected ? "filled" : "plain"}
+          variant="glass"
+          aria-pressed={Boolean(selected)}
           icon={<CalendarDays />}
           aria-label={selected ? `按日期筛选，当前选中 ${formatDayLabel(value ?? "")}` : "按日期筛选"}
           className={className}
@@ -78,43 +78,40 @@ export function DatePicker({ value, onChange, className }: DatePickerProps) {
           collisionPadding={12}
           aria-label="选择日期"
         >
-          <div className="chrome-surface chrome-surface--bar flex w-auto flex-col gap-1 rounded-[26px] p-2.5">
-            <div className="flex items-center gap-1 px-1 pt-0.5">
-              <span className="mr-auto pl-2 text-footnote text-label-secondary">
-                日期按北京时间
-              </span>
-              <button type="button" className={quickButton} onClick={() => pick(today)}>
-                今天
-              </button>
-              <button
-                type="button"
-                className={quickButton}
-                onClick={() => pick(yesterday)}
-              >
-                昨天
-              </button>
-              <button
-                type="button"
-                className={quickButton}
-                disabled={!selected}
-                onClick={() => pick(undefined)}
-              >
-                清除
-              </button>
+          <div className="chrome-surface relative z-50 w-auto max-w-[calc(100vw-24px)] rounded-3xl">
+            <GlassLayer frosted />
+            <div className="flex max-h-[var(--radix-popover-content-available-height)] flex-col gap-1 overflow-auto p-2.5">
+              <div className="flex items-center gap-1 px-1 pt-0.5">
+                <span className="mr-auto pl-2 text-footnote text-label-secondary">日期按北京时间</span>
+                <button type="button" className={quickButton} onClick={() => pick(today)}>
+                  今天
+                </button>
+                <button type="button" className={quickButton} onClick={() => pick(yesterday)}>
+                  昨天
+                </button>
+                <button
+                  type="button"
+                  className={quickButton}
+                  disabled={!selected}
+                  onClick={() => pick(undefined)}
+                >
+                  清除
+                </button>
+              </div>
+              <Calendar
+                mode="single"
+                month={month}
+                onMonthChange={setMonth}
+                selected={selected}
+                onSelect={(date) => pick(date ? toDateInput(date) : undefined)}
+                disabled={todayDate ? { after: todayDate } : undefined}
+                endMonth={todayDate}
+                today={todayDate}
+                locale={zhCN}
+                autoFocus
+                className="bg-transparent p-2 [--cell-size:min(2.75rem,10.8vw)]"
+              />
             </div>
-            <Calendar
-              mode="single"
-              month={month}
-              onMonthChange={setMonth}
-              selected={selected}
-              onSelect={(date) => pick(date ? toDateInput(date) : undefined)}
-              disabled={todayDate ? { after: todayDate } : undefined}
-              endMonth={todayDate}
-              today={todayDate}
-              locale={zhCN}
-              autoFocus
-              className="bg-transparent p-2 [--cell-size:--spacing(11)]"
-            />
           </div>
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>

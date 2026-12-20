@@ -1,11 +1,12 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react"
+import { GlassLayer } from "./glass-layer"
 import { cn } from "@/lib/utils"
 
 export type ChromeSize = "sm" | "md" | "lg"
-export type ChromeButtonVariant = "plain" | "filled" | "primary" | "bare"
+export type ChromeButtonVariant = "plain" | "filled" | "primary" | "bare" | "glass"
 
 export interface ChromeButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** 有底（栏内控件）、主操作、无底（栏内文字项），或什么都不加。 */
+  /** glass 用于独立操作。重复出现的列表按钮用 plain 或 filled。 */
   variant?: ChromeButtonVariant
   size?: ChromeSize
   /** 前置图标。只有图标时按钮变成正圆，可访问名称必须另外给。 */
@@ -15,6 +16,7 @@ export interface ChromeButtonProps extends ButtonHTMLAttributes<HTMLButtonElemen
 
 const VARIANT_CLASS: Record<ChromeButtonVariant, string> = {
   plain: "",
+  glass: "chrome-button--glass",
   filled: "chrome-button--filled",
   primary: "chrome-button--primary",
   bare: "chrome-button--bare",
@@ -43,6 +45,7 @@ export function ChromeButton({
       className={cn("chrome-button", VARIANT_CLASS[variant], className)}
       {...rest}
     >
+      {variant === "glass" && <GlassLayer />}
       {icon != null && <span className="chrome-button__icon">{icon}</span>}
       {!iconOnly && children != null && <span>{children}</span>}
     </button>

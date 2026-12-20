@@ -86,7 +86,7 @@ export function StreamerTile({ streamer }: StreamerTileProps) {
         params={{ uid: streamer.streamer_uid }}
         title={name}
         className={cn(
-          "flex h-full flex-col rounded-lg border bg-card transition-colors",
+          "material flex h-full flex-col rounded-xl border transition-colors",
           "hover:border-tint/45",
           streamer.live ? "border-success/40" : "border-border",
         )}
@@ -125,7 +125,7 @@ export function StreamerTile({ streamer }: StreamerTileProps) {
           </div>
         </div>
 
-        <dl className="grid grid-cols-3 gap-1 border-t border-border px-2 py-1.5">
+        <dl className="grid grid-cols-[0.72fr_1.26fr_1fr] gap-1 border-t border-border px-2 py-1.5">
           <div className="min-w-0">
             <dt className="text-[10px] text-label-tertiary">场次</dt>
             <dd className="truncate text-footnote font-semibold tabular-nums text-label">

@@ -20,39 +20,33 @@ export interface TopBarProps {
   className?: string
 }
 
-/**
- * 通栏顶栏：贴在视口顶端、通幅铺开，底部一条细分割线。
- *
- * 不用浮动的玻璃药丸——那种形态把内容区往中间挤，左右留出大片空白；
- * 信息站要的是「屏幕有多宽就用多宽」。这里只有一层薄底（半透明 + 轻模糊），
- * 让下面滚动的内容不刺眼，同时不抢内容的宽度。
- */
+/** 通栏以轻磨砂遮住滚过的正文，窄屏下将场次分类移到第二行。 */
 export function TopBar({ leading, nav, controls, status = false, className }: TopBarProps) {
   return (
-    <header
-      className={cn(
-        // 更透：底 60% + 轻模糊，滚动时下面的内容隐约可见
-        "sticky top-0 z-40 border-b border-separator bg-background/60 backdrop-blur-sm",
-        className,
-      )}
-    >
-      <div className="mx-auto grid min-h-14 w-full max-w-[1600px] grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 py-1.5 sm:px-5">
+    <header className={cn("site-bar sticky top-0 z-40", className)}>
+      <div
+        className={cn(
+          "site-bar__inner mx-auto grid min-h-14 w-full max-w-[1600px] items-center gap-2 px-3 py-2 sm:px-5",
+          nav ? "grid-cols-[1fr_auto_1fr]" : "grid-cols-[1fr_auto]",
+        )}
+      >
         {/* 左：站名 */}
         <div className="flex min-w-0 items-center gap-2">
           {leading ?? (
-            <ChromeLink href="/" variant="bare" icon={<BrandMark className="size-5" />}>
-              <span className="text-subhead font-semibold">万象台</span>
+            <ChromeLink href="/" variant="bare" icon={<BrandMark className="size-6 text-tint" />}>
+              <span className="text-body font-semibold">万象台</span>
             </ChromeLink>
           )}
         </div>
-        {/* 中：导航居中 */}
-        <div className="flex min-w-0 justify-center">{nav}</div>
-        {/* 右：节点状态 + 页面控件 + 主题切换 */}
-        <div className="flex min-w-0 items-center justify-end gap-3">
+        {nav && <div className="flex min-w-0 justify-center">{nav}</div>}
+        <div className="flex min-w-0 items-center justify-end gap-1.5 sm:gap-3">
           {status ? <NodeStatus className="hidden sm:flex" /> : null}
-          {controls}
+          {nav && controls}
           <ThemeToggle />
         </div>
+        {!nav && controls && (
+          <div className="site-bar__controls flex min-w-0 items-center justify-center gap-2">{controls}</div>
+        )}
       </div>
     </header>
   )

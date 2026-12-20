@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import { GlassLayer } from "./glass-layer"
 import { cn } from "@/lib/utils"
 
 export interface SegmentedOption<T extends string> {
@@ -9,9 +10,11 @@ export interface SegmentedOption<T extends string> {
 
 export interface SegmentedControlProps<T extends string> {
   options: ReadonlyArray<SegmentedOption<T>>
-  value: T
+  /** 精确日期生效时，时间范围组可以没有选中项。 */
+  value: T | undefined
+  mode?: "tabs" | "buttons"
   onChange: (value: T) => void
-  /** tablist 的可访问名称。 */
+  /** 控件组的可访问名称。 */
   "aria-label": string
   /** md 整体 44px 高，满足触控目标；sm 只有 36px，只用在空间很紧的地方。 */
   size?: "sm" | "md"
@@ -21,8 +24,8 @@ export interface SegmentedControlProps<T extends string> {
 /**
  * 互斥的单选控件（分类切换）。
  *
- * 用 tablist 语义：一组 tab、一个 tabpanel（由页面内容承担）。方向键切换、Home/End 跳首尾，
- * 焦点始终停在选中的那一格上（roving tabindex）。
+ * 分类用 tablist，方向键切换、Home/End 跳首尾，焦点跟随选中项。
+ * 时间范围使用一组独立的按压按钮，保留原生 Tab 顺序。
  * 滑块是单独一层，靠 --segmented-index 位移，切换时滑动而不是跳变。
  */
 export function SegmentedControl<T extends string>({
@@ -30,22 +33,23 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   size = "md",
+  mode = "tabs",
   className,
   "aria-label": ariaLabel,
 }: SegmentedControlProps<T>) {
-  const index = Math.max(
-    0,
-    options.findIndex((option) => option.value === value),
-  )
+  const tabs = mode === "tabs"
+  const match = options.findIndex((option) => option.value === value)
+  const index = tabs ? Math.max(0, match) : match
 
   const select = (next: number) => {
     const option = options[next]
-    if (option && option.value !== value) onChange(option.value)
+    // 范围按钮再次点击当前值也会清除日期、重置页码，并把默认范围写入 URL。
+    if (option && (!tabs || option.value !== value)) onChange(option.value)
   }
 
   return (
     <div
-      role="tablist"
+      role={tabs ? "tablist" : "group"}
       aria-label={ariaLabel}
       data-size={size}
       className={cn("chrome-segmented", className)}
@@ -56,6 +60,7 @@ export function SegmentedControl<T extends string>({
         } as React.CSSProperties
       }
       onKeyDown={(event) => {
+        if (!tabs) return
         const count = options.length
         if (count === 0) return
         let next: number | null = null
@@ -71,14 +76,16 @@ export function SegmentedControl<T extends string>({
         buttons[next]?.focus()
       }}
     >
-      <span className="chrome-segmented__thumb" aria-hidden="true" />
+      <GlassLayer />
+      {index >= 0 && <span className="chrome-segmented__thumb" aria-hidden="true" />}
       {options.map((option, position) => (
         <button
           key={option.value}
           type="button"
-          role="tab"
-          aria-selected={position === index}
-          tabIndex={position === index ? 0 : -1}
+          role={tabs ? "tab" : undefined}
+          aria-selected={tabs ? position === index : undefined}
+          aria-pressed={tabs ? undefined : position === index}
+          tabIndex={tabs ? (position === index ? 0 : -1) : undefined}
           className="chrome-segmented__item"
           onClick={() => select(position)}
         >

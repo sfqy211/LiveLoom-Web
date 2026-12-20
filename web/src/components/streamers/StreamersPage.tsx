@@ -118,7 +118,7 @@ export function StreamersPage({
           actions={
             <div className="flex items-center gap-2">
               {busy && <RefreshingLabel />}
-              <ChromeButton aria-pressed={savedOnly} variant={savedOnly ? "filled" : "plain"}
+              <ChromeButton aria-pressed={savedOnly} variant="glass"
                 onClick={() => setSavedOnly(!savedOnly)}>
                 {savedOnly ? "查看全部" : "只看收藏"}
               </ChromeButton>

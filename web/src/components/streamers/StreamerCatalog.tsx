@@ -89,7 +89,7 @@ export function StreamerCatalog({ streamers, busy = false }: StreamerCatalogProp
 
   return (
     <div
-      className="rounded-lg border border-border bg-card"
+      className="catalog-shell rounded-2xl"
       aria-busy={busy || undefined}
       style={{ contain: "paint" }}
     >

@@ -1,4 +1,4 @@
-import { SearchField } from "@/components/glass"
+import { GlassLayer, SearchField } from "@/components/glass"
 import { useStreamerList, type StreamerSummary } from "@/lib/api"
 import { formatCount } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -271,6 +271,7 @@ export function StreamerSearch({ onOpenStreamer, admin }: StreamerSearchProps): 
           data-size="lg"
           className="chrome-input chrome-search-trigger mx-auto w-full max-w-2xl"
         >
+          <GlassLayer />
           <span className="chrome-input__icon">
             <SearchIcon aria-hidden="true" />
           </span>
@@ -307,7 +308,7 @@ export function StreamerSearch({ onOpenStreamer, admin }: StreamerSearchProps): 
                   duration: reducedMotion ? 0.01 : OVERLAY_DURATION,
                   ease: PANEL_EASE,
                 }}
-                className="rounded-lg shadow-popover"
+                className="rounded-full shadow-popover"
               >
                 <SearchField
                   value={keyword}
@@ -324,9 +325,10 @@ export function StreamerSearch({ onOpenStreamer, admin }: StreamerSearchProps): 
                   initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: reducedMotion ? 0.01 : 0.18, ease: PANEL_EASE }}
-                  className="chrome-surface chrome-surface--bar absolute inset-x-0 top-[calc(100%+8px)] overflow-hidden rounded-lg py-1.5 shadow-popover"
+                  className="chrome-surface absolute inset-x-0 top-[calc(100%+8px)] rounded-2xl"
                 >
-                  {body}
+                  <GlassLayer frosted />
+                  <div className="max-h-[55dvh] overflow-y-auto rounded-2xl py-1.5">{body}</div>
                 </motion.div>
               ) : null}
             </div>

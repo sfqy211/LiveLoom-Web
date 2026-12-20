@@ -1,5 +1,6 @@
 import { Search, X } from "lucide-react"
 import { useRef, useState, type KeyboardEvent } from "react"
+import { GlassLayer } from "./glass-layer"
 import { cn } from "@/lib/utils"
 
 export interface SearchFieldProps {
@@ -91,6 +92,7 @@ export function SearchField({
 
   return (
     <div className={cn("chrome-input", className)} data-size={size}>
+      <GlassLayer />
       <span className="chrome-input__icon">
         <Search aria-hidden="true" />
       </span>
