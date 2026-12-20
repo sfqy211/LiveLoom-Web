@@ -2320,3 +2320,306 @@ async fn setup_is_one_time_and_role_change_ends_active_sessions() {
     assert_eq!(me["authenticated"], false);
     db.drop_schema().await;
 }
+
+/// 阶段二：字幕批次与 AI 分析报告的上传、幂等去重、公开查询、撤回与设备归属。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn subtitles_and_analysis_reports_ingest_and_query() {
+    let db = TestDb::new().await;
+    let server = serve(&db.url).await;
+    let client = Client::new();
+    let admin = format!("{}/api/v1/admin", server.base);
+    let owner = admin_cookie(&client, &server.base, ADMIN).await;
+
+    // 用邀请码走录制端账号登录，设备绑定到贡献者账号。
+    let invite = client
+        .post(format!("{admin}/invitations"))
+        .header("cookie", &owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let login = client
+        .post(format!("{}/api/v1/recorder/login", server.base))
+        .json(&json!({
+            "username": "subtitler",
+            "password": "test-device-password",
+            "device_name": "字幕节点",
+            "invitation": invite["code"]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let token = login["token"].as_str().unwrap().to_string();
+    let device_id = login["id"].as_str().unwrap();
+
+    let me = client
+        .get(format!("{}/api/v1/recorder/me", server.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(me["id"], device_id);
+    assert_eq!(me["name"], "字幕节点");
+    assert_eq!(me["account"]["username"], "subtitler");
+    assert_eq!(me["account"]["role"], "contributor");
+    assert_eq!(me["batches"], 0);
+    assert_eq!(me["subtitle_batches"], 0);
+    assert_eq!(me["analysis_reports"], 0);
+    assert_eq!(
+        client
+            .get(format!("{}/api/v1/recorder/me", server.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let id = session_id("42", START, 0);
+    let subtitle_batch = json!({
+        "protocol_version": 1,
+        "batch_id": Uuid::new_v4(),
+        "room_id": "100",
+        "streamer_uid": "42",
+        "streamer_name": "主播",
+        "title": "字幕测试场",
+        "live_start_ms": START,
+        "window_start_ms": START,
+        "window_end_ms": START + 60_000,
+        "segments": [
+            {"start_ms": START + 1_000, "end_ms": START + 3_000, "text": "大家好", "language": "zh", "speaker": null, "confidence": 0.9, "source": "asr"},
+            {"start_ms": START + 4_000, "end_ms": START + 8_000, "text": "欢迎来到直播间", "source": "asr"}
+        ]
+    });
+    let post_sub = |body: &Value| {
+        client
+            .post(format!("{}/api/v1/subtitles", server.base))
+            .bearer_auth(&token)
+            .json(body)
+            .send()
+    };
+    let first = post_sub(&subtitle_batch).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_body = first.json::<Value>().await.unwrap();
+    assert_eq!(first_body["session_id"], id.to_string());
+    assert_eq!(first_body["duplicate"], false);
+    let duplicate = post_sub(&subtitle_batch)
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(duplicate["duplicate"], true);
+
+    // batch_id 相同但正文变化：409；夹带凭据或空分段：422。
+    let mut changed = subtitle_batch.clone();
+    changed["segments"][0]["text"] = json!("改过的字幕");
+    assert_eq!(
+        post_sub(&changed).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let mut with_credential = subtitle_batch.clone();
+    with_credential["batch_id"] = json!(Uuid::new_v4());
+    with_credential["api_key"] = json!("sk-not-allowed");
+    assert_eq!(
+        post_sub(&with_credential).await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let mut empty = subtitle_batch.clone();
+    empty["batch_id"] = json!(Uuid::new_v4());
+    empty["segments"] = json!([]);
+    assert_eq!(
+        post_sub(&empty).await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    let subtitles = get_json(
+        &client,
+        &format!("{}/api/v1/sessions/{id}/subtitles", server.base),
+    )
+    .await;
+    assert_eq!(subtitles["batch_count"], 1);
+    let segments = subtitles["segments"].as_array().unwrap();
+    assert_eq!(segments.len(), 2);
+    assert_eq!(segments[0]["text"], "大家好");
+    assert_eq!(segments[0]["start_ms"], START + 1_000);
+    assert_eq!(segments[0]["confidence"], json!(0.9f32));
+    assert_eq!(segments[1]["language"], Value::Null);
+    assert_eq!(
+        client
+            .get(format!(
+                "{}/api/v1/sessions/{}/subtitles",
+                server.base,
+                Uuid::new_v4()
+            ))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let report = json!({
+        "room_id": "100",
+        "streamer_uid": "42",
+        "live_start_ms": START,
+        "window_start_ms": START,
+        "window_end_ms": START + 60_000,
+        "provider": "openai_compatible",
+        "model": "gpt-4o-mini",
+        "generated_at_ms": START + 61_000,
+        "summary": "主播和观众打招呼。",
+        "highlights": [{"at_ms": START + 2_000, "title": "开场问候", "detail": "向观众问好"}],
+        "topics": ["杂谈"],
+        "keywords": ["开场"],
+        "danmaku_context_included": true,
+        "chat_tokens_used": 1234
+    });
+    let post_report = |body: &Value| {
+        client
+            .post(format!("{}/api/v1/analyses", server.base))
+            .bearer_auth(&token)
+            .json(body)
+            .send()
+    };
+    let first = post_report(&report).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_body = first.json::<Value>().await.unwrap();
+    assert_eq!(first_body["session_id"], id.to_string());
+    assert_eq!(first_body["duplicate"], false);
+    assert_eq!(
+        post_report(&report)
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["duplicate"],
+        true
+    );
+    let mut conflicting = report.clone();
+    conflicting["summary"] = json!("不同的总结");
+    assert_eq!(
+        post_report(&conflicting).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+
+    let reports = get_json(
+        &client,
+        &format!("{}/api/v1/sessions/{id}/analyses", server.base),
+    )
+    .await;
+    let list = reports["reports"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["summary"], "主播和观众打招呼。");
+    assert_eq!(list[0]["highlights"][0]["title"], "开场问候");
+    assert_eq!(list[0]["topics"], json!(["杂谈"]));
+    assert_eq!(list[0]["danmaku_context_included"], true);
+    assert_eq!(list[0]["chat_tokens_used"], 1234);
+
+    // 设备统计更新：能按账号归到这台设备。
+    let me = client
+        .get(format!("{}/api/v1/recorder/me", server.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(me["subtitle_batches"], 1);
+    assert_eq!(me["analysis_reports"], 1);
+
+    // 撤回后公开查询 404、上传 410；恢复后重新可见。
+    let withdraw = client
+        .delete(format!("{admin}/sessions/{id}"))
+        .header("cookie", &owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(withdraw.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        client
+            .get(format!("{}/api/v1/sessions/{id}/subtitles", server.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        client
+            .get(format!("{}/api/v1/sessions/{id}/analyses", server.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let mut later = subtitle_batch.clone();
+    later["batch_id"] = json!(Uuid::new_v4());
+    assert_eq!(post_sub(&later).await.unwrap().status(), StatusCode::GONE);
+    let mut later_report = report.clone();
+    later_report["generated_at_ms"] = json!(START + 122_000);
+    assert_eq!(
+        post_report(&later_report).await.unwrap().status(),
+        StatusCode::GONE
+    );
+    assert_eq!(
+        client
+            .post(format!("{admin}/sessions/{id}/restore"))
+            .header("cookie", &owner)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let subtitles = get_json(
+        &client,
+        &format!("{}/api/v1/sessions/{id}/subtitles", server.base),
+    )
+    .await;
+    assert_eq!(subtitles["segments"].as_array().unwrap().len(), 2);
+
+    // 匿名或错误令牌不能上传。
+    assert_eq!(
+        client
+            .post(format!("{}/api/v1/subtitles", server.base))
+            .json(&subtitle_batch)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        client
+            .post(format!("{}/api/v1/analyses", server.base))
+            .bearer_auth("lln_0000000000000000000000000000000000000000000000000000000000000000")
+            .json(&report)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    db.drop_schema().await;
+}

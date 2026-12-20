@@ -1,4 +1,5 @@
 mod accounts;
+mod analyses;
 mod archive;
 mod auth;
 mod cache;
@@ -7,6 +8,7 @@ mod nodes;
 mod profiles;
 mod query;
 mod submissions;
+mod subtitles;
 mod timeline;
 
 use anyhow::{ensure, Context};
@@ -165,6 +167,7 @@ impl Archive {
         tx.batch_execute(include_str!("migrate-overview.sql"))
             .await?;
         tx.batch_execute(include_str!("accounts.sql")).await?;
+        tx.batch_execute(include_str!("subtitles.sql")).await?;
         let namespace: String = tx
             .query_one(
                 "SELECT current_database() || ':' || current_schema() || ':' ||
@@ -286,6 +289,9 @@ async fn health(State(state): State<Arc<Archive>>) -> Result<Json<Value>, ApiErr
 pub fn router(state: Arc<Archive>) -> Router {
     let upload = Router::new()
         .route("/api/v1/batches", post(ingest))
+        .route("/api/v1/subtitles", post(subtitles::ingest))
+        .route("/api/v1/analyses", post(analyses::ingest))
+        .route("/api/v1/recorder/me", get(accounts::device_me))
         // axum 默认 body 上限 2MB，一批 512KB 的事件加上 JSON 开销可能逼近它。
         // 提到 16MB 留足余量，同时仍然是一道防止超大载荷的闸门。
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
@@ -352,6 +358,14 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route(
             "/api/v1/sessions/{id}/room-changes",
             get(query::session_room_changes),
+        )
+        .route(
+            "/api/v1/sessions/{id}/subtitles",
+            get(subtitles::session_subtitles),
+        )
+        .route(
+            "/api/v1/sessions/{id}/analyses",
+            get(analyses::session_analyses),
         );
     Router::new()
         .route("/health", get(health))

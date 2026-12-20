@@ -373,3 +373,36 @@ pub(crate) async fn log(
         .collect();
     Ok(Json(json!({ "items": items })))
 }
+
+/// `GET /api/v1/recorder/me`：录制端用设备凭据查自己绑定的账号、设备与已上传数量。
+///
+/// 与节点上传接口共用 Bearer 凭据（被吊销的设备会在这里直接得到 401）。
+pub(crate) async fn device_me(
+    State(state): State<Arc<Archive>>,
+    Extension(credential): Extension<nodes::NodeDigest>,
+) -> Result<Json<Value>, ApiError> {
+    let db = state.connect().await?;
+    let node_id = nodes::active_node(&*db, credential).await?;
+    let row = db
+        .query_one(
+            "SELECT n.id, n.name, n.created_at_ms, a.username, a.role,
+                    (SELECT count(*) FROM ll_batches b WHERE b.node_id=n.id),
+                    (SELECT count(*) FROM ll_subtitle_batches s WHERE s.node_id=n.id),
+                    (SELECT count(*) FROM ll_analysis_reports r WHERE r.node_id=n.id)
+             FROM ll_nodes n LEFT JOIN ll_accounts a ON a.id=n.account_id
+             WHERE n.id=$1",
+            &[&node_id],
+        )
+        .await?;
+    let username: Option<String> = row.get(3);
+    let role: Option<String> = row.get(4);
+    Ok(Json(json!({
+        "id": row.get::<_, Uuid>(0),
+        "name": row.get::<_, String>(1),
+        "created_at_ms": row.get::<_, i64>(2),
+        "account": username.map(|username| json!({"username": username, "role": role})),
+        "batches": row.get::<_, i64>(5),
+        "subtitle_batches": row.get::<_, i64>(6),
+        "analysis_reports": row.get::<_, i64>(7),
+    })))
+}
