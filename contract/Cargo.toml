@@ -1,6 +1,6 @@
 [package]
 name = "liveloom-contract"
-version = "0.1.2"
+version = "0.1.4"
 edition = "2021"
 description = "LiveLoom 归档上传协议：Recorder 与云端服务共用的批次契约"
 repository = "https://github.com/sfqy211/LiveLoom-Web"

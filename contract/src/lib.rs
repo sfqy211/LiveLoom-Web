@@ -57,6 +57,19 @@ pub struct Batch {
     /// 和 `cover_url` 一样带 `default`：缺失时服务端不写头像字段，不会抹掉已有头像。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar_url: Option<String>,
+    /// 主播最新的直播公会名称（LAPLACE `guildInfo` 最新一条），三态：
+    ///
+    /// - 缺省（老节点 / 查询失败）：不知道，服务端保留主播档案里的现有社团；
+    /// - `null`：查询成功但主播没有公会，服务端把自动归属清回「个人势/其他社团」；
+    /// - 字符串：公会名，服务端作为主播档案的默认社团写入。
+    ///
+    /// 管理员在管理端手动设置过的归属始终优先，任何自动值都不会覆盖它。
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    pub guild: Option<Option<String>>,
     /// 开播锚点，Unix 毫秒，来自 B 站 `live_time`。
     /// 事件时间在 `DanmakuEvent::timestamp`，单位是秒。
     pub live_start_ms: i64,
@@ -123,6 +136,15 @@ pub struct RoomChange {
 
 fn default_protocol_version() -> u32 {
     1
+}
+
+/// 把三态可选字段的「缺省」与「显式 null」区分开：
+/// serde 默认会把 JSON `null` 解析成外层 `None`，那样就没法和「字段完全没出现」区分。
+fn double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 impl Batch {
@@ -251,6 +273,7 @@ mod tests {
         let parsed = Batch::from_value_checked(batch(json!({
             "cover_url": "https://i0.hdslb.com/bfs/live/cover.jpg",
             "avatar_url": "https://i1.hdslb.com/bfs/face/avatar.jpg",
+            "guild": "八木百货",
         })))
         .unwrap();
         assert_eq!(
@@ -261,6 +284,17 @@ mod tests {
             parsed.avatar_url.as_deref(),
             Some("https://i1.hdslb.com/bfs/face/avatar.jpg")
         );
+        assert_eq!(parsed.guild, Some(Some("八木百货".to_string())));
+    }
+
+    #[test]
+    fn guild_is_three_state() {
+        // 显式 null = 查到了、该主播没有公会（个人势/其他社团）。
+        let no_guild = Batch::from_value_checked(batch(json!({ "guild": null }))).unwrap();
+        assert_eq!(no_guild.guild, Some(None));
+        // 缺省 = 不知道（老节点或查询失败），服务端不动现有社团。
+        let unknown = Batch::from_value_checked(batch(json!({}))).unwrap();
+        assert_eq!(unknown.guild, None);
     }
 
     #[test]
@@ -268,6 +302,7 @@ mod tests {
         let parsed = Batch::from_value_checked(batch(json!({}))).unwrap();
         assert_eq!(parsed.cover_url, None);
         assert_eq!(parsed.avatar_url, None);
+        assert_eq!(parsed.guild, None);
     }
 
     #[test]
