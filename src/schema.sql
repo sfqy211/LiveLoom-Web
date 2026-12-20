@@ -108,23 +108,27 @@ CREATE TABLE IF NOT EXISTS ll_withdrawals (session_id uuid PRIMARY KEY);
 -- 主播的归属：社团（org）与分区（division）。
 --
 -- 两个字段各自独立：
--- - org 为空 = 未分类（不属于任何社团）；未分类的主播仍然可以有分区。
+-- - org 为空 = 个人势/其他社团（不属于任何已登记公会）；这部分主播仍然可以有分区。
 -- - division 可以为空（只标了社团、没细分）。
 -- 一张单独的表而不是 ll_sessions 的列：归属是「人」的属性，不是某一场直播的，
 -- 主播改名、换房间都不影响它。
 CREATE TABLE IF NOT EXISTS ll_streamer_profiles (
     streamer_uid text PRIMARY KEY,
-    -- 所属社团。空串和 NULL 都按「未分类」处理。
+    -- 所属社团。空串和 NULL 都按「个人势/其他社团」处理。
     org text,
-    -- 所属分区（社团下的分区，或者未分类主播自己的分区）。
+    -- 所属分区（社团下的分区，或者个人势/其他社团主播自己的分区）。
     division text,
     -- 主播头像。录制端开播时从 B 站房间信息里带回来（`face`），老数据为空。
     avatar_url text,
+    -- org 的来源：auto = 录制端从公会接口抓取；manual = 管理员在管理端改过。
+    -- NULL 表示没有来源信息（老数据），下次自动抓取会补写。
+    org_source text,
     updated_at_ms bigint NOT NULL DEFAULT ((EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
 );
 
 -- 已有的库要能原地加上头像列。
 ALTER TABLE ll_streamer_profiles ADD COLUMN IF NOT EXISTS avatar_url text;
+ALTER TABLE ll_streamer_profiles ADD COLUMN IF NOT EXISTS org_source text;
 
 -- 软撤回。以前撤回是直接 DELETE 行，管理员在界面上点错就永久丢失；
 -- 现在只打一个时间戳，公开查询过滤掉它，管理员可以恢复。

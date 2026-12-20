@@ -1815,3 +1815,165 @@ async fn batch_carries_cover_and_streamer_avatar() {
 
     test_db.drop_schema().await;
 }
+
+/// 批次带上主播所属公会：自动写进主播档案的 org；没带或查无公会时保留已有社团；
+/// 管理员手动改过的 org 不会被后续批次的自动值覆盖；非法公会名被拒。
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn batch_carries_streamer_guild() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let nodes = format!("{}/api/v1/nodes", server.base);
+    let (_, token) = issue_node(&client, &nodes, "公会节点").await;
+
+    // 第一场带公会：org 自动填成公会名
+    let mut first = batch_with(
+        "52",
+        "公会主播",
+        START,
+        vec![event_at(START, "danmaku", "g1", 1_000, "第一场")],
+    );
+    first["avatar_url"] = json!("https://example.com/avatar-52.jpg");
+    first["guild"] = json!("八木百货");
+    assert_eq!(
+        upload(&client, &server, &token, &first).await.status(),
+        StatusCode::OK
+    );
+    let roster = get_json(&client, &format!("{}/api/v1/streamers?q=52", server.base)).await;
+    assert_eq!(roster["streamers"][0]["org"], "八木百货");
+
+    // 第二场带新的公会（换公会）：自动值可以更新
+    let mut second = batch_with(
+        "52",
+        "公会主播",
+        START + DAY_MS,
+        vec![event_at(START + DAY_MS, "danmaku", "g2", 1_000, "第二场")],
+    );
+    second["guild"] = json!("九天星光");
+    assert_eq!(
+        upload(&client, &server, &token, &second).await.status(),
+        StatusCode::OK
+    );
+    let roster = get_json(&client, &format!("{}/api/v1/streamers?q=52", server.base)).await;
+    assert_eq!(roster["streamers"][0]["org"], "九天星光");
+
+    // 第三场不带公会（老节点或查询失败）：保留已有社团，不会清空
+    let third = batch_with(
+        "52",
+        "公会主播",
+        START + 2 * DAY_MS,
+        vec![event_at(START + 2 * DAY_MS, "danmaku", "g3", 1_000, "第三场")],
+    );
+    assert_eq!(
+        upload(&client, &server, &token, &third).await.status(),
+        StatusCode::OK
+    );
+    let roster = get_json(&client, &format!("{}/api/v1/streamers?q=52", server.base)).await;
+    assert_eq!(roster["streamers"][0]["org"], "九天星光");
+
+    // 显式 null = 查到了、主播已无公会：自动归属清回「个人势/其他社团」
+    let mut left_guild = batch_with(
+        "52",
+        "公会主播",
+        START + 2 * DAY_MS + 1,
+        vec![event_at(
+            START + 2 * DAY_MS + 1,
+            "danmaku",
+            "g3b",
+            1_000,
+            "第三场后",
+        )],
+    );
+    left_guild["guild"] = Value::Null;
+    assert_eq!(
+        upload(&client, &server, &token, &left_guild).await.status(),
+        StatusCode::OK
+    );
+    let roster = get_json(&client, &format!("{}/api/v1/streamers?q=52", server.base)).await;
+    assert_eq!(roster["streamers"][0]["org"], Value::Null);
+
+    // 重新加入公会：自动归属还能再写回
+    let mut rejoined = batch_with(
+        "52",
+        "公会主播",
+        START + 2 * DAY_MS + 2,
+        vec![event_at(
+            START + 2 * DAY_MS + 2,
+            "danmaku",
+            "g3c",
+            1_000,
+            "回公会",
+        )],
+    );
+    rejoined["guild"] = json!("九天星光");
+    assert_eq!(
+        upload(&client, &server, &token, &rejoined).await.status(),
+        StatusCode::OK
+    );
+    let roster = get_json(&client, &format!("{}/api/v1/streamers?q=52", server.base)).await;
+    assert_eq!(roster["streamers"][0]["org"], "九天星光");
+
+    // 管理员把公会改成别的名字：后续批次的自动公会不能覆盖手动值
+    let cookie = admin_cookie(&client, &server.base, ADMIN).await;
+    let saved = client
+        .put(format!("{}/api/v1/admin/streamers/52/profile", server.base))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({"org": "手动社团", "division": "歌势"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    let mut fourth = batch_with(
+        "52",
+        "公会主播",
+        START + 3 * DAY_MS,
+        vec![event_at(START + 3 * DAY_MS, "danmaku", "g4", 1_000, "第四场")],
+    );
+    fourth["guild"] = json!("八木百货");
+    assert_eq!(
+        upload(&client, &server, &token, &fourth).await.status(),
+        StatusCode::OK
+    );
+    let profile = get_json(&client, &format!("{}/api/v1/streamers/52", server.base)).await;
+    assert_eq!(profile["streamer"]["org"], "手动社团");
+
+    // 管理员把公会清空（归到个人势/其他社团）：自动公会也不能再写回来
+    let cleared = client
+        .put(format!("{}/api/v1/admin/streamers/52/profile", server.base))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({"org": null, "division": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let mut fifth = batch_with(
+        "52",
+        "公会主播",
+        START + 4 * DAY_MS,
+        vec![event_at(START + 4 * DAY_MS, "danmaku", "g5", 1_000, "第五场")],
+    );
+    fifth["guild"] = json!("八木百货");
+    assert_eq!(
+        upload(&client, &server, &token, &fifth).await.status(),
+        StatusCode::OK
+    );
+    let profile = get_json(&client, &format!("{}/api/v1/streamers/52", server.base)).await;
+    assert_eq!(profile["streamer"]["org"], Value::Null);
+    assert_eq!(profile["streamer"]["avatar_url"], "https://example.com/avatar-52.jpg");
+
+    // 非法公会名被拒（422），不写坏数据
+    let mut bad = batch_with(
+        "52",
+        "公会主播",
+        START + 5 * DAY_MS,
+        vec![event_at(START + 5 * DAY_MS, "danmaku", "g6", 1_000, "第六场")],
+    );
+    bad["guild"] = json!("x".repeat(61));
+    assert_eq!(
+        upload(&client, &server, &token, &bad).await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    test_db.drop_schema().await;
+}

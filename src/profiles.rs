@@ -1,7 +1,7 @@
 //! 主播归属的维护接口（管理端）。
 //!
 //! 归属是「人」的属性：社团（org）与分区（division）。两者各自独立——
-//! 不属于任何社团的主播是「未分类」，但仍然可以有分区。
+//! 不属于任何社团的主播归为「个人势/其他社团」，但仍然可以有分区。
 //!
 //! 这里只提供写入口，读走 `query::list_streamers` / `query::streamer_profile`。
 
@@ -29,10 +29,10 @@ where
 
 #[derive(Debug, Deserialize)]
 pub struct ProfileRequest {
-    /// 社团名。null、空串或全空白都表示「未分类」。
+    /// 社团名。null、空串或全空白都表示「个人势/其他社团」。
     #[serde(default)]
     pub org: Option<String>,
-    /// 分区名。未分类的主播同样可以填。
+    /// 分区名。没有社团的主播同样可以填。
     #[serde(default)]
     pub division: Option<String>,
     /// 头像地址。录制端抓到会自动写；也允许管理员手填一个地址。
@@ -71,9 +71,12 @@ fn clean_label(value: Option<&str>, field: &'static str) -> Result<Option<String
 
 /// `PUT /api/v1/admin/streamers/{uid}/profile`
 ///
-/// 整体替换一位主播的归属。两个字段都给 null 就是「清空归属」——
-/// 这位主播会回到「未分类」，已有的分区也一起清掉（请求表达的是完整状态，
-/// 不是增量的补丁，这样调用方不需要先读一次）。
+/// 整体替换一位主播的归属。两个字段都给 null 就是「归到个人势/其他社团」——
+/// 已有的分区也一起清掉（请求表达的是完整状态，不是增量的补丁，这样调用方
+/// 不需要先读一次）。
+///
+/// 管理端保存的归属一律标为 `manual`：录制端自动抓取的公会只写 `org_source`
+/// 不是 `manual` 的主播，因此管理员清空或手改过的社团不会被下一场采集覆盖。
 pub(crate) async fn set_profile(
     State(state): State<Arc<Archive>>,
     Path(uid): Path<String>,
@@ -111,23 +114,17 @@ pub(crate) async fn set_profile(
     let avatar_url = match avatar_update {
         None => {
             // 没传头像（管理端编辑归属的常态）：只改 org / division，保留录制端写好的头像。
-            if org.is_none() && division.is_none() {
-                db.execute(
-                    "DELETE FROM ll_streamer_profiles WHERE streamer_uid=$1",
-                    &[&uid],
-                )
-                .await?;
-            } else {
-                db.execute(
-                    "INSERT INTO ll_streamer_profiles (streamer_uid, org, division, updated_at_ms)
-                     VALUES ($1,$2,$3, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
-                     ON CONFLICT (streamer_uid) DO UPDATE
-                        SET org=excluded.org, division=excluded.division,
-                            updated_at_ms=excluded.updated_at_ms",
-                    &[&uid, &org, &division],
-                )
-                .await?;
-            }
+            // 结果可能是「无归属」：org 与 division 都空时保留一行（头像可能在），
+            // 但不能再删行——删了就等于丢掉人工覆盖的记号，下一场自动抓取的公会会写回来。
+            db.execute(
+                "INSERT INTO ll_streamer_profiles (streamer_uid, org, division, org_source, updated_at_ms)
+                 VALUES ($1,$2,$3,'manual', (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
+                 ON CONFLICT (streamer_uid) DO UPDATE
+                    SET org=excluded.org, division=excluded.division,
+                        org_source='manual', updated_at_ms=excluded.updated_at_ms",
+                &[&uid, &org, &division],
+            )
+            .await?;
             db.query_opt(
                 "SELECT avatar_url FROM ll_streamer_profiles WHERE streamer_uid=$1",
                 &[&uid],
@@ -136,25 +133,17 @@ pub(crate) async fn set_profile(
             .and_then(|row| row.get::<_, Option<String>>(0))
         }
         Some(avatar_url) => {
-            if org.is_none() && division.is_none() && avatar_url.is_none() {
-                // 全空 = 回到未分类：删掉记录比留一条空行更干净，
-                // 也让「未分类」在数据库里只有一个表示法（没有行）。
-                db.execute(
-                    "DELETE FROM ll_streamer_profiles WHERE streamer_uid=$1",
-                    &[&uid],
-                )
-                .await?;
-            } else {
-                db.execute(
-                    "INSERT INTO ll_streamer_profiles (streamer_uid, org, division, avatar_url, updated_at_ms)
-                     VALUES ($1,$2,$3,$4, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
-                     ON CONFLICT (streamer_uid) DO UPDATE
-                        SET org=excluded.org, division=excluded.division,
-                            avatar_url=excluded.avatar_url, updated_at_ms=excluded.updated_at_ms",
-                    &[&uid, &org, &division, &avatar_url],
-                )
-                .await?;
-            }
+            // 显式传了头像：null 就是清空；有值就覆盖。
+            db.execute(
+                "INSERT INTO ll_streamer_profiles (streamer_uid, org, division, avatar_url, org_source, updated_at_ms)
+                 VALUES ($1,$2,$3,$4,'manual', (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
+                 ON CONFLICT (streamer_uid) DO UPDATE
+                    SET org=excluded.org, division=excluded.division,
+                        avatar_url=excluded.avatar_url, org_source='manual',
+                        updated_at_ms=excluded.updated_at_ms",
+                &[&uid, &org, &division, &avatar_url],
+            )
+            .await?;
             avatar_url
         }
     };

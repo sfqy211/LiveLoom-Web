@@ -107,7 +107,7 @@ pub struct StreamerListQuery {
     pub org: Option<String>,
     /// 只看这个分区的主播。
     pub division: Option<String>,
-    /// `unclassified` 只看未分类（没有社团）的主播。给了 `org` 时它没有意义。
+    /// `unclassified` 只看个人势/其他社团（没有社团）的主播。给了 `org` 时它没有意义。
     pub scope: Option<String>,
     /// 返回条数上限，默认 100。
     pub limit: Option<i64>,
@@ -174,7 +174,7 @@ pub struct StreamerProfile {
     pub last_live_start_ms: i64,
     /// 还有场次在录制中。
     pub live: bool,
-    /// 所属社团。null 表示「未分类」。
+    /// 所属社团。null 表示「个人势/其他社团」。
     pub org: Option<String>,
     /// 所属分区。
     pub division: Option<String>,
@@ -356,9 +356,9 @@ pub struct StreamerSummary {
     pub last_live_start_ms: i64,
     /// 还有场次在录制中。
     pub live: bool,
-    /// 所属社团。null 表示「未分类」（不属于任何社团）。
+    /// 所属社团。null 表示「个人势/其他社团」（不属于任何社团）。
     pub org: Option<String>,
-    /// 所属分区。未分类的主播也可以有分区。
+    /// 所属分区。个人势/其他社团的主播也可以有分区。
     pub division: Option<String>,
     /// 主播头像。没有头像时为 null，前端用名字首字兜底。
     pub avatar_url: Option<String>,
@@ -383,7 +383,7 @@ pub struct StreamerListResponse {
 pub struct StreamerTaxonomy {
     /// 社团名与它下面用到的分区。
     pub orgs: Vec<OrgEntry>,
-    /// 还没有归属（或归属被清空）的主播数，对应界面上的「未分类」。
+    /// 还没有归属（或归属被清空）的主播数，对应界面上的「个人势/其他社团」。
     pub unclassified: i64,
 }
 
@@ -927,7 +927,7 @@ pub async fn list_streamers(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    // 「未分类」是一种显式的筛选：只看没有社团的主播。
+    // 「个人势/其他社团」是一种显式的筛选：只看没有社团的主播。
     // 它和 org 互斥——同时给了就按 org 走，org 更具体。
     let unclassified = query.scope.as_deref() == Some("unclassified") && org.is_none();
 
@@ -943,7 +943,7 @@ pub async fn list_streamers(
     }
 
     // 先按 UID 收窄场次，再按主播汇总；名字、房间号取最近一场的。
-    // 归属从 ll_streamer_profiles 左连接：没有记录的主播就是「未分类」。
+    // 归属从 ll_streamer_profiles 左连接：没有记录的主播就是「个人势/其他社团」。
     let rows = db
         .query(
             "SELECT s.streamer_uid,

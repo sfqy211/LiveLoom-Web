@@ -28,6 +28,12 @@ fn valid_media_url(value: Option<&String>) -> bool {
     }
 }
 
+/// 公会名是人类可读标签：限制长度、挡控制字符，空白视为没填（None）。
+fn valid_guild(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && trimmed.chars().count() <= 60 && !trimmed.chars().any(char::is_control)
+}
+
 pub(crate) fn validate(batch: &Batch) -> Result<(), ApiError> {
     if !decimal_id(&batch.streamer_uid) || !decimal_id(&batch.room_id) {
         return Err(ApiError::invalid("invalid streamer_uid or room_id"));
@@ -37,6 +43,14 @@ pub(crate) fn validate(batch: &Batch) -> Result<(), ApiError> {
     }
     if !valid_media_url(batch.cover_url.as_ref()) || !valid_media_url(batch.avatar_url.as_ref()) {
         return Err(ApiError::invalid("invalid cover_url or avatar_url"));
+    }
+    if batch
+        .guild
+        .as_ref()
+        .and_then(|value| value.as_deref())
+        .is_some_and(|guild| !valid_guild(guild))
+    {
+        return Err(ApiError::invalid("invalid guild"));
     }
     if !kit::is_valid_unix_millis(batch.live_start_ms) {
         return Err(ApiError::invalid("live_start_ms must be Unix milliseconds"));
@@ -107,6 +121,7 @@ mod tests {
             title: "标题".into(),
             cover_url: None,
             avatar_url: None,
+            guild: None,
             live_start_ms: START,
             events,
             summary: liveloom_contract::SessionSummary::default(),
@@ -181,6 +196,30 @@ mod tests {
             validate(&control).unwrap_err().1,
             "invalid cover_url or avatar_url"
         );
+    }
+
+    #[test]
+    fn validates_guild_label() {
+        let mut with_guild = batch(vec![event("a", 1_800_000_001)]);
+        with_guild.guild = Some(Some("八木百货".into()));
+        assert!(validate(&with_guild).is_ok());
+
+        // 显式 null 是合法的：查到了、该主播没有公会。
+        let mut no_guild = batch(vec![event("a", 1_800_000_001)]);
+        no_guild.guild = Some(None);
+        assert!(validate(&no_guild).is_ok());
+
+        let mut blank = batch(vec![event("a", 1_800_000_001)]);
+        blank.guild = Some(Some("   ".into()));
+        assert_eq!(validate(&blank).unwrap_err().1, "invalid guild");
+
+        let mut control = batch(vec![event("a", 1_800_000_001)]);
+        control.guild = Some(Some("坏\n名字".into()));
+        assert_eq!(validate(&control).unwrap_err().1, "invalid guild");
+
+        let mut long = batch(vec![event("a", 1_800_000_001)]);
+        long.guild = Some(Some("x".repeat(61)));
+        assert_eq!(validate(&long).unwrap_err().1, "invalid guild");
     }
 
     #[test]
