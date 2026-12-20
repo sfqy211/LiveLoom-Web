@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event"
 import { HttpResponse, http, type RequestHandler } from "msw"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { routeTree } from "@/routeTree.gen"
-import { API_PATH, createApiMock, responses } from "@/test/fixtures/api-handlers"
+import { signedIn, API_PATH, createApiMock, responses } from "@/test/fixtures/api-handlers"
 import { STREAMERS, streamerProfileFixture, taxonomyFixture } from "@/test/fixtures/api-overview"
 import { sessions } from "@/test/fixtures/api-sessions"
 import { parseSearch, stringifySearch } from "@/lib/search-params"
@@ -27,6 +27,8 @@ function adminSessions(withdrawnIndex = 2) {
 
 interface Options {
   authenticated?: boolean
+  role?: "contributor" | "admin" | "super_admin"
+  setup?: boolean
   /** 各接口的响应。 */
   loginResponder?: RequestHandler
   withdrawResponder?: RequestHandler
@@ -42,9 +44,12 @@ async function renderAdmin(entry = "/admin", options: Options = {}) {
   } = options
 
   mock.reset(
-    http.get(API_PATH.adminMe, () => responses.ok({ authenticated })),
+    http.get(API_PATH.adminMe, () => responses.ok(authenticated
+      ? { ...signedIn, account: { ...signedIn.account, role: options.role ?? "super_admin" } }
+      : { authenticated: false, setup_required: options.setup ?? false })),
+    http.get("*/api/v1/admin/submissions", () => responses.ok({ items: [], has_more: false })),
     loginResponder ??
-      http.post("*/api/v1/admin/login", () => responses.ok({ authenticated: true })),
+      http.post("*/api/v1/admin/login", () => responses.ok(signedIn)),
     http.post("*/api/v1/admin/logout", () => new HttpResponse(null, { status: 204 })),
     http.get(API_PATH.adminSessions, ({ request }) => {
       const uid = new URL(request.url).searchParams.get("uid")
@@ -101,7 +106,7 @@ describe("AdminLogin · 未登录", () => {
   it("未登录时显示密码框，不渲染管理面板", async () => {
     await renderAdmin()
 
-    expect(await screen.findByRole("heading", { level: 1, name: "管理员登录" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 1, name: "账号登录" })).toBeInTheDocument()
     expect(screen.getByLabelText("密码")).toHaveAttribute("type", "password")
     expect(screen.queryByRole("heading", { level: 1, name: "管理面板" })).not.toBeInTheDocument()
   })
@@ -112,14 +117,15 @@ describe("AdminLogin · 未登录", () => {
     await renderAdmin("/admin", {
       loginResponder: http.post("*/api/v1/admin/login", async ({ request }) => {
         bodies.push(await request.json())
-        return responses.ok({ authenticated: true })
+        return responses.ok(signedIn)
       }),
     })
 
-    await user.type(await screen.findByLabelText("密码"), "hunter2")
+    await user.type(await screen.findByLabelText("用户名"), "owner")
+    await user.type(screen.getByLabelText("密码"), "hunter2")
     await user.click(screen.getByRole("button", { name: "登录" }))
 
-    await waitFor(() => expect(bodies).toEqual([{ password: "hunter2" }]))
+    await waitFor(() => expect(bodies).toEqual([{ username: "owner", password: "hunter2" }]))
     expect(await screen.findByRole("heading", { level: 1, name: "管理面板" })).toBeInTheDocument()
   })
 
@@ -131,11 +137,12 @@ describe("AdminLogin · 未登录", () => {
       ),
     })
 
-    await user.type(await screen.findByLabelText("密码"), "wrong")
+    await user.type(await screen.findByLabelText("用户名"), "owner")
+    await user.type(screen.getByLabelText("密码"), "wrong")
     await user.click(screen.getByRole("button", { name: "登录" }))
 
     expect(await screen.findByRole("alert")).toHaveTextContent("登录失败")
-    expect(screen.getByRole("heading", { level: 1, name: "管理员登录" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 1, name: "账号登录" })).toBeInTheDocument()
   })
 
   it("空密码不提交", async () => {
@@ -145,13 +152,36 @@ describe("AdminLogin · 未登录", () => {
     expect(loginRequests()).toHaveLength(0)
   })
 
-  it("登录页明确说明公开站是只读的", async () => {
+  it("登录页说明访客无需账号", async () => {
     await renderAdmin()
-    expect(await screen.findByText(/公开站点是只读的/)).toBeInTheDocument()
+    expect(await screen.findByText(/收藏主播无需登录/)).toBeInTheDocument()
   })
 })
 
 describe("AdminDashboard · 已登录", () => {
+  it("首次初始化要求密钥和独立用户名密码", async () => {
+    await renderAdmin("/admin", { setup: true })
+    expect(await screen.findByLabelText("初始化密钥")).toHaveAttribute("type", "password")
+    expect(screen.getByRole("button", { name: "创建并登录" })).toBeDisabled()
+    expect(screen.getByLabelText("密码")).toHaveAttribute("autocomplete", "new-password")
+  })
+
+  it("贡献者仅看到自己的提交与设备，不加载管理名录", async () => {
+    await renderAdmin("/admin?scope=all", { authenticated: true, role: "contributor" })
+    expect(await screen.findByRole("button", { name: "我的提交" })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByRole("button", { name: "我的设备" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "账号管理" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "全部场次" })).not.toBeInTheDocument()
+    expect(adminSessionRequests()).toHaveLength(0)
+  })
+
+  it("管理员可管理提交，账号角色与审计入口仅对超管显示", async () => {
+    await renderAdmin("/admin", { authenticated: true, role: "admin" })
+    expect(await screen.findByRole("button", { name: "提交记录" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "账号管理" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "操作日志" })).not.toBeInTheDocument()
+  })
+
   it("默认先选择主播，保留编辑归属入口", async () => {
     await renderAdmin("/admin", { authenticated: true })
 
@@ -162,6 +192,28 @@ describe("AdminDashboard · 已登录", () => {
     )
     expect(await screen.findByText("夜航星")).toBeInTheDocument()
     expect(screen.getAllByRole("button", { name: "编辑归属" }).length).toBeGreaterThan(0)
+  })
+
+  it("从单个主播的场次返回全部主播，清除网址中的 UID", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderAdmin("/admin", { authenticated: true })
+    await user.click(await screen.findByRole("button", { name: /夜航星/ }))
+    await screen.findByText("1 场，其中 0 场已撤回")
+    await user.click(screen.getByRole("link", { name: "返回主播列表" }))
+
+    expect(await screen.findByRole("heading", { name: "主播列表" })).toBeInTheDocument()
+    expect(router.state.location.href).toBe("/admin")
+    expect(screen.getAllByRole("listitem")).toHaveLength(STREAMERS.length)
+  })
+
+  it("直接打开主播场次也能通过场次管理回到主播列表", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderAdmin("/admin?scope=433351", { authenticated: true })
+    await screen.findByText("1 场，其中 0 场已撤回")
+    expect(screen.getByRole("button", { name: "选择主播" })).toHaveAttribute("aria-pressed", "false")
+    await user.click(screen.getByRole("button", { name: "场次管理" }))
+    expect(await screen.findByRole("heading", { name: "主播列表" })).toBeInTheDocument()
+    expect(router.state.location.href).toBe("/admin")
   })
 
   it("点选主播后按 UID 查场次，切到全部场次时移除 UID", async () => {
@@ -296,7 +348,7 @@ describe("管理页 · 会话自检", () => {
     mock.reset(
       http.get(API_PATH.adminMe, async () => {
         await gate
-        return responses.ok({ authenticated: true })
+        return responses.ok(signedIn)
       }),
     )
     const queryClient = newQueryClient()
@@ -315,7 +367,7 @@ describe("管理页 · 会话自检", () => {
     )
 
     expect(await screen.findByRole("status", { name: "正在加载" })).toBeInTheDocument()
-    expect(screen.queryByRole("heading", { level: 1, name: "管理员登录" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("heading", { level: 1, name: "账号登录" })).not.toBeInTheDocument()
     release()
   })
 })

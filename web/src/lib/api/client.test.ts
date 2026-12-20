@@ -1,6 +1,6 @@
 import { HttpResponse, delay, http } from "msw"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
-import { API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
+import { signedIn, API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
 import {
   cursorOf,
   eventPageResponse,
@@ -316,13 +316,13 @@ describe("管理端凭据", () => {
     mock.reset(
       http.post("*/api/v1/admin/login", async ({ request }) => {
         body = await request.json()
-        return responses.ok({ authenticated: true })
+        return responses.ok(signedIn)
       }),
     )
 
     const client = createApiClient()
-    await expect(client.adminLogin("hunter2")).resolves.toEqual({ authenticated: true })
-    expect(body).toEqual({ password: "hunter2" })
+    await expect(client.adminLogin({ username: "owner", password: "hunter2" })).resolves.toEqual(signedIn)
+    expect(body).toEqual({ username: "owner", password: "hunter2" })
   })
 
   it("浏览器里不再附带任何 Authorization 头", async () => {

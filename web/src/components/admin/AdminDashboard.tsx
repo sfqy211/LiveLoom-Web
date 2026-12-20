@@ -1,11 +1,4 @@
-import {
-  ChromeButton,
-  ChromeLink,
-  MaterialCard,
-  PageContainer,
-  StateView,
-  TopBar,
-} from "@/components/glass"
+import { ChromeButton, ChromeLink, MaterialCard, PageContainer, StateView, TopBar } from "@/components/glass"
 import {
   useAdminSessionList,
   useRestoreSession,
@@ -21,23 +14,45 @@ import { formatArchiveDay } from "@danmaku-kit/ui/display"
 import { cn } from "@/lib/utils"
 import { ChevronLeft, ChevronRight, House, LogOut, RotateCcw, Undo2 } from "lucide-react"
 import { useState, type ReactNode } from "react"
+import type { Account } from "@/lib/api/schemas"
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import { AccountsPanel, AuditPanel, DevicesPanel, PasswordPanel, AccountLabel } from "./AccountPanels"
+import { SubmissionList } from "./SubmissionList"
 import { Classification } from "@/components/streamers/Classification"
 import { StreamerSearch } from "@/components/overview/StreamerSearch"
 import { StreamerAvatar } from "@/components/streamers/StreamerAvatar"
 import { ClassificationDialog } from "@/components/streamers/ClassificationDialog"
 import { describeStreamerError, streamerName } from "@/components/streamers/presenters"
 
+type Panel = "archive" | "submissions" | "devices" | "accounts" | "audit" | "password"
+
 export interface AdminDashboardProps {
+  account: Account
   /** 空值展示名录，all 展示全部场次，其余为精确的主播 UID。 */
   scope?: string
   onSelect: (scope?: string) => void
   onLogout: () => void
 }
 
-export function AdminDashboard({ scope, onSelect, onLogout }: AdminDashboardProps) {
+export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDashboardProps) {
+  const canManage = account.role !== "contributor"
+  const isSuper = account.role === "super_admin"
+  const [panel, setPanel] = useState<Panel>(canManage ? "archive" : "submissions")
+  const tabs: { id: Panel; label: string; visible: boolean }[] = [
+    { id: "archive", label: "场次管理", visible: canManage },
+    { id: "submissions", label: canManage ? "提交记录" : "我的提交", visible: true },
+    { id: "devices", label: isSuper ? "录制设备" : "我的设备", visible: true },
+    { id: "accounts", label: "账号管理", visible: isSuper },
+    { id: "audit", label: "操作日志", visible: isSuper },
+    { id: "password", label: "修改密码", visible: true },
+  ]
+  function selectArchive(next?: string) {
+    setPanel("archive")
+    onSelect(next)
+  }
+  const showingDirectory = panel === "archive" && scope === undefined
   const uid = scope === "all" ? undefined : scope
   const [editing, setEditing] = useState<StreamerSummary | null>(null)
-  const taxonomy = useStreamerTaxonomy()
 
   return (
     <>
@@ -48,24 +63,34 @@ export function AdminDashboard({ scope, onSelect, onLogout }: AdminDashboardProp
           </ChromeLink>
         }
         nav={
-          <nav aria-label="管理导航" className="flex items-center gap-0.5">
-            <ChromeButton
-              variant="bare"
-              aria-pressed={scope !== "all"}
-              onClick={() => onSelect()}
-              className={cn("!px-2 !text-footnote sm:!px-3", scope !== "all" && "!bg-row-active font-semibold")}
-            >
-              选择主播
-            </ChromeButton>
-            <ChromeButton
-              variant="bare"
-              aria-pressed={scope === "all"}
-              onClick={() => onSelect("all")}
-              className={cn("!px-2 !text-footnote sm:!px-3", scope === "all" && "!bg-row-active font-semibold")}
-            >
-              全部场次
-            </ChromeButton>
-          </nav>
+          canManage ? (
+            <nav aria-label="管理导航" className="flex items-center gap-0.5">
+              <ChromeButton
+                variant="bare"
+                aria-pressed={showingDirectory}
+                onClick={() => selectArchive()}
+                className={cn(
+                  "!px-2 !text-footnote sm:!px-3",
+                  showingDirectory && "!bg-row-active font-semibold",
+                )}
+              >
+                选择主播
+              </ChromeButton>
+              <ChromeButton
+                variant="bare"
+                aria-pressed={panel === "archive" && scope === "all"}
+                onClick={() => selectArchive("all")}
+                className={cn(
+                  "!px-2 !text-footnote sm:!px-3",
+                  panel === "archive" && scope === "all" && "!bg-row-active font-semibold",
+                )}
+              >
+                全部场次
+              </ChromeButton>
+            </nav>
+          ) : (
+            <span className="text-subhead font-semibold">贡献中心</span>
+          )
         }
         controls={
           <ChromeButton icon={<LogOut />} aria-label="退出登录" onClick={onLogout} className="!px-2">
@@ -74,25 +99,60 @@ export function AdminDashboard({ scope, onSelect, onLogout }: AdminDashboardProp
         }
       />
       <PageContainer>
-        <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <h1 className="shrink-0 text-title-2 text-label sm:text-large-title">管理面板</h1>
-          <div className="w-full max-w-2xl">
-            <StreamerSearch admin onOpenStreamer={onSelect} />
+        <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0">
+            <h1 className="text-title-2 text-label sm:text-large-title">
+              {canManage ? "管理面板" : "我的录制"}
+            </h1>
+            <AccountLabel account={account} />
           </div>
+          {panel === "archive" && canManage && (
+            <div className="w-full max-w-2xl">
+              <StreamerSearch admin onOpenStreamer={selectArchive} />
+            </div>
+          )}
         </div>
-        {scope === undefined ? (
-          <StreamerAdmin onSelect={onSelect} onEdit={setEditing} />
-        ) : (
-          <SessionAdmin key={scope} uid={uid} onEdit={setEditing} />
-        )}
-        <ClassificationDialog
-          streamer={editing}
-          taxonomy={taxonomy.data}
-          onClose={() => setEditing(null)}
-        />
+        <nav aria-label="账号导航" className="mb-4 flex flex-wrap gap-1 border-b border-separator">
+          {tabs
+            .filter((tab) => tab.visible)
+            .map((tab) => (
+              <button
+                type="button"
+                key={tab.id}
+                aria-pressed={panel === tab.id}
+                className={cn(
+                  "min-h-11 border-b-2 px-2 text-subhead sm:px-3",
+                  panel === tab.id
+                    ? "border-tint font-semibold text-tint"
+                    : "border-transparent text-label-secondary hover:text-label",
+                )}
+                onClick={() => (tab.id === "archive" && uid ? selectArchive() : setPanel(tab.id))}
+              >
+                {tab.label}
+              </button>
+            ))}
+        </nav>
+        {panel === "archive" &&
+          canManage &&
+          (scope === undefined ? (
+            <StreamerAdmin onSelect={selectArchive} onEdit={setEditing} />
+          ) : (
+            <SessionAdmin key={scope} uid={uid} onEdit={setEditing} />
+          ))}
+        {panel === "submissions" && <SubmissionList canManage={canManage} />}
+        {panel === "devices" && <DevicesPanel />}
+        {panel === "accounts" && isSuper && <AccountsPanel account={account} />}
+        {panel === "audit" && isSuper && <AuditPanel />}
+        {panel === "password" && <PasswordPanel onChanged={onLogout} />}
+        {editing && canManage && <EditStreamer streamer={editing} onClose={() => setEditing(null)} />}
       </PageContainer>
     </>
   )
+}
+
+function EditStreamer({ streamer, onClose }: { streamer: StreamerSummary; onClose: () => void }) {
+  const taxonomy = useStreamerTaxonomy()
+  return <ClassificationDialog streamer={streamer} taxonomy={taxonomy.data} onClose={onClose} />
 }
 
 interface StreamerAdminProps {
@@ -122,11 +182,7 @@ function StreamerAdmin({ onSelect, onEdit }: StreamerAdminProps) {
     )
   } else if (list.data.length === 0) {
     content = (
-      <StateView
-        state="empty"
-        title="还没有收录主播"
-        description="收录第一场直播后，主播会出现在这里。"
-      />
+      <StateView state="empty" title="还没有收录主播" description="收录第一场直播后，主播会出现在这里。" />
     )
   } else {
     content = (
@@ -148,7 +204,11 @@ function StreamerAdmin({ onSelect, onEdit }: StreamerAdminProps) {
                     <span className="truncate text-body font-semibold text-label">
                       {streamerName(streamer)}
                     </span>
-                    <Classification org={streamer.org} division={streamer.division} className="overflow-hidden" />
+                    <Classification
+                      org={streamer.org}
+                      division={streamer.division}
+                      className="overflow-hidden"
+                    />
                   </span>
                   <span className="mt-0.5 block break-all text-caption tabular-nums text-label-secondary">
                     UID {streamer.streamer_uid} · 房间 {streamer.room_id}
@@ -193,6 +253,7 @@ function SessionAdmin({ uid, onEdit }: { uid?: string; onEdit: (streamer: Stream
     offset: page * ADMIN_PAGE_SIZE,
     limit: ADMIN_PAGE_SIZE,
   })
+  const [reviewing, setReviewing] = useState<AdminSessionSummary | null>(null)
   const withdraw = useWithdrawSession()
   const restore = useRestoreSession()
 
@@ -211,6 +272,11 @@ function SessionAdmin({ uid, onEdit }: { uid?: string; onEdit: (streamer: Stream
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {uid && (
+          <ChromeLink href="/admin" icon={<ChevronLeft />} size="sm">
+            返回主播列表
+          </ChromeLink>
+        )}
         {streamer ? <StreamerAvatar src={streamer.avatar_url} /> : null}
         <h2 className="min-w-0 break-all text-body font-semibold text-label">
           {streamer ? streamerName(streamer) : uid ? "UID " + uid : "全部场次"}
@@ -231,6 +297,22 @@ function SessionAdmin({ uid, onEdit }: { uid?: string; onEdit: (streamer: Stream
         ) : null}
       </div>
 
+      {reviewing && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setReviewing(null)
+          }}
+        >
+          <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
+            <DialogTitle>场次提交</DialogTitle>
+            <DialogDescription>
+              {reviewing.streamer_name} · {reviewing.title}
+            </DialogDescription>
+            <SubmissionList canManage sessionId={reviewing.session_id} />
+          </DialogContent>
+        </Dialog>
+      )}
       {mutationError ? (
         <p role="alert" className="text-footnote text-danger">
           {mutationError.kind === "missing"
@@ -270,6 +352,7 @@ function SessionAdmin({ uid, onEdit }: { uid?: string; onEdit: (streamer: Stream
                     (withdraw.isPending && withdraw.variables === session.session_id) ||
                     (restore.isPending && restore.variables === session.session_id)
                   }
+                  onReview={() => setReviewing(session)}
                   onWithdraw={() => withdraw.mutate(session.session_id)}
                   onRestore={() => restore.mutate(session.session_id)}
                 />
@@ -311,11 +394,13 @@ function SessionAdmin({ uid, onEdit }: { uid?: string; onEdit: (streamer: Stream
 function AdminSessionRow({
   session,
   busy,
+  onReview,
   onWithdraw,
   onRestore,
 }: {
   session: AdminSessionSummary
   busy: boolean
+  onReview: () => void
   onWithdraw: () => void
   onRestore: () => void
 }) {
@@ -334,10 +419,9 @@ function AdminSessionRow({
           <span className="break-all text-body font-semibold text-label">
             {session.title.trim() || "未填写标题的直播"}
           </span>
+          {session.merge_empty && <span className="text-caption text-label-secondary">暂无合并数据</span>}
           {withdrawn ? (
-            <span className="rounded-sm bg-fill px-1.5 py-0.5 text-caption text-label-secondary">
-              已撤回
-            </span>
+            <span className="rounded-sm bg-fill px-1.5 py-0.5 text-caption text-label-secondary">已撤回</span>
           ) : null}
         </p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-footnote text-label-secondary">
@@ -350,7 +434,7 @@ function AdminSessionRow({
           <span className="tabular-nums">{formatCount(session.event_count)} 条事件</span>
         </p>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 text-caption tabular-nums text-label-tertiary">
-          {!withdrawn ? (
+          {!withdrawn && !session.merge_empty ? (
             <ChromeLink
               href={`/sessions/${session.session_id}`}
               variant="bare"
@@ -359,18 +443,25 @@ function AdminSessionRow({
               在公开站查看
             </ChromeLink>
           ) : null}
-          <span className="min-w-0 truncate select-all" title={session.session_id}>{session.session_id}</span>
+          <span className="min-w-0 truncate select-all" title={session.session_id}>
+            {session.session_id}
+          </span>
         </div>
       </div>
-      {withdrawn ? (
-        <ChromeButton size="sm" icon={<Undo2 />} disabled={busy} onClick={onRestore}>
-          恢复
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <ChromeButton size="sm" onClick={onReview}>
+          查看提交
         </ChromeButton>
-      ) : (
-        <ChromeButton size="sm" variant="filled" disabled={busy} onClick={onWithdraw}>
-          撤回
-        </ChromeButton>
-      )}
+        {withdrawn ? (
+          <ChromeButton size="sm" icon={<Undo2 />} disabled={busy} onClick={onRestore}>
+            恢复
+          </ChromeButton>
+        ) : (
+          <ChromeButton size="sm" variant="filled" disabled={busy} onClick={onWithdraw}>
+            撤回
+          </ChromeButton>
+        )}
+      </div>
     </li>
   )
 }

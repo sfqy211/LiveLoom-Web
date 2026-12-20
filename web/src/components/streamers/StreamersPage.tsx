@@ -1,7 +1,8 @@
 import { ChromeButton, PageContainer, PageHeader, StateView, TopBar } from "@/components/glass"
 import { Loader2, RotateCcw } from "lucide-react"
-import { useEffect, useMemo, useRef, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useStreamerList, type StreamersSearch } from "@/lib/api"
+import { useFavorites } from "@/lib/favorites"
 import { StreamerCatalog } from "./StreamerCatalog"
 import { describeStreamerEmpty, describeStreamerError } from "./presenters"
 
@@ -49,6 +50,9 @@ export function StreamersPage({
   })
   // 不新建数组：effect 的依赖里有它，每次渲染都是新引用会让自动锁定反复触发
   const streamers = useMemo(() => list.data ?? [], [list.data])
+  const favorites = useFavorites()
+  const [savedOnly, setSavedOnly] = useState(false)
+  const visible = savedOnly ? streamers.filter((s) => favorites.includes(s.streamer_uid)) : streamers
   const busy = list.isPlaceholderData && list.isFetching
 
   // ---- 搜索命中唯一一位时，直接进他的详情页 ----
@@ -83,6 +87,9 @@ export function StreamersPage({
         }
       />
     )
+  } else if (savedOnly && visible.length === 0) {
+    content = <StateView state="empty" title="当前列表里没有收藏的主播"
+      description="在主播详情页点收藏，记录会保存在当前浏览器中。" />
   } else if (streamers.length === 0) {
     content = (
       <StateView
@@ -95,7 +102,7 @@ export function StreamersPage({
   } else {
     content = (
       <>
-        <StreamerCatalog streamers={streamers} busy={busy} />
+        <StreamerCatalog streamers={visible} busy={busy} />
       </>
     )
   }
@@ -108,7 +115,15 @@ export function StreamersPage({
         <PageHeader
           title="主播名录"
           description="按所属社团与分区查看每位主播录过多少场。点开一位，看他的活跃度和全部场次。"
-          actions={busy ? <RefreshingLabel /> : undefined}
+          actions={
+            <div className="flex items-center gap-2">
+              {busy && <RefreshingLabel />}
+              <ChromeButton aria-pressed={savedOnly} variant={savedOnly ? "filled" : "plain"}
+                onClick={() => setSavedOnly(!savedOnly)}>
+                {savedOnly ? "查看全部" : "只看收藏"}
+              </ChromeButton>
+            </div>
+          }
         />
         <div className="flex flex-col gap-4">{content}</div>
       </PageContainer>

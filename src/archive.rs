@@ -51,41 +51,12 @@ impl Archive {
             tx.commit().await?;
             return Ok((id, true));
         }
-        let row = tx
-            .query_opt(
-                "SELECT room_id, observed_until_ms FROM ll_sessions WHERE session_id=$1",
-                &[&id],
-            )
-            .await?;
-        let mut observed_until = batch.live_start_ms;
-        if let Some(row) = row {
-            if row.get::<_, String>("room_id") != batch.room_id {
-                return Err(ApiError::conflict("room_id conflicts with session"));
-            }
-            observed_until = row.get("observed_until_ms");
+        crate::submissions::capture_base(&tx, id).await?;
+        Self::apply_batch(&tx, id, &batch).await?;
+        if batch.avatar_url.is_some() || batch.guild.is_some() {
+            crate::submissions::profile_lock(&tx, &batch.streamer_uid).await?;
+            crate::submissions::capture_profile(&tx, &batch.streamer_uid).await?;
         }
-        // 归档的终点只由 B 站事件时间决定：最晚一条消息的时间 +1ms。
-        // 没有覆盖区间，也就没有各节点本机时钟参与。
-        if let Some(last) = batch
-            .events
-            .iter()
-            .filter_map(|event| timeline::event_millis(event.timestamp).ok())
-            .max()
-        {
-            observed_until = observed_until.max(last + 1);
-        }
-        tx.execute(
-            "INSERT INTO ll_sessions (session_id, streamer_uid, room_id, streamer_name, title, cover_url, live_start_ms, observed_until_ms)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-             -- 多节点并发上传时后到的批次可能数值更小，必须取最大值，
-             -- 直接覆盖会让归档终点倒退。
-             -- 封面只在有值时补写：老节点不带封面，不能让它的空值把新节点写好的封面抹掉。
-             ON CONFLICT (session_id) DO UPDATE
-                SET observed_until_ms=GREATEST(ll_sessions.observed_until_ms, excluded.observed_until_ms),
-                    cover_url=COALESCE(ll_sessions.cover_url, excluded.cover_url)",
-            &[&id, &batch.streamer_uid, &batch.room_id, &batch.streamer_name, &batch.title, &batch.cover_url, &batch.live_start_ms, &observed_until],
-        ).await?;
-
         // 主播头像与所属公会写在主播档案上：它们都是「人」的属性，不是某一场的。
         // 两个字段都是三态：
         // - 头像：缺省保留原值；有值覆盖；
@@ -137,6 +108,66 @@ impl Archive {
             .await?;
         }
 
+        tx.execute(
+            "INSERT INTO ll_batches (batch_id, session_id, digest, node_id) VALUES ($1,$2,$3,$4)",
+            &[&batch.batch_id, &id, &digest, &node_id],
+        )
+        .await?;
+        tx.execute(
+            "INSERT INTO ll_submissions (batch_id, payload) VALUES ($1,$2)",
+            &[&batch.batch_id, &serde_json::to_value(&batch)?],
+        )
+        .await?;
+        tx.commit().await?;
+        self.cache.changed();
+        Ok((id, false))
+    }
+
+    /// 正常上传和审核重放共用同一套事件、状态及采样合并规则。
+    pub(crate) async fn apply_batch(
+        tx: &Transaction<'_>,
+        id: Uuid,
+        batch: &Batch,
+    ) -> Result<(), ApiError> {
+        let row = tx
+            .query_opt(
+                "SELECT room_id, observed_until_ms FROM ll_sessions WHERE session_id=$1 AND NOT merge_empty",
+                &[&id],
+            )
+            .await?;
+        let mut observed_until = batch.live_start_ms;
+        if let Some(row) = row {
+            if row.get::<_, String>("room_id") != batch.room_id {
+                return Err(ApiError::conflict("room_id conflicts with session"));
+            }
+            observed_until = row.get("observed_until_ms");
+        }
+        // 归档的终点只由 B 站事件时间决定：最晚一条消息的时间 +1ms。
+        // 没有覆盖区间，也就没有各节点本机时钟参与。
+        if let Some(last) = batch
+            .events
+            .iter()
+            .filter_map(|event| timeline::event_millis(event.timestamp).ok())
+            .max()
+        {
+            observed_until = observed_until.max(last + 1);
+        }
+        tx.execute(
+            "INSERT INTO ll_sessions (session_id, streamer_uid, room_id, streamer_name, title, cover_url, live_start_ms, observed_until_ms)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             -- 多节点并发上传时后到的批次可能数值更小，必须取最大值，
+             -- 直接覆盖会让归档终点倒退。
+             -- 封面只在有值时补写：老节点不带封面，不能让它的空值把新节点写好的封面抹掉。
+             ON CONFLICT (session_id) DO UPDATE
+                SET merge_empty=false,
+                    room_id=CASE WHEN ll_sessions.merge_empty THEN excluded.room_id ELSE ll_sessions.room_id END,
+                    streamer_name=CASE WHEN ll_sessions.merge_empty THEN excluded.streamer_name ELSE ll_sessions.streamer_name END,
+                    title=CASE WHEN ll_sessions.merge_empty THEN excluded.title ELSE ll_sessions.title END,
+                    observed_until_ms=GREATEST(ll_sessions.observed_until_ms, excluded.observed_until_ms),
+                    cover_url=COALESCE(ll_sessions.cover_url, excluded.cover_url)",
+            &[&id, &batch.streamer_uid, &batch.room_id, &batch.streamer_name, &batch.title, &batch.cover_url, &batch.live_start_ms, &observed_until],
+        ).await?;
+
         // 事件整条存进 jsonb：公开归档就是共享内核的 DanmakuEvent，网页端
         // 与客户端渲染同一个对象。事件类型、归类、发送者与时间单独成列，
         // 供过滤、排序与按用户查询使用。
@@ -173,8 +204,8 @@ impl Archive {
             return Err(ApiError::conflict("message_id has conflicting content"));
         }
         tx.execute(
-            "INSERT INTO ll_events (session_id,message_id,event_type,category,uid,username,event_ts_ms,payload)
-             SELECT $1, message_id, event_type, category, uid, username, event_ts_ms, payload
+            "INSERT INTO ll_events (session_id,message_id,event_type,category,uid,username,event_ts_ms,payload,from_submission)
+             SELECT $1, message_id, event_type, category, uid, username, event_ts_ms, payload,true
              FROM jsonb_to_recordset($2)
              AS incoming(message_id text, event_type text, category text, uid bigint, username text, event_ts_ms bigint, payload jsonb)
              ON CONFLICT (session_id,message_id) DO NOTHING",
@@ -336,20 +367,13 @@ impl Archive {
             }
         }
 
-        tx.execute(
-            "INSERT INTO ll_batches (batch_id, session_id, digest, node_id) VALUES ($1,$2,$3,$4)",
-            &[&batch.batch_id, &id, &digest, &node_id],
-        )
-        .await?;
-        tx.commit().await?;
-        self.cache.changed();
-        Ok((id, false))
+        Ok(())
     }
 
     /// 撤回一场直播：打上时间戳、并把它记进「不许再上传」的墓碑表。
     ///
     /// 不再删除数据行——管理员点错时可以调用 [`Self::restore`] 恢复。
-    pub(crate) async fn withdraw(&self, id: Uuid) -> Result<(), ApiError> {
+    pub(crate) async fn withdraw(&self, id: Uuid, actor: Uuid) -> Result<(), ApiError> {
         let mut db = self.connect().await?;
         let tx = db.transaction().await?;
         session_lock(&tx, &id).await?;
@@ -369,6 +393,7 @@ impl Archive {
             &[&id],
         )
         .await?;
+        crate::auth::audit(&tx, actor, "withdraw_session", id).await?;
         tx.commit().await?;
         drop(db);
         self.cache.invalidate().await;
@@ -376,7 +401,7 @@ impl Archive {
     }
 
     /// 恢复一场被撤回的直播：清掉时间戳和墓碑，节点之后可以重新上传。
-    pub(crate) async fn restore(&self, id: Uuid) -> Result<(), ApiError> {
+    pub(crate) async fn restore(&self, id: Uuid, actor: Uuid) -> Result<(), ApiError> {
         let mut db = self.connect().await?;
         let tx = db.transaction().await?;
         session_lock(&tx, &id).await?;
@@ -393,6 +418,7 @@ impl Archive {
         if count == 0 && tombstone == 0 {
             return Err(ApiError::not_found("session is not withdrawn"));
         }
+        crate::auth::audit(&tx, actor, "restore_session", id).await?;
         tx.commit().await?;
         drop(db);
         self.cache.invalidate().await;

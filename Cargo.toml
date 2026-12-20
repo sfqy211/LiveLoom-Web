@@ -25,6 +25,7 @@ uuid = { version = "1", features = ["serde", "v5", "v4"] }
 bb8 = "0.9"
 bb8-postgres = "0.9"
 dotenvy = "0.15"
+argon2 = "0.5"
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json"] }

@@ -521,7 +521,7 @@ async fn fetch_summary(
                     s.live_start_ms, s.observed_until_ms, s.ended, s.live_end_ms,
                     s.end_source, s.watched, s.likes, s.cover_url,
                     (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
-             FROM ll_sessions s WHERE s.session_id=$1 AND s.withdrawn_at_ms IS NULL",
+             FROM ll_sessions s WHERE s.session_id=$1 AND s.withdrawn_at_ms IS NULL AND NOT s.merge_empty",
             &[&session_id],
         )
         .await?;
@@ -569,7 +569,7 @@ pub async fn list_sessions(
     let db = state.connect().await?;
     let (start, end) = bounds.unzip();
     // 同一条 WHERE 既给列表用，也给总数用：条件必须完全一致，否则页数会算错。
-    const FILTER: &str = "s.withdrawn_at_ms IS NULL
+    const FILTER: &str = "s.withdrawn_at_ms IS NULL AND NOT s.merge_empty
                AND ($1::text IS NULL OR s.streamer_uid = $1 OR s.streamer_name ILIKE '%' || $1 || '%')
                AND ($2::text IS NULL OR s.streamer_uid = $2)
                AND ($3::bigint IS NULL OR s.live_start_ms >= $3)
@@ -659,12 +659,12 @@ pub(crate) async fn load_overview(
                         count(*) FILTER (WHERE NOT ended),
                         count(DISTINCT streamer_uid) FILTER (WHERE NOT ended),
                         min(live_start_ms)
-                 FROM ll_sessions WHERE withdrawn_at_ms IS NULL
+                 FROM ll_sessions WHERE withdrawn_at_ms IS NULL AND NOT merge_empty
              ) s CROSS JOIN (
                  SELECT coalesce(sum(events),0)::bigint AS events,
                         coalesce(sum(chats),0)::bigint AS chats
                  FROM ll_overview_hours JOIN ll_sessions USING (session_id)
-                 WHERE withdrawn_at_ms IS NULL
+                 WHERE withdrawn_at_ms IS NULL AND NOT merge_empty
              ) h",
             &[],
         )
@@ -711,7 +711,7 @@ pub(crate) async fn load_overview(
             "SELECT CASE WHEN hour_ms < $1 THEN -1 ELSE (hour_ms - $1) / $2 END AS bucket,
                     sum(events)::bigint, sum(entries)::bigint, sum(chats)::bigint, sum(gifts)::bigint
              FROM ll_overview_hours JOIN ll_sessions USING (session_id)
-             WHERE withdrawn_at_ms IS NULL AND hour_ms >= $3 AND hour_ms < $4
+             WHERE withdrawn_at_ms IS NULL AND NOT merge_empty AND hour_ms >= $3 AND hour_ms < $4
              GROUP BY bucket",
             &[&start_ms, &spec.bucket_ms, &(start_ms - spec.span_ms), &end_ms],
         )
@@ -742,7 +742,7 @@ pub(crate) async fn load_overview(
             "SELECT ((o.at_ms - $1) / $2)::bigint AS bucket, avg(o.online)::float8
              FROM ll_online_samples o
              JOIN ll_sessions s ON s.session_id = o.session_id
-             WHERE s.withdrawn_at_ms IS NULL
+             WHERE s.withdrawn_at_ms IS NULL AND NOT s.merge_empty
                AND o.at_ms >= $1 AND o.at_ms < $3
              GROUP BY bucket",
             &[&start_ms, &spec.bucket_ms, &end_ms],
@@ -762,7 +762,7 @@ pub(crate) async fn load_overview(
         .query(
             "SELECT live_start_ms, coalesce(live_end_ms, observed_until_ms)
              FROM ll_sessions
-             WHERE withdrawn_at_ms IS NULL
+             WHERE withdrawn_at_ms IS NULL AND NOT merge_empty
                AND live_start_ms < $2 AND coalesce(live_end_ms, observed_until_ms) > $1",
             &[&start_ms, &end_ms],
         )
@@ -870,7 +870,7 @@ async fn match_streamer_uids(
                     (array_agg(s.streamer_name ORDER BY s.live_start_ms DESC))[1],
                     (array_agg(s.room_id ORDER BY s.live_start_ms DESC))[1]
              FROM ll_sessions s
-             WHERE $1::boolean OR s.withdrawn_at_ms IS NULL
+             WHERE $1::boolean OR s.withdrawn_at_ms IS NULL AND NOT s.merge_empty
              GROUP BY s.streamer_uid",
             &[&include_withdrawn],
         )
@@ -971,14 +971,14 @@ async fn streamer_directory(
                     (SELECT coalesce(max(o.online), 0) FROM ll_online_samples o
                      WHERE o.session_id = (SELECT session_id FROM ll_sessions
                                            WHERE streamer_uid = s.streamer_uid
-                                             AND ($6::boolean OR withdrawn_at_ms IS NULL)
+                                             AND ($6::boolean OR withdrawn_at_ms IS NULL AND NOT merge_empty)
                                            ORDER BY live_start_ms DESC LIMIT 1))
              FROM (
                  SELECT s.*,
                         (SELECT coalesce(sum(h.events), 0)::bigint
                          FROM ll_overview_hours h WHERE h.session_id = s.session_id) AS event_count
                  FROM ll_sessions s
-                 WHERE ($6::boolean OR s.withdrawn_at_ms IS NULL)
+                 WHERE ($6::boolean OR s.withdrawn_at_ms IS NULL AND NOT s.merge_empty)
                    AND ($1::text[] IS NULL OR s.streamer_uid = ANY($1::text[]))
              ) s
              LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
@@ -1041,7 +1041,7 @@ pub async fn streamer_taxonomy(
             "SELECT p.org, p.division, count(DISTINCT s.streamer_uid)
              FROM ll_sessions s
              LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
-             WHERE s.withdrawn_at_ms IS NULL
+             WHERE s.withdrawn_at_ms IS NULL AND NOT s.merge_empty
              GROUP BY p.org, p.division
              ORDER BY p.org NULLS LAST, p.division NULLS LAST",
             &[],
@@ -1109,7 +1109,7 @@ pub async fn streamer_profile(
                     (SELECT count(*) FROM ll_events e
                      WHERE e.session_id IN (
                          SELECT session_id FROM ll_sessions
-                         WHERE streamer_uid=$1 AND withdrawn_at_ms IS NULL
+                         WHERE streamer_uid=$1 AND withdrawn_at_ms IS NULL AND NOT merge_empty
                      ))::bigint,
                     coalesce(sum(s.watched),0)::bigint,
                     coalesce(sum(s.likes),0)::bigint,
@@ -1121,7 +1121,7 @@ pub async fn streamer_profile(
                     max(p.avatar_url)
              FROM ll_sessions s
              LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
-             WHERE s.streamer_uid=$1 AND s.withdrawn_at_ms IS NULL",
+             WHERE s.streamer_uid=$1 AND s.withdrawn_at_ms IS NULL AND NOT s.merge_empty",
             &[&uid],
         )
         .await?;
@@ -1165,7 +1165,7 @@ pub async fn streamer_profile(
                     coalesce(sum((SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id)),0)::bigint,
                     coalesce(sum(watched),0)::bigint
              FROM ll_sessions s
-             WHERE streamer_uid=$1 AND withdrawn_at_ms IS NULL
+             WHERE streamer_uid=$1 AND withdrawn_at_ms IS NULL AND NOT merge_empty
                AND live_start_ms >= $2 AND live_start_ms < $3
              GROUP BY day
              ORDER BY day",
@@ -1427,6 +1427,7 @@ pub struct AdminSessionSummary {
     pub summary: SessionSummary,
     /// 撤回时间；null 表示正常可见。
     pub withdrawn_at_ms: Option<i64>,
+    pub merge_empty: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1481,7 +1482,7 @@ pub async fn admin_list_sessions(
                         s.end_source, s.watched, s.likes, s.cover_url,
                         (SELECT coalesce(sum(h.events), 0)::bigint
                          FROM ll_overview_hours h WHERE h.session_id = s.session_id) AS event_count,
-                        s.withdrawn_at_ms
+                        s.withdrawn_at_ms, s.merge_empty
                  FROM ll_sessions s
                  WHERE {FILTER}
                  ORDER BY s.live_start_ms DESC, s.session_id
@@ -1510,6 +1511,7 @@ pub async fn admin_list_sessions(
                 event_count: row.get(13),
             },
             withdrawn_at_ms: row.get(14),
+            merge_empty: row.get(15),
         })
         .collect();
     Ok(Json(AdminSessionListResponse {
@@ -1541,8 +1543,8 @@ pub async fn status(
     let db = state.connect().await?;
     let row = db
         .query_one(
-            "SELECT (SELECT count(*) FROM ll_sessions WHERE NOT ended AND withdrawn_at_ms IS NULL),
-                    (SELECT count(DISTINCT streamer_uid) FROM ll_sessions WHERE withdrawn_at_ms IS NULL)",
+            "SELECT (SELECT count(*) FROM ll_sessions WHERE NOT ended AND withdrawn_at_ms IS NULL AND NOT merge_empty),
+                    (SELECT count(DISTINCT streamer_uid) FROM ll_sessions WHERE withdrawn_at_ms IS NULL AND NOT merge_empty)",
             &[],
         )
         .await?;

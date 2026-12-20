@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event"
 import { http } from "msw"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { routeTree } from "@/routeTree.gen"
-import { API_PATH, createApiMock, responses } from "@/test/fixtures/api-handlers"
+import { signedIn, API_PATH, createApiMock, responses } from "@/test/fixtures/api-handlers"
 import { STREAMERS, streamerProfileFixture, taxonomyFixture } from "@/test/fixtures/api-overview"
 import { sessions } from "@/test/fixtures/api-sessions"
 import { parseSearch, stringifySearch } from "@/lib/search-params"
@@ -27,7 +27,7 @@ function newQueryClient() {
 /** 名录 + 汇总 + 详情 + 场次，全部走替身。 */
 function handlers(writeHandler = http.put(API_PATH.adminProfile, () => responses.ok({}))) {
   return [
-    http.get(API_PATH.adminMe, () => responses.ok({ authenticated: true })),
+    http.get(API_PATH.adminMe, () => responses.ok(signedIn)),
     http.get(API_PATH.adminStreamers, () => responses.ok({ streamers: STREAMERS })),
     http.get(API_PATH.streamerTaxonomy, () => responses.ok(taxonomyFixture())),
     http.get(API_PATH.streamerProfile, ({ request }) => {

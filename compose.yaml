@@ -34,8 +34,7 @@ services:
       DATABASE_URL: postgres://liveloom:${POSTGRES_PASSWORD}@db/liveloom?sslmode=disable
       # 首页统计缓存。留空也可以启动，只是不走缓存。
       LIVELOOM_REDIS_URL: redis://redis:6379
-      # 管理面板的登录密码。浏览器只拿它换一个 HttpOnly 会话 cookie，
-      # 密码本身不会进前端构建。
+      # 首次创建超级管理员和运维脚本使用的密钥。日常登录使用独立账号。
       LIVELOOM_ADMIN_TOKEN: ${LIVELOOM_ADMIN_TOKEN:?set a separate random admin token}
       LIVELOOM_INGEST_SOCKET: /run/liveloom/ingest.sock
     volumes:

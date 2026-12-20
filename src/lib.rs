@@ -1,3 +1,4 @@
+mod accounts;
 mod archive;
 mod auth;
 mod cache;
@@ -5,6 +6,7 @@ mod events;
 mod nodes;
 mod profiles;
 mod query;
+mod submissions;
 mod timeline;
 
 use anyhow::{ensure, Context};
@@ -52,10 +54,9 @@ impl Settings {
 
 pub struct Archive {
     db: bb8::Pool<PgManager>,
-    /// 管理员密码的 SHA-256。密码本身只来自环境变量，不落库、不进前端。
+    /// 初始化与运维 API 使用的密钥摘要。
     admin_token: [u8; 32],
-    /// 浏览器会话表（内存）。见 `auth` 模块。
-    sessions: auth::Sessions,
+    limits: auth::LoginLimits,
     /// 首页统计缓存与后台刷新通知。
     cache: cache::Cache,
 }
@@ -78,6 +79,9 @@ impl ApiError {
             StatusCode::SERVICE_UNAVAILABLE,
             Cow::Borrowed("archive unavailable; retry"),
         )
+    }
+    fn forbidden() -> Self {
+        Self(StatusCode::FORBIDDEN, Cow::Borrowed("forbidden"))
     }
     fn unauthorized() -> Self {
         Self(StatusCode::UNAUTHORIZED, Cow::Borrowed("unauthorized"))
@@ -160,6 +164,7 @@ impl Archive {
             .await?;
         tx.batch_execute(include_str!("migrate-overview.sql"))
             .await?;
+        tx.batch_execute(include_str!("accounts.sql")).await?;
         let namespace: String = tx
             .query_one(
                 "SELECT current_database() || ':' || current_schema() || ':' ||
@@ -175,7 +180,7 @@ impl Archive {
         let state = Arc::new(Self {
             db,
             admin_token: Sha256::digest(settings.admin_token).into(),
-            sessions: auth::Sessions::default(),
+            limits: auth::LoginLimits::default(),
             cache,
         });
         state.start_overview_refresh(updates);
@@ -248,19 +253,21 @@ async fn ingest(
 }
 
 async fn withdraw(
+    Extension(actor): Extension<auth::Account>,
     State(state): State<Arc<Archive>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    state.withdraw(id).await?;
+    state.withdraw(id, actor.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// 恢复一场被撤回的直播（管理端）。
 async fn restore_session(
+    Extension(actor): Extension<auth::Account>,
     State(state): State<Arc<Archive>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    state.restore(id).await?;
+    state.restore(id, actor.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -291,12 +298,42 @@ pub fn router(state: Arc<Archive>) -> Router {
     // 管理员界面：浏览器会话。登录/登出/自检是公开的，其余都要 cookie。
     let session_admin = Router::new()
         .route("/api/v1/admin/streamers", get(query::admin_list_streamers))
-        .route("/api/v1/admin/streamers/{uid}/profile", put(profiles::set_profile))
+        .route(
+            "/api/v1/admin/streamers/{uid}/profile",
+            put(profiles::set_profile),
+        )
         .route("/api/v1/admin/sessions/{id}", delete(withdraw))
         .route("/api/v1/admin/sessions/{id}/restore", post(restore_session))
         .route("/api/v1/admin/sessions", get(query::admin_list_sessions))
-        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require_session));
+        .route_layer(middleware::from_fn(auth::require_admin))
+        .route("/api/v1/admin/submissions", get(submissions::list))
+        .route(
+            "/api/v1/admin/submissions/{id}",
+            get(submissions::detail).put(submissions::moderate),
+        )
+        .route(
+            "/api/v1/admin/accounts",
+            get(accounts::list).post(accounts::create),
+        )
+        .route(
+            "/api/v1/admin/accounts/{id}/role",
+            put(accounts::change_role),
+        )
+        .route("/api/v1/admin/invitations", post(accounts::invite))
+        .route("/api/v1/admin/audit", get(accounts::log))
+        .route(
+            "/api/v1/admin/devices",
+            get(accounts::devices).post(accounts::pair_device),
+        )
+        .route("/api/v1/admin/devices/{id}", delete(accounts::revoke))
+        .route("/api/v1/admin/password", put(accounts::change_password))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_session,
+        ));
     let session_entry = Router::new()
+        .route("/api/v1/admin/setup", post(auth::setup))
+        .route("/api/v1/recorder/login", post(accounts::device_login))
         .route("/api/v1/admin/login", post(auth::login))
         .route("/api/v1/admin/logout", post(auth::logout))
         .route("/api/v1/admin/me", get(auth::me));
@@ -312,13 +349,27 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route("/api/v1/sessions/{id}", get(query::session_detail))
         .route("/api/v1/sessions/{id}/events", get(query::session_events))
         .route("/api/v1/sessions/{id}/online", get(query::session_online))
-        .route("/api/v1/sessions/{id}/room-changes", get(query::session_room_changes));
+        .route(
+            "/api/v1/sessions/{id}/room-changes",
+            get(query::session_room_changes),
+        );
     Router::new()
         .route("/health", get(health))
         .merge(public)
         .merge(upload)
         .merge(ops)
-        .merge(session_entry)
-        .merge(session_admin)
+        .merge(
+            session_admin
+                .merge(session_entry)
+                .layer(middleware::map_response(
+                    |mut response: Response| async move {
+                        response.headers_mut().insert(
+                            CACHE_CONTROL,
+                            axum::http::HeaderValue::from_static("no-store"),
+                        );
+                        response
+                    },
+                )),
+        )
         .with_state(state)
 }

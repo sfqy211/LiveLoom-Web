@@ -5,6 +5,15 @@
  * 组件和 hook 只需要区分 kind；请求被调用方中止时原样抛出，不包装成错误态。
  */
 import {
+  accountSchema,
+  accountListSchema,
+  invitationSchema,
+  deviceListSchema,
+  deviceCredentialSchema,
+  submissionsSchema,
+  submissionDetailSchema,
+  auditSchema,
+  type Account,
   adminSessionListResponseSchema,
   statusSchema,
   adminSessionSchema,
@@ -140,6 +149,12 @@ export interface ApiClientOptions {
   timeoutMs?: number
 }
 
+export interface LoginInput {
+  username: string
+  password: string
+  setup_key?: string
+}
+
 export interface ApiClient {
   fetchOverview(params?: OverviewParams, signal?: AbortSignal): Promise<Overview>
   ping(signal?: AbortSignal): Promise<number>
@@ -156,7 +171,19 @@ export interface ApiClient {
 
   // ---- 管理端（靠 HttpOnly 会话 cookie，不需要任何前端令牌）----
   fetchAdminSession(signal?: AbortSignal): Promise<AdminSession>
-  adminLogin(password: string): Promise<AdminSession>
+  adminLogin(input: LoginInput): Promise<AdminSession>
+  accounts(): Promise<z.output<typeof accountListSchema>>
+  createAccount(input: LoginInput & { role: Account["role"] }): Promise<Account>
+  changeRole(id: string, role: Account["role"]): Promise<void>
+  changePassword(input: { current_password: string; password: string }): Promise<void>
+  invite(): Promise<z.output<typeof invitationSchema>>
+  devices(): Promise<z.output<typeof deviceListSchema>>
+  pairDevice(name: string): Promise<z.output<typeof deviceCredentialSchema>>
+  revokeDevice(id: string): Promise<void>
+  audit(): Promise<z.output<typeof auditSchema>>
+  submissions(sessionId: string | undefined, offset: number): Promise<z.output<typeof submissionsSchema>>
+  submissionDetail(id: string): Promise<z.output<typeof submissionDetailSchema>>
+  moderate(id: string, included: boolean): Promise<void>
   adminLogout(): Promise<void>
   fetchAdminSessionList(
     params: AdminSessionListParams,
@@ -316,8 +343,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   async function request<T>(
     path: string,
     schema: z.ZodType<T>,
-    query: QueryParams | undefined,
-    signal: AbortSignal | undefined,
+    query?: QueryParams,
+    signal?: AbortSignal,
     init: { method?: string; body?: unknown } = {},
   ): Promise<T> {
     const { status, body } = await exchange(path, init, query, signal)
@@ -422,12 +449,29 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       return request("/api/v1/admin/me", adminSessionSchema, undefined, signal)
     },
 
-    adminLogin(password) {
-      return request("/api/v1/admin/login", adminSessionSchema, undefined, undefined, {
+    adminLogin(input) {
+      const path = input.setup_key !== undefined ? "setup" : "login"
+      return request(`/api/v1/admin/${path}`, adminSessionSchema, undefined, undefined, {
         method: "POST",
-        body: { password },
+        body: input,
       })
     },
+    accounts: () => request("/api/v1/admin/accounts", accountListSchema),
+    createAccount: (body) => request("/api/v1/admin/accounts", accountSchema, undefined, undefined, { method: "POST", body }),
+    changeRole: (id, role) => writeRequest(`/api/v1/admin/accounts/${id}/role`, "PUT", { role }, undefined),
+    changePassword: (body) => writeRequest("/api/v1/admin/password", "PUT", body, undefined),
+    invite: () => request("/api/v1/admin/invitations", invitationSchema, undefined, undefined, { method: "POST" }),
+    devices: () => request("/api/v1/admin/devices", deviceListSchema),
+    pairDevice: (name) => request("/api/v1/admin/devices", deviceCredentialSchema, undefined, undefined, {
+      method: "POST", body: { name },
+    }),
+    revokeDevice: (id) => writeRequest(`/api/v1/admin/devices/${id}`, "DELETE", undefined, undefined),
+    audit: () => request("/api/v1/admin/audit", auditSchema),
+    submissions: (sessionId, offset) =>
+      request("/api/v1/admin/submissions", submissionsSchema, { session_id: sessionId, offset }),
+    submissionDetail: (id) => request(`/api/v1/admin/submissions/${id}`, submissionDetailSchema),
+    moderate: (id, included) =>
+      writeRequest(`/api/v1/admin/submissions/${id}`, "PUT", { included }, undefined),
 
     async adminLogout() {
       await exchange("/api/v1/admin/logout", { method: "POST" }, undefined, undefined)
@@ -517,7 +561,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   }
 }
 
-const defaultClient = createApiClient()
+export const defaultClient = createApiClient()
 
 export const fetchOverview = defaultClient.fetchOverview
 export const ping = defaultClient.ping

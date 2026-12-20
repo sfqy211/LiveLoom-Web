@@ -46,8 +46,8 @@ pub(crate) struct NodeRequest {
 }
 
 #[derive(Serialize)]
-struct Node {
-    id: Uuid,
+pub(crate) struct Node {
+    pub(crate) id: Uuid,
     name: String,
     created_at_ms: i64,
     revoked_at_ms: Option<i64>,
@@ -65,9 +65,9 @@ impl From<Row> for Node {
 }
 
 #[derive(Serialize)]
-struct IssuedNode {
+pub(crate) struct IssuedNode {
     #[serde(flatten)]
-    node: Node,
+    pub(crate) node: Node,
     token: String,
 }
 
@@ -75,7 +75,21 @@ pub(crate) async fn issue(
     State(state): State<Arc<Archive>>,
     Json(request): Json<NodeRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let name = request.name.trim();
+    let db = state.connect().await?;
+    let issued = issue_device(&*db, &request.name, None).await?;
+    Ok((
+        StatusCode::CREATED,
+        [(CACHE_CONTROL, "no-store")],
+        Json(issued),
+    ))
+}
+
+pub(crate) async fn issue_device(
+    db: &impl GenericClient,
+    name: &str,
+    owner: Option<Uuid>,
+) -> Result<IssuedNode, ApiError> {
+    let name = name.trim();
     if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
         return Err(ApiError::invalid(
             "node name must contain 1 to 80 characters without control characters",
@@ -88,20 +102,15 @@ pub(crate) async fn issue(
         Uuid::new_v4().simple()
     );
     let token_digest = Sha256::digest(token.as_bytes());
-    let db = state.connect().await?;
     let node = Node::from(
         db.query_one(
-            "INSERT INTO ll_nodes (id, name, token_digest) VALUES ($1,$2,$3)
+            "INSERT INTO ll_nodes (id, name, token_digest, account_id) VALUES ($1,$2,$3,$4)
              RETURNING id, name, created_at_ms, revoked_at_ms",
-            &[&id, &name, &token_digest.as_slice()],
+            &[&id, &name, &token_digest.as_slice(), &owner],
         )
         .await?,
     );
-    Ok((
-        StatusCode::CREATED,
-        [(CACHE_CONTROL, "no-store")],
-        Json(IssuedNode { node, token }),
-    ))
+    Ok(IssuedNode { node, token })
 }
 
 pub(crate) async fn list(State(state): State<Arc<Archive>>) -> Result<impl IntoResponse, ApiError> {

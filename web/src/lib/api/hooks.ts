@@ -36,6 +36,7 @@ import {
   setStreamerProfile,
   withdrawSession,
   type AdminSessionListParams,
+  type LoginInput,
   type SessionPage,
   type StreamerListParams,
   type StreamerProfileParams,
@@ -362,9 +363,21 @@ export const adminKeys = {
 }
 
 export function useAdminSession(): UseQueryResult<AdminSession, ApiError> {
+  const queryClient = useQueryClient()
   return useQuery<AdminSession, ApiError>({
     queryKey: adminKeys.session,
-    queryFn: ({ signal }) => fetchAdminSession(signal),
+    queryFn: async ({ signal }) => {
+      const session = await fetchAdminSession(signal)
+      const previous = queryClient.getQueryData<AdminSession>(adminKeys.session)
+      // 其他标签页切换账号或权限时，清除上一个账号的设备和提交记录。
+      if (previous?.authenticated && (!session.authenticated ||
+          previous.account.id !== session.account.id || previous.account.role !== session.account.role)) {
+        queryClient.removeQueries({ queryKey: ["admin"], predicate: (query) => query.queryKey[1] !== "session" })
+      }
+      return session
+    },
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => query.state.data?.authenticated ? 60_000 : false,
     // 会话状态是「当前这一下」的事实，不做缓存复用：登录/登出都会让它瞬间变化，
     // 用 staleTime 省掉的那一次请求，换来的是「刚登录还是未登录」这种自相矛盾的界面。
     staleTime: 0,
@@ -372,11 +385,13 @@ export function useAdminSession(): UseQueryResult<AdminSession, ApiError> {
   })
 }
 
-export function useAdminLogin(): UseMutationResult<AdminSession, ApiError, string> {
+export function useAdminLogin(): UseMutationResult<AdminSession, ApiError, LoginInput> {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (password: string) => adminLogin(password),
+    mutationFn: adminLogin,
+    gcTime: 0,
     onSuccess: (session) => {
+      queryClient.removeQueries({ queryKey: ["admin"], type: "inactive" })
       queryClient.setQueryData(adminKeys.session, session)
     },
   })
@@ -388,7 +403,7 @@ export function useAdminLogout(): UseMutationResult<void, ApiError, void> {
     mutationFn: () => adminLogout(),
     onSuccess: () => {
       queryClient.setQueryData(adminKeys.session, { authenticated: false })
-      queryClient.removeQueries({ queryKey: ["admin"] })
+      queryClient.removeQueries({ queryKey: ["admin"], predicate: (query) => query.queryKey[1] !== "session" })
     },
   })
 }
@@ -411,7 +426,7 @@ function useSessionVisibilityMutation(
   return useMutation({
     mutationFn,
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["admin"] })
+      void queryClient.invalidateQueries({ queryKey: ["admin", "sessions"] })
       // 公开侧的数字也要跟着变（首页曲线、主播名录与详情）
       void queryClient.invalidateQueries({ queryKey: ["sessions"] })
       void queryClient.invalidateQueries({ queryKey: overviewKeys.all })

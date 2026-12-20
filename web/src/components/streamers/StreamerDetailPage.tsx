@@ -10,7 +10,9 @@ import { useSessionPage, useStreamerProfile, SESSION_PAGE_SIZE } from "@/lib/api
 import { formatCount, formatDayLabel } from "@/lib/format"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
 import { ChevronLeft, ChevronRight, Radio, RotateCcw } from "lucide-react"
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
+import { Star } from "lucide-react"
+import { toggleFavorite, useFavorites } from "@/lib/favorites"
 import { ActivityHeatmap } from "./ActivityHeatmap"
 import { describeStreamerError } from "./presenters"
 import { Classification } from "./Classification"
@@ -57,6 +59,8 @@ function ProfileHeader({
 }: {
   streamer: NonNullable<ReturnType<typeof useStreamerProfile>["data"]>["streamer"]
 }) {
+  const saved = useFavorites().includes(streamer.streamer_uid)
+  const [saveError, setSaveError] = useState(false)
   const first = formatDayLabel(formatArchiveDay(streamer.first_live_start_ms))
   const last = formatDayLabel(formatArchiveDay(streamer.last_live_start_ms))
 
@@ -65,9 +69,17 @@ function ProfileHeader({
       <div className="flex min-w-0 items-start gap-4">
         <StreamerAvatar src={streamer.avatar_url} size="md" />
         <div className="min-w-0">
-          <h1 className="break-words text-title-2 text-label sm:text-large-title">
-            {streamer.streamer_name.trim() || `UID ${streamer.streamer_uid}`}
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="break-all text-title-2 text-label sm:text-large-title">
+              {streamer.streamer_name.trim() || `UID ${streamer.streamer_uid}`}
+            </h1>
+            <ChromeButton size="sm" aria-pressed={saved} title="收藏只保存在此浏览器"
+              icon={<Star className={saved ? "fill-current text-tint" : undefined} />}
+              onClick={() => setSaveError(!toggleFavorite(streamer.streamer_uid))}>
+              {saved ? "已收藏" : "收藏"}
+            </ChromeButton>
+          </div>
+          {saveError && <p role="alert" className="text-footnote text-danger">浏览器无法保存收藏，请检查本地存储权限。</p>}
           <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-footnote text-label-secondary">
             <Classification org={streamer.org} division={streamer.division} aria-hidden="true" />
             <span className="sr-only">{describeClassification(streamer.org, streamer.division)}</span>

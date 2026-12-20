@@ -89,3 +89,8 @@ export const responses = {
   // fetch 直接失败：断网、DNS 解析不了
   networkFailure: () => HttpResponse.error(),
 }
+
+export const signedIn = {
+  authenticated: true,
+  account: { id: "415bb111-436c-4df5-8605-fd5c4f85ba6c", username: "owner", role: "super_admin" },
+}

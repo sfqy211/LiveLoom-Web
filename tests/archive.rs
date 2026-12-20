@@ -163,14 +163,14 @@ async fn list_nodes(client: &Client, nodes: &str) -> Vec<Value> {
 }
 
 /// 调公开查询接口并解析 JSON；非 2xx 直接失败，便于定位。
-/// 用管理员密码登录，返回可以直接塞进 cookie 头里的 `liveloom_admin=...`。
+/// 隔离测试库首次创建管理员，返回会话 cookie。
 ///
 /// 管理端改成浏览器会话之后，本机测试没有 https，所以 cookie 名是不带
 /// `__Host-` 前缀的那个（见 `auth::cookie_name`）。
-async fn admin_cookie(client: &Client, base: &str, password: &str) -> String {
+async fn admin_cookie(client: &Client, base: &str, setup_key: &str) -> String {
     let response = client
-        .post(format!("{base}/api/v1/admin/login"))
-        .json(&json!({"password": password}))
+        .post(format!("{base}/api/v1/admin/setup"))
+        .json(&json!({"setup_key": setup_key,"username":"owner","password":"test-password-for-owner"}))
         .send()
         .await
         .unwrap();
@@ -1428,10 +1428,11 @@ async fn admin_login_and_session_guard() {
         StatusCode::UNAUTHORIZED
     );
 
+    admin_cookie(&client,&server.base,ADMIN).await;
     // 错密码：401，且不返回会话 cookie
     let wrong = client
         .post(format!("{}/api/v1/admin/login", server.base))
-        .json(&json!({"password": "not-the-password"}))
+        .json(&json!({"username":"owner","password": "not-the-password"}))
         .send()
         .await
         .unwrap();
@@ -1441,7 +1442,7 @@ async fn admin_login_and_session_guard() {
     // 对密码：200 + HttpOnly 会话 cookie，响应体里没有令牌
     let login = client
         .post(format!("{}/api/v1/admin/login", server.base))
-        .json(&json!({"password": ADMIN}))
+        .json(&json!({"username":"owner","password": "test-password-for-owner"}))
         .send()
         .await
         .unwrap();
@@ -2021,4 +2022,301 @@ async fn batch_carries_streamer_guild() {
     );
 
     test_db.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn account_devices_and_reversible_merges() {
+    let db = TestDb::new().await;
+    let server = serve(&db.url).await;
+    let client = Client::new();
+    let owner = admin_cookie(&client, &server.base, ADMIN).await;
+    let admin = format!("{}/api/v1/admin", server.base);
+    let invite = client
+        .post(format!("{admin}/invitations"))
+        .header("cookie", &owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let login = json!({"username":"helper","password":"test-device-password"});
+    let mut credentials = login.clone();
+    credentials["invitation"] = invite["code"].clone();
+    let mut tokens = Vec::new();
+    for device in ["desk", "laptop"] {
+        credentials["device_name"] = json!(device);
+        let result = client
+            .post(format!("{}/api/v1/recorder/login", server.base))
+            .json(&credentials)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        tokens.push(result["token"].as_str().unwrap().to_string());
+        credentials = login.clone();
+    }
+    assert_ne!(tokens[0], tokens[1]);
+    let response = client
+        .post(format!("{admin}/login"))
+        .json(&login)
+        .send()
+        .await
+        .unwrap();
+    let cookie = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let devices = get_json_with_cookie(&client, &format!("{admin}/devices"), &cookie).await;
+    assert_eq!(devices["devices"].as_array().unwrap().len(), 2);
+    for path in ["accounts", "sessions", "audit", "streamers"] {
+        assert_eq!(
+            client
+                .get(format!("{admin}/{path}"))
+                .header("cookie", &cookie)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    let shared = event("both", 1000, "shared");
+    let mut first = batch(vec![shared.clone(), event("one", 2000, "only one")]);
+    first["summary"] = json!({"watched":120,"likes":90});
+    first["guild"] = json!("first");
+    let mut second = batch(vec![shared, event("two", 3000, "only two")]);
+    second["summary"] = json!({"watched":12,"likes":9});
+    second["title"] = json!("second title");
+    second["guild"] = json!("second");
+    for (token, body) in tokens.iter().zip([&first, &second]) {
+        upload(&client, &server, token, body)
+            .await
+            .error_for_status()
+            .unwrap();
+    }
+    let source = get_json_with_cookie(&client, &format!("{admin}/submissions"), &cookie).await;
+    assert_eq!(source["items"].as_array().unwrap().len(), 2);
+    assert_eq!(source["items"][0]["username"], "helper");
+    let path = |batch: &Value| {
+        format!(
+            "{admin}/submissions/{}",
+            batch["batch_id"].as_str().unwrap()
+        )
+    };
+    let set = |batch: &Value, included: bool| {
+        client
+            .put(path(batch))
+            .header("cookie", &owner)
+            .json(&json!({"included":included}))
+    };
+    assert_eq!(
+        client
+            .put(path(&first))
+            .header("cookie", &cookie)
+            .json(&json!({"included":false}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let overview = format!("{}/api/v1/overview", server.base);
+    assert_eq!(get_json(&client, &overview).await["totals"]["events"], 3);
+    set(&first, false)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    upload(&client, &server, &tokens[0], &first)
+        .await
+        .error_for_status()
+        .unwrap();
+    let totals = &get_json(&client, &overview).await["totals"];
+    assert_eq!(totals["events"], 2);
+    assert_eq!(totals["watched"], 12);
+    assert_eq!(totals["likes"], 9);
+    let public = format!("{}/api/v1/streamers", server.base);
+    let summary = get_json(&client, &public).await;
+    assert_eq!(summary["streamers"][0]["title"], "second title");
+    assert_eq!(summary["streamers"][0]["org"], "second");
+    set(&second, false)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(get_json(&client, &overview).await["totals"]["sessions"], 0);
+    set(&first, true)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        get_json(&client, &public).await["streamers"][0]["org"],
+        "first"
+    );
+    set(&second, true)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(get_json(&client, &overview).await["totals"]["events"], 3);
+    let again = serve(&db.url).await;
+    assert_eq!(
+        get_json_with_cookie(&client, &format!("{}/api/v1/admin/me", again.base), &owner).await
+            ["account"]["role"],
+        "super_admin"
+    );
+    db.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn excluding_new_sources_preserves_legacy_sessions() {
+    let db = TestDb::new().await;
+    let server = serve(&db.url).await;
+    let client = Client::new();
+    let owner = admin_cookie(&client, &server.base, ADMIN).await;
+    let (_, token) = issue_node(&client, &format!("{}/api/v1/nodes", server.base), "node").await;
+    let mut old = batch(vec![event("old", 1000, "original")]);
+    old["summary"] = json!({"watched":45,"online":[{"at_ms":START+1000,"online":8,"count":4}],
+        "room_changes":[{"title":"old","area":null,"parent_area":null}]});
+    let body = upload(&client, &server, &token, &old)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let id = body["session_id"].as_str().unwrap();
+    // 模拟升级前的库，只留下旧批次摘要和已合并的事件。
+    db.db
+        .batch_execute(&format!(
+            "DELETE FROM {0}.ll_submissions; UPDATE {0}.ll_events SET from_submission=false",
+            db.schema
+        ))
+        .await
+        .unwrap();
+    let paths = [
+        "overview",
+        "sessions",
+        &format!("sessions/{id}"),
+        &format!("sessions/{id}/online"),
+        &format!("sessions/{id}/room-changes"),
+    ];
+    let mut expected = Vec::new();
+    for path in paths {
+        expected.push(get_json(&client, &format!("{}/api/v1/{path}", server.base)).await);
+    }
+    let mut new = batch(vec![
+        event("old", 1000, "original"),
+        event("new", 2000, "new"),
+    ]);
+    new["summary"] = json!({"watched":900,"online":[{"at_ms":START+2000,"online":100,"count":3}]});
+    upload(&client, &server, &token, &new)
+        .await
+        .error_for_status()
+        .unwrap();
+    let path = format!(
+        "{}/api/v1/admin/submissions/{}",
+        server.base,
+        new["batch_id"].as_str().unwrap()
+    );
+    for included in [false, true, false] {
+        client
+            .put(&path)
+            .header("cookie", &owner)
+            .json(&json!({"included":included}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
+    for (path, original) in paths.into_iter().zip(expected) {
+        assert_eq!(
+            get_json(&client, &format!("{}/api/v1/{path}", server.base)).await,
+            original
+        );
+    }
+    db.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn setup_is_one_time_and_role_change_ends_active_sessions() {
+    let db = TestDb::new().await;
+    let server = serve(&db.url).await;
+    let client = Client::new();
+    let admin = format!("{}/api/v1/admin", server.base);
+    let owner = admin_cookie(&client, &server.base, ADMIN).await;
+    let setup = client
+        .post(format!("{admin}/setup"))
+        .json(&json!({"setup_key":ADMIN,"username":"other","password":"other-account-password"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(setup.status(), StatusCode::CONFLICT);
+    let account = client
+        .post(format!("{admin}/accounts"))
+        .header("cookie", &owner)
+        .json(&json!({"username":"staff","password":"staff-account-password","role":"admin"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let login = client
+        .post(format!("{admin}/login"))
+        .json(&json!({"username":"staff","password":"staff-account-password"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let cookie = login.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let url = format!("{admin}/accounts/{}/role", account["id"].as_str().unwrap());
+    let attempt = client
+        .put(&url)
+        .header("cookie", cookie)
+        .json(&json!({"role":"super_admin"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(attempt.status(), StatusCode::FORBIDDEN);
+    client
+        .put(&url)
+        .header("cookie", &owner)
+        .json(&json!({"role":"contributor"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let me = get_json_with_cookie(&client, &format!("{admin}/me"), cookie).await;
+    assert_eq!(me["authenticated"], false);
+    db.drop_schema().await;
 }

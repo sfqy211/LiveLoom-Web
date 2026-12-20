@@ -1,17 +1,11 @@
-//! 管理员登录与会话。
-//!
-//! 设计取舍：**密码只存在于环境变量里，浏览器从不接触任何长期凭据**。
-//! 登录成功换一个随机会话令牌，放在 HttpOnly + SameSite=Strict 的 cookie 里，
-//! 服务端只存它的 SHA-256。这样做的原因：
-//!
-//! - 之前把 `LIVELOOM_ADMIN_TOKEN` 注入前端构建，等于把管理凭据发给每个访客；
-//! - cookie 带 HttpOnly，脚本读不到，XSS 也偷不走；
-//! - SameSite=Strict + 同源部署，跨站请求带不上这个 cookie，CSRF 面基本封死。
-//!
-//! 会话是内存里的：进程重启后管理员要重新登录。当前阶段够用，
-//! 之后换成账号表时再一起改成持久化。
+//! 浏览器账号和 12 小时服务端会话。运维密钥只用于首次设置及独立的节点 API。
 
 use crate::{ApiError, Archive};
+use argon2::{
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use axum::Extension;
 use axum::{
     extract::{Request, State},
     http::{header, HeaderMap, StatusCode},
@@ -24,6 +18,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio_postgres::{Row, Transaction};
+use uuid::Uuid;
 
 /// 会话 cookie 名。`__Host-` 前缀要求 Secure + Path=/ + 无 Domain，
 /// 能挡掉子域覆盖 cookie；本机 http 调试时降级成普通名字（见 [`cookie_name`]）。
@@ -37,77 +33,159 @@ const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 const LOGIN_WINDOW: Duration = Duration::from_secs(5 * 60);
 const LOGIN_MAX_FAILURES: usize = 10;
 
-#[derive(Debug, Deserialize)]
-pub struct LoginRequest {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Credentials {
+    pub username: String,
     pub password: String,
 }
 
-#[derive(Debug, Serialize)]
-pub struct SessionInfo {
-    /// 当前是否已登录。公开站拿它决定要不要显示管理入口。
-    pub authenticated: bool,
+#[derive(Deserialize)]
+pub(crate) struct Setup {
+    username: String,
+    password: String,
+    setup_key: String,
 }
 
-/// 内存里的会话表。键是会话令牌的 SHA-256，值是过期时刻。
+#[derive(Clone, Serialize)]
+pub(crate) struct Account {
+    pub id: Uuid,
+    pub username: String,
+    pub role: String,
+}
+
+impl Account {
+    pub(crate) fn from_row(row: &Row) -> Self {
+        Self {
+            id: row.get("id"),
+            username: row.get("username"),
+            role: row.get("role"),
+        }
+    }
+
+    pub(crate) fn require_super(&self) -> Result<(), ApiError> {
+        if self.role != "super_admin" {
+            return Err(ApiError::forbidden());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) async fn audit(
+    tx: &Transaction<'_>,
+    actor: Uuid,
+    action: &str,
+    target: impl ToString,
+) -> Result<(), ApiError> {
+    tx.execute(
+        "INSERT INTO ll_audit (actor_id, action, target) VALUES ($1,$2,$3)",
+        &[&actor, &action, &target.to_string()],
+    )
+    .await?;
+    Ok(())
+}
+
+// 限制密码计算的并发和内存占用，避免阻塞异步运行时。
+static PASSWORD_JOBS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+async fn password_job<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    let permit = PASSWORD_JOBS.try_acquire().map_err(|_| too_many())?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        job()
+    })
+    .await
+    .map_err(|_| ApiError::unavailable())
+}
+
+pub(crate) async fn hash_password(password: String) -> Result<String, ApiError> {
+    if password.trim().chars().count() < 12 || password.len() > 512 {
+        return Err(ApiError::invalid(
+            "password must contain at least 12 characters and at most 512 bytes",
+        ));
+    }
+    password_job(move || {
+        let salt = SaltString::encode_b64(Uuid::new_v4().as_bytes())
+            .map_err(|_| ApiError::unavailable())?;
+        Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .map(|hash| hash.to_string())
+            .map_err(|_| ApiError::unavailable())
+    })
+    .await?
+}
+
+pub(crate) fn valid_name(raw: &str) -> Result<&str, ApiError> {
+    let name = raw.trim();
+    if !(2..=40).contains(&name.chars().count())
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(ApiError::invalid("invalid username"));
+    }
+    Ok(name)
+}
+
+fn too_many() -> ApiError {
+    ApiError(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too many attempts; try again later".into(),
+    )
+}
+
 #[derive(Default)]
-pub struct Sessions {
-    entries: std::sync::Mutex<Vec<([u8; 32], Instant)>>,
-    failures: std::sync::Mutex<Vec<Instant>>,
+pub(crate) struct LoginLimits {
+    failures: std::sync::Mutex<Vec<(String, Instant)>>,
 }
 
-impl Sessions {
-    fn insert(&self, digest: [u8; 32]) {
-        let mut entries = self.entries.lock().expect("session lock poisoned");
-        let now = Instant::now();
-        entries.retain(|(_, expires)| *expires > now);
-        entries.push((digest, now + SESSION_TTL));
-    }
-
-    fn is_valid(&self, digest: &[u8; 32]) -> bool {
-        let entries = self.entries.lock().expect("session lock poisoned");
-        let now = Instant::now();
-        entries
-            .iter()
-            .any(|(candidate, expires)| *expires > now && candidate == digest)
-    }
-
-    fn remove(&self, digest: &[u8; 32]) {
-        let mut entries = self.entries.lock().expect("session lock poisoned");
-        entries.retain(|(candidate, _)| candidate != digest);
-    }
-
-    /// 记录一次失败；超过阈值时连正确密码也先拒一段时间。
-    fn note_failure(&self) -> bool {
-        let mut failures = self.failures.lock().expect("failure lock poisoned");
-        let now = Instant::now();
-        failures.retain(|at| now.duration_since(*at) < LOGIN_WINDOW);
-        failures.push(now);
-        failures.len() >= LOGIN_MAX_FAILURES
-    }
-
-    fn failure_count(&self) -> usize {
-        let failures = self.failures.lock().expect("failure lock poisoned");
-        let now = Instant::now();
-        failures
-            .iter()
-            .filter(|at| now.duration_since(**at) < LOGIN_WINDOW)
-            .count()
+impl LoginLimits {
+    fn check(&self, username: &str, failure: bool) -> Result<(), ApiError> {
+        let mut entries = self.failures.lock().expect("failure lock poisoned");
+        entries.retain(|(_, at)| at.elapsed() < LOGIN_WINDOW);
+        let name = username.to_lowercase();
+        if entries.len() >= 1000
+            || entries.iter().filter(|(user, _)| *user == name).count() >= LOGIN_MAX_FAILURES
+        {
+            return Err(too_many());
+        }
+        if failure {
+            entries.push((name, Instant::now()));
+        }
+        Ok(())
     }
 }
 
-impl Archive {
-    /// 密码比对走常量时间比较，和节点令牌用同一套做法。
-    pub(crate) fn check_admin_password(&self, password: &str) -> bool {
-        use subtle::ConstantTimeEq;
-        Sha256::digest(password.as_bytes())
-            .as_slice()
-            .ct_eq(&self.admin_token)
-            .into()
+pub(crate) async fn authenticate(
+    state: &Archive,
+    credentials: Credentials,
+) -> Result<(Account, String), ApiError> {
+    let name = valid_name(&credentials.username)?;
+    state.limits.check(name, false)?;
+    let row = state.connect().await?.query_opt(
+        "SELECT id,username,role,password_hash FROM ll_accounts WHERE lower(username)=lower($1)", &[&name]
+    ).await?;
+    if let Some(row) = row {
+        let hash: String = row.get("password_hash");
+        let encoded = hash.clone();
+        let password = credentials.password;
+        if password.len() <= 512
+            && password_job(move || {
+                PasswordHash::new(&encoded).is_ok_and(|phc| {
+                    Argon2::default()
+                        .verify_password(password.as_bytes(), &phc)
+                        .is_ok()
+                })
+            })
+            .await?
+        {
+            return Ok((Account::from_row(&row), hash));
+        }
     }
-
-    pub(crate) fn sessions(&self) -> &Sessions {
-        &self.sessions
-    }
+    state.limits.check(name, true)?;
+    Err(ApiError::unauthorized())
 }
 
 /// 判断当前连接是不是 https：决定 cookie 能不能带 Secure。
@@ -163,81 +241,156 @@ fn digest_of(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
 
-/// `POST /api/v1/admin/login`
-///
-/// 成功后下发 HttpOnly 会话 cookie；响应体只回一个 `authenticated: true`，
-/// 不回令牌本身——令牌不需要让脚本知道。
-pub async fn login(
-    State(state): State<Arc<Archive>>,
-    headers: HeaderMap,
-    Json(request): Json<LoginRequest>,
+async fn issue_session(
+    tx: &Transaction<'_>,
+    account: &Account,
+    headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
-    if state.sessions().failure_count() >= LOGIN_MAX_FAILURES {
-        return Ok((
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({"error": "too many failed attempts; wait a few minutes"})),
-        )
-            .into_response());
-    }
-    if !state.check_admin_password(&request.password) {
-        let locked = state.sessions().note_failure();
-        let status = if locked {
-            StatusCode::TOO_MANY_REQUESTS
-        } else {
-            StatusCode::UNAUTHORIZED
-        };
-        return Ok((status, Json(json!({"error": "invalid password"}))).into_response());
-    }
-
-    // 32 字节随机令牌，直接用 uuid v4 的两段拼出来；够用且不引入 rand 依赖。
-    let token = format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
-    state.sessions().insert(digest_of(&token));
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    tx.execute("DELETE FROM ll_web_sessions WHERE expires_at <= now()", &[])
+        .await?;
+    tx.execute(
+        "INSERT INTO ll_web_sessions (digest,account_id,expires_at)
+        VALUES ($1,$2,now()+make_interval(secs=>$3))",
+        &[
+            &&digest_of(&token)[..],
+            &account.id,
+            &SESSION_TTL.as_secs_f64(),
+        ],
+    )
+    .await?;
+    audit(tx, account.id, "login", account.id).await?;
     Ok((
-        StatusCode::OK,
-        [(header::SET_COOKIE, session_cookie(&headers, &token))],
-        Json(json!({"authenticated": true})),
+        [(header::SET_COOKIE, session_cookie(headers, &token))],
+        Json(json!({"authenticated":true,"account":account})),
     )
         .into_response())
 }
 
-/// `POST /api/v1/admin/logout`
-pub async fn logout(State(state): State<Arc<Archive>>, headers: HeaderMap) -> Response {
-    if let Some(token) = session_token(&headers) {
-        state.sessions().remove(&digest_of(&token));
+pub(crate) async fn setup(
+    State(state): State<Arc<Archive>>,
+    headers: HeaderMap,
+    Json(input): Json<Setup>,
+) -> Result<Response, ApiError> {
+    use subtle::ConstantTimeEq;
+    state.limits.check(":setup", false)?;
+    if !bool::from(digest_of(&input.setup_key).ct_eq(&state.admin_token)) {
+        state.limits.check(":setup", true)?;
+        return Err(ApiError::unauthorized());
     }
-    (
+    let username = valid_name(&input.username)?;
+    if input.password == input.setup_key {
+        return Err(ApiError::invalid("choose a separate password"));
+    }
+    let hash = hash_password(input.password).await?;
+    let mut db = state.connect().await?;
+    let tx = db.transaction().await?;
+    tx.batch_execute("LOCK TABLE ll_accounts IN SHARE ROW EXCLUSIVE MODE")
+        .await?;
+    if tx
+        .query_opt("SELECT 1 FROM ll_accounts LIMIT 1", &[])
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::conflict("already initialized"));
+    }
+    let account = crate::accounts::insert(&tx, username, &hash, "super_admin").await?;
+    audit(&tx, account.id, "setup", account.id).await?;
+    let response = issue_session(&tx, &account, &headers).await?;
+    tx.commit().await?;
+    Ok(response)
+}
+
+pub(crate) async fn login(
+    State(state): State<Arc<Archive>>,
+    headers: HeaderMap,
+    Json(credentials): Json<Credentials>,
+) -> Result<Response, ApiError> {
+    let (account, hash) = authenticate(&state, credentials).await?;
+    let mut db = state.connect().await?;
+    let tx = db.transaction().await?;
+    let row = tx
+        .query_opt(
+            "SELECT id,username,role FROM ll_accounts WHERE id=$1 AND password_hash=$2 FOR SHARE",
+            &[&account.id, &hash],
+        )
+        .await?
+        .ok_or_else(ApiError::unauthorized)?;
+    let response = issue_session(&tx, &Account::from_row(&row), &headers).await?;
+    tx.commit().await?;
+    Ok(response)
+}
+
+pub(crate) async fn logout(
+    State(state): State<Arc<Archive>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    if let Some(token) = session_token(&headers) {
+        state
+            .connect()
+            .await?
+            .execute(
+                "DELETE FROM ll_web_sessions WHERE digest=$1",
+                &[&&digest_of(&token)[..]],
+            )
+            .await?;
+    }
+    Ok((
         StatusCode::NO_CONTENT,
         [(header::SET_COOKIE, clear_cookie(&headers))],
     )
-        .into_response()
+        .into_response())
 }
 
-/// `GET /api/v1/admin/me`：公开可读，用来让前端判断要不要显示管理入口。
-pub async fn me(State(state): State<Arc<Archive>>, headers: HeaderMap) -> Json<SessionInfo> {
-    let authenticated = session_token(&headers)
-        .map(|token| state.sessions().is_valid(&digest_of(&token)))
-        .unwrap_or(false);
-    Json(SessionInfo { authenticated })
+async fn current(state: &Archive, headers: &HeaderMap) -> Result<Option<Account>, ApiError> {
+    let Some(token) = session_token(headers) else {
+        return Ok(None);
+    };
+    let row = state.connect().await?.query_opt(
+        "SELECT a.id,username,role FROM ll_web_sessions s JOIN ll_accounts a ON a.id=s.account_id
+         WHERE digest=$1 AND expires_at>now()", &[&&digest_of(&token)[..]]).await?;
+    Ok(row.as_ref().map(Account::from_row))
 }
 
-/// 管理路由的守门人：只认会话 cookie，不再接受 bearer 令牌。
-///
-/// 节点签发/吊销这类运维接口仍走 `LIVELOOM_ADMIN_TOKEN`（[`crate::require_admin`]），
-/// 它们面向脚本，不适合挂在浏览器会话上。
-pub async fn require_session(
+pub(crate) async fn me(
     State(state): State<Arc<Archive>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let account = current(&state, &headers).await?;
+    let setup_required = account.is_none()
+        && state
+            .connect()
+            .await?
+            .query_opt("SELECT 1 FROM ll_accounts LIMIT 1", &[])
+            .await?
+            .is_none();
+    Ok(Json(
+        json!({"authenticated":account.is_some(),"account":account,"setup_required":setup_required}),
+    ))
+}
+
+pub(crate) async fn require_admin(
+    Extension(account): Extension<Account>,
     request: Request,
     next: Next,
 ) -> Response {
-    let ok = session_token(request.headers())
-        .map(|token| state.sessions().is_valid(&digest_of(&token)))
-        .unwrap_or(false);
-    if !ok {
-        return ApiError::unauthorized().into_response();
+    if account.role != "admin" && account.role != "super_admin" {
+        return ApiError::forbidden().into_response();
+    }
+    next.run(request).await
+}
+
+pub(crate) async fn require_session(
+    State(state): State<Arc<Archive>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    match current(&state, request.headers()).await {
+        Ok(Some(account)) => {
+            request.extensions_mut().insert(account);
+        }
+        Ok(None) => return ApiError::unauthorized().into_response(),
+        Err(error) => return error.into_response(),
     }
     // 带 body 的写操作只接受 JSON：跨站表单提交的 content-type 不会是
     // application/json，配合 SameSite=Strict 构成第二道防线。
@@ -269,24 +422,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sessions_expire_and_reject_unknown_tokens() {
-        let sessions = Sessions::default();
-        let digest = digest_of("abc");
-        sessions.insert(digest);
-        assert!(sessions.is_valid(&digest));
-        assert!(!sessions.is_valid(&digest_of("other")));
-        sessions.remove(&digest);
-        assert!(!sessions.is_valid(&digest));
-    }
-
-    #[test]
-    fn repeated_failures_lock_the_login() {
-        let sessions = Sessions::default();
-        for _ in 0..(LOGIN_MAX_FAILURES - 1) {
-            assert!(!sessions.note_failure());
+    fn login_limits_are_per_account() {
+        let limits = LoginLimits::default();
+        for _ in 0..LOGIN_MAX_FAILURES {
+            assert!(limits.check("user", true).is_ok());
         }
-        assert!(sessions.note_failure());
-        assert!(sessions.failure_count() >= LOGIN_MAX_FAILURES);
+        assert!(limits.check("User", false).is_err());
+        assert!(limits.check("someone", false).is_ok());
     }
 
     #[test]
@@ -309,7 +451,10 @@ mod tests {
     #[test]
     fn reads_only_its_own_cookie() {
         let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, "other=1; liveloom_admin=abc".parse().unwrap());
+        headers.insert(
+            header::COOKIE,
+            "other=1; liveloom_admin=abc".parse().unwrap(),
+        );
         assert_eq!(session_token(&headers).as_deref(), Some("abc"));
 
         let mut headers = HeaderMap::new();

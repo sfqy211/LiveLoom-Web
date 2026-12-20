@@ -30,11 +30,11 @@ function AdminRoute() {
     )
   }
 
-  // 自检失败（服务不可用）时也当作未登录：至少能让管理员看到错误之外的登录框，
-  // 真正的失败会在登录时再次报出来。
   if (session.data?.authenticated) {
     return (
       <AdminDashboard
+        key={session.data.account.id + session.data.account.role}
+        account={session.data.account}
         scope={scope}
         onSelect={(next) => void navigate({ to: "/admin", search: { scope: next } })}
         onLogout={() => {
@@ -49,7 +49,14 @@ function AdminRoute() {
 
   // 登录成功后 `useAdminLogin` 已经把会话写进缓存，这里不需要再 refetch：
   // 重新请求反而可能拿到一个还没提交 cookie 的旧响应。
-  return <AdminLogin onAuthenticated={() => undefined} />
+  if (session.isError) {
+    return (
+      <PageContainer>
+        <StateView state="error" title="无法确认登录状态" description="请检查归档服务后刷新页面。" />
+      </PageContainer>
+    )
+  }
+  return <AdminLogin setup={session.data.setup_required === true} />
 }
 
 export const Route = createFileRoute("/admin")({

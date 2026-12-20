@@ -78,6 +78,7 @@ fn clean_label(value: Option<&str>, field: &'static str) -> Result<Option<String
 /// 管理端保存的归属一律标为 `manual`：录制端自动抓取的公会只写 `org_source`
 /// 不是 `manual` 的主播，因此管理员清空或手改过的社团不会被下一场采集覆盖。
 pub(crate) async fn set_profile(
+    axum::Extension(actor): axum::Extension<crate::auth::Account>,
     State(state): State<Arc<Archive>>,
     Path(uid): Path<String>,
     Json(request): Json<ProfileRequest>,
@@ -98,7 +99,9 @@ pub(crate) async fn set_profile(
         ),
     };
 
-    let db = state.connect().await?;
+    let mut client = state.connect().await?;
+    let db = client.transaction().await?;
+    crate::submissions::profile_lock(&db, uid).await?;
     // 只允许给已经收录的主播打标签：UID 打错时不该在库里留下一条孤立的归属记录。
     if db
         .query_opt(
@@ -111,6 +114,7 @@ pub(crate) async fn set_profile(
         return Err(ApiError::not_found("unknown streamer"));
     }
 
+    let manual_avatar = avatar_update.is_some();
     let avatar_url = match avatar_update {
         None => {
             // 没传头像（管理端编辑归属的常态）：只改 org / division，保留录制端写好的头像。
@@ -148,6 +152,16 @@ pub(crate) async fn set_profile(
         }
     };
 
+    if manual_avatar {
+        db.execute(
+            "UPDATE ll_profile_bases SET avatar_url=$2,avatar_sequence=coalesce(
+             (SELECT max(sequence) FROM ll_submissions),0) WHERE streamer_uid=$1",
+            &[&uid, &avatar_url],
+        )
+        .await?;
+    }
+    crate::auth::audit(&db, actor.id, "edit_profile", uid).await?;
+    db.commit().await?;
     Ok(Json(ProfileResponse {
         streamer_uid: uid.to_string(),
         org,

@@ -524,9 +524,42 @@ export const streamerTaxonomySchema = z.object({
 
 export type StreamerTaxonomy = z.output<typeof streamerTaxonomySchema>
 
-/** GET /api/v1/admin/me：当前浏览器有没有管理员会话。 */
-export const adminSessionSchema = z.object({
-  authenticated: z.boolean(),
+export const roleSchema = z.enum(["contributor", "admin", "super_admin"])
+export const accountSchema = z.object({ id: z.uuid(), username: z.string(), role: roleSchema })
+export type Account = z.output<typeof accountSchema>
+export const adminSessionSchema = z.discriminatedUnion("authenticated", [
+  z.object({ authenticated: z.literal(true), account: accountSchema }),
+  z.object({ authenticated: z.literal(false), setup_required: z.boolean().optional() }),
+])
+
+export const accountListSchema = z.object({ accounts: z.array(accountSchema) })
+export const deviceCredentialSchema = z.object({ id: z.uuid(), name: z.string(), token: z.string() })
+export const invitationSchema = z.object({ code: z.string() })
+export const deviceListSchema = z.object({
+  devices: z.array(z.object({
+    id: z.uuid(), name: z.string(), username: z.string().nullable(),
+    created_at_ms: z.int(), revoked_at_ms: z.int().nullable(), batches: z.int(),
+  })),
+})
+export const auditSchema = z.object({
+  items: z.array(z.object({
+    username: z.string(), action: z.string(), target: z.string(), at_ms: z.int(),
+  })),
+})
+export const submissionsSchema = z.object({
+  has_more: z.boolean(),
+  items: z.array(z.object({
+    id: z.uuid(), session_id: z.uuid(), title: z.string(), streamer: z.string(),
+    username: z.string().nullable(), device: z.string().nullable(), device_id: z.uuid().nullable(),
+    received_at_ms: z.int().nullable(), included: z.boolean().nullable(),
+    event_count: z.int().nullable(), sample: z.string().nullable(), event_type: z.string().nullable(),
+  })),
+})
+export const submissionDetailSchema = z.object({
+  events: z.array(z.object({
+    id: z.string(), type: z.string(), username: z.string(), content: z.string(), timestamp: z.number(),
+  })),
+  summary: z.unknown().optional(),
 })
 
 export type AdminSession = z.output<typeof adminSessionSchema>
@@ -534,6 +567,7 @@ export type AdminSession = z.output<typeof adminSessionSchema>
 /** 管理端场次：公开摘要 + 撤回时间。 */
 export const adminSessionSummarySchema = sessionSummarySchema.extend({
   withdrawn_at_ms: z.nullable(z.int()),
+  merge_empty: z.boolean().default(false),
 })
 
 export type AdminSessionSummary = z.output<typeof adminSessionSummarySchema>

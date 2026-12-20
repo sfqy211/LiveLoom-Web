@@ -17,7 +17,8 @@ B 站直播的公开文字归档。Rust 归档服务 + PostgreSQL + React 静态
 LiveLoom-Web/
 ├── src/            Rust 归档服务（axum + sqlx，数据库为唯一事实来源）
 │                   profiles.rs 维护主播的「所属社团 / 分区」
-│                   auth.rs 管理员密码登录与会话（HttpOnly cookie）
+│                   auth.rs / accounts.rs 账号、设备凭据与持久会话
+│                   submissions.rs 按录制批次查看来源、撤回及重放
 ├── contract/       上传协议（liveloom-contract，发布到 crates.io）
 ├── tests/          服务端集成测试（默认 ignore，需一次性 Postgres）
 ├── deploy/         nginx 配置（静态站 + /api 反代 + SPA 路径回退）
@@ -114,12 +115,13 @@ npm run lint
 - **事件是 Unix 秒。** 毫秒只出现在传输层的开播锚点与内部排序。
 - **路径路由。** 页面是 `/`、`/streamers`、`/streamers/{uid}`、`/sessions/{id}`、`/admin`；
   nginx 必须把未知路径回退到 `index.html`。
-- **公开站点只读。** 所有维护动作都在 `/admin`，需要管理员登录。前端不保存任何凭据。
+- **公开站点只读。** 访客可直接浏览。主播收藏与主题偏好只保存在当前浏览器。
 - **公开导航只有首页和主播名录。** 场次不单列：每场直播属于某位主播，从主播详情的
   时间段筛选里进去。首页搜索是边打边搜，选中候选直接进主播详情。
-- **管理员认证是会话 cookie，不是前端令牌。** 密码来自 `LIVELOOM_ADMIN_TOKEN` 环境变量，
-  `POST /api/v1/admin/login` 换一个 HttpOnly + SameSite=Strict 的会话（服务端只存 SHA-256，
-  12 小时过期，进程重启即失效）。千万不要再把管理令牌注入前端构建——那等于发给每个访客。
+- **账号入口为 `/admin`。** 空库或首次升级后，用服务器的 `LIVELOOM_ADMIN_TOKEN` 一次性创建超级管理员。
+  此后网页登录使用用户名和密码，原密钥仅用于节点运维 API。密码存为 Argon2id 哈希。
+  HttpOnly、SameSite=Strict 的会话 cookie 有效期为 12 小时，服务端在 PostgreSQL 保存会话摘要。
+  修改密码或角色后，该账号的所有网页会话失效。设备凭据可单独撤销。
 - **主播归属是「人」的属性**（`ll_streamer_profiles`）：社团 `org` 与分区 `division` 各自独立，
   `org` 为空就是「个人势/其他社团」，个人势/其他社团也允许有分区。写入口
   `PUT /api/v1/admin/streamers/{uid}/profile`（需管理员会话）。
@@ -128,6 +130,20 @@ npm run lint
 - **共享包走 npm。** `@danmaku-kit/ui` 发布在 npm 上，直接装；改共享包时在
   [DanmakuKit](https://github.com/sfqy211/DanmakuKit) 里改、升版本、发布，再在 `web/` 下升级依赖。
   不要再用本地 tgz 或 `file:` 依赖。
+
+## 账号与录制来源
+
+- 贡献者可以在网页查看自己的设备和提交。管理员还可管理主播、撤回或恢复整场直播、逐份审核提交。
+  超级管理员还可以创建账号、生成贡献者邀请码、更改其他账号的角色、管理全站设备和查看操作日志。
+- 现有录制端可使用网页「我的设备」生成的单台设备凭据。原有独立节点凭据继续有效，历史数据保留原有来源。
+- 录制端云端认证接口为 `POST /api/v1/recorder/login`。发送 JSON 字段 `username`、`password` 和
+  `device_name`。使用邀请码首次注册时再传 `invitation`，由超级管理员生成，24 小时内限用一次。
+  每次成功会签发新的设备 ID 和一次性展示的 `token`，按现有 Bearer 协议上传至 `POST /api/v1/batches`。
+  按设备保存并复用该凭据，同一账号的设备通过服务端绑定统一归属。
+- 有效批次默认合并，同一场次按消息 ID 去重，冲突内容会被拒绝。在场次的「查看提交」里可排除或恢复单份批次。
+  同一批次重试保留审核决定。撤回所有来源后，空场次仅在管理端可见。整场撤回状态单独保留。
+  升级后需额外保存批次原文。旧批次仅有摘要，旧数据作为不可拆分的基线保留。
+- TODO：账号及 IP 黑名单与解封。
 
 ## 详细文档
 
