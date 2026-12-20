@@ -19,6 +19,7 @@ LiveLoom-Web/
 │                   profiles.rs 维护主播的「所属社团 / 分区」
 │                   auth.rs / accounts.rs 账号、设备凭据与持久会话
 │                   submissions.rs 按录制批次查看来源、撤回及重放
+│                   subtitles.rs / analyses.rs 字幕批次与 AI 分析报告入库及公开查询
 ├── contract/       上传协议（liveloom-contract，发布到 crates.io）
 ├── tests/          服务端集成测试（默认 ignore，需一次性 Postgres）
 ├── deploy/         nginx 配置（静态站 + /api 反代 + SPA 路径回退）
@@ -143,7 +144,25 @@ npm run lint
 - 有效批次默认合并，同一场次按消息 ID 去重，冲突内容会被拒绝。在场次的「查看提交」里可排除或恢复单份批次。
   同一批次重试保留审核决定。撤回所有来源后，空场次仅在管理端可见。整场撤回状态单独保留。
   升级后需额外保存批次原文。旧批次仅有摘要，旧数据作为不可拆分的基线保留。
+- `GET /api/v1/recorder/me`（节点 Bearer）：录制端查询自己的设备名称、绑定的账号与已上传的弹幕批次 / 字幕批次 /
+  AI 报告数量；被撤销的设备直接 401。Recorder 控制台的「中心站账号与设备绑定」直接调用 `/api/v1/recorder/login`
+  登录并自动保存设备凭据，无需手工复制节点令牌。
 - TODO：账号及 IP 黑名单与解封。
+
+## 字幕与 AI 解析
+
+阶段二产物与弹幕批次分开接收、去重：同样使用设备 Bearer 凭据（`require_node`），认证、场次归属（按
+`(streamer_uid, live_start_ms)` 归到同一个 `session_id`）与撤回墓碑规则一致；撤回的场次返回 `410`，公开读取过滤。
+
+- `POST /api/v1/subtitles`：接收 Recorder 的 `SubtitleBatch`（`batch_id`、`room_id`、`streamer_uid`、`live_start_ms`、
+  `window_start_ms/end_ms`、`segments[]`）。按 `batch_id` 幂等去重：同 `batch_id` 相同载荷返回 `duplicate: true`，
+  不同载荷 `409`；载荷夹带凭据键或时间/分段非法返回 `422`。场次不存在时按批次里的主播名与标题自动建场次。
+- `POST /api/v1/analyses`：接收 `AiAnalysisReport`（`summary`、`highlights[]`、`topics[]`、`keywords[]`、
+  `provider`/`model`/`generated_at_ms`/`chat_tokens_used`）。按 `(session_id, generated_at_ms)` 幂等去重，
+  同一时刻内容不同返回 `409`。
+- `GET /api/v1/sessions/{id}/subtitles`：公开读取该场次全部字幕分段（按 `start_ms` 排序，含 `batch_count`）。
+- `GET /api/v1/sessions/{id}/analyses`：公开读取该场次全部 AI 分析报告（按窗口与生成时间排序）。
+  仅凭分析报告建出的占位场次保持隐藏（`merge_empty = true`），等弹幕或字幕批次带来主播名与标题后转为可见。
 
 ## 详细文档
 
