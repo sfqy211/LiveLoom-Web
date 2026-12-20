@@ -1521,6 +1521,19 @@ async fn admin_sees_and_restores_withdrawn_sessions() {
     let public_list = get_json(&client, &format!("{}/api/v1/sessions", server.base)).await;
     assert_eq!(public_list["total"], 0);
 
+    // 只剩已撤回场次时，仍能从管理名录定位主播，公开名录保持隐藏。
+    let directory = format!("{}/api/v1/admin/streamers?q=42", server.base);
+    let public = get_json(&client, &format!("{}/api/v1/streamers?q=42", server.base)).await;
+    assert_eq!(public["streamers"], json!([]));
+    assert_eq!(
+        client.get(&directory).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let admin = get_json_with_cookie(&client, &directory, &cookie).await;
+    assert_eq!(admin["streamers"][0]["streamer_uid"], "42");
+    assert_eq!(admin["streamers"][0]["session_count"], 1);
+    assert_eq!(admin["streamers"][0]["event_count"], 1);
+
     // 管理端：还在，而且标了撤回时间
     let admin_list = get_json_with_cookie(
         &client,

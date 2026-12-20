@@ -858,6 +858,7 @@ pub(crate) fn pinyin_key(name: &str) -> String {
 async fn match_streamer_uids(
     db: &tokio_postgres::Client,
     keyword: Option<&str>,
+    include_withdrawn: bool,
 ) -> Result<Option<Vec<String>>, ApiError> {
     let Some(keyword) = keyword else {
         return Ok(None);
@@ -869,9 +870,9 @@ async fn match_streamer_uids(
                     (array_agg(s.streamer_name ORDER BY s.live_start_ms DESC))[1],
                     (array_agg(s.room_id ORDER BY s.live_start_ms DESC))[1]
              FROM ll_sessions s
-             WHERE s.withdrawn_at_ms IS NULL
+             WHERE $1::boolean OR s.withdrawn_at_ms IS NULL
              GROUP BY s.streamer_uid",
-            &[],
+            &[&include_withdrawn],
         )
         .await?;
     let mut matched = Vec::new();
@@ -899,6 +900,23 @@ pub async fn list_streamers(
     State(state): State<Arc<Archive>>,
     Query(query): Query<StreamerListQuery>,
 ) -> Result<Json<StreamerListResponse>, ApiError> {
+    streamer_directory(&state, query, false).await
+}
+
+/// 管理员还需要找到全部场次均已撤回的主播，以便恢复。仅在会话中间件后注册。
+pub async fn admin_list_streamers(
+    State(state): State<Arc<Archive>>,
+    Query(query): Query<StreamerListQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let directory = streamer_directory(&state, query, true).await?;
+    Ok(([("cache-control", "no-store")], directory))
+}
+
+async fn streamer_directory(
+    state: &Archive,
+    query: StreamerListQuery,
+    include_withdrawn: bool,
+) -> Result<Json<StreamerListResponse>, ApiError> {
     const MAX_STREAMERS: i64 = 500;
     let limit = query.limit.unwrap_or(100).clamp(1, MAX_STREAMERS);
     let keyword = query
@@ -925,7 +943,7 @@ pub async fn list_streamers(
 
     // 搜索词先在「唯一主播」这一层解析成命中的 UID 列表（含拼音匹配），
     // 再拿 UID 列表去收窄场次——不在上千万条事件或几十万条场次上逐行算拼音。
-    let matched_uids = match_streamer_uids(&db, keyword).await?;
+    let matched_uids = match_streamer_uids(&db, keyword, include_withdrawn).await?;
     if matched_uids.as_ref().is_some_and(Vec::is_empty) {
         return Ok(Json(StreamerListResponse {
             streamers: Vec::new(),
@@ -953,13 +971,14 @@ pub async fn list_streamers(
                     (SELECT coalesce(max(o.online), 0) FROM ll_online_samples o
                      WHERE o.session_id = (SELECT session_id FROM ll_sessions
                                            WHERE streamer_uid = s.streamer_uid
-                                             AND withdrawn_at_ms IS NULL
+                                             AND ($6::boolean OR withdrawn_at_ms IS NULL)
                                            ORDER BY live_start_ms DESC LIMIT 1))
              FROM (
                  SELECT s.*,
-                        (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count
+                        (SELECT coalesce(sum(h.events), 0)::bigint
+                         FROM ll_overview_hours h WHERE h.session_id = s.session_id) AS event_count
                  FROM ll_sessions s
-                 WHERE s.withdrawn_at_ms IS NULL
+                 WHERE ($6::boolean OR s.withdrawn_at_ms IS NULL)
                    AND ($1::text[] IS NULL OR s.streamer_uid = ANY($1::text[]))
              ) s
              LEFT JOIN ll_streamer_profiles p ON p.streamer_uid = s.streamer_uid
@@ -969,7 +988,7 @@ pub async fn list_streamers(
                 AND (NOT $4::boolean OR p.org IS NULL OR btrim(p.org) = '')
              ORDER BY max(s.live_start_ms) DESC, s.streamer_uid
              LIMIT $5",
-            &[&matched_uids, &org, &division, &unclassified, &limit],
+            &[&matched_uids, &org, &division, &unclassified, &limit, &include_withdrawn],
         )
         .await?;
     let streamers = rows
@@ -1460,7 +1479,8 @@ pub async fn admin_list_sessions(
                 "SELECT s.session_id, s.streamer_uid, s.room_id, s.streamer_name, s.title,
                         s.live_start_ms, s.observed_until_ms, s.ended, s.live_end_ms,
                         s.end_source, s.watched, s.likes, s.cover_url,
-                        (SELECT count(*) FROM ll_events e WHERE e.session_id=s.session_id) AS event_count,
+                        (SELECT coalesce(sum(h.events), 0)::bigint
+                         FROM ll_overview_hours h WHERE h.session_id = s.session_id) AS event_count,
                         s.withdrawn_at_ms
                  FROM ll_sessions s
                  WHERE {FILTER}

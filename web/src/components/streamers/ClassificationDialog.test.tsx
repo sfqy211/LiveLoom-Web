@@ -28,7 +28,7 @@ function newQueryClient() {
 function handlers(writeHandler = http.put(API_PATH.adminProfile, () => responses.ok({}))) {
   return [
     http.get(API_PATH.adminMe, () => responses.ok({ authenticated: true })),
-    http.get(API_PATH.streamers, () => responses.ok({ streamers: STREAMERS })),
+    http.get(API_PATH.adminStreamers, () => responses.ok({ streamers: STREAMERS })),
     http.get(API_PATH.streamerTaxonomy, () => responses.ok(taxonomyFixture())),
     http.get(API_PATH.streamerProfile, ({ request }) => {
       const days = Number(new URL(request.url).searchParams.get("days") ?? 365)

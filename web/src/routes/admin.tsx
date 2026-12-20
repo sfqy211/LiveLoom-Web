@@ -1,6 +1,6 @@
 import { AdminDashboard, AdminLogin } from "@/components/admin"
 import { PageContainer, StateView } from "@/components/glass"
-import { useAdminLogout, useAdminSession } from "@/lib/api"
+import { parseStreamerUid, useAdminLogout, useAdminSession } from "@/lib/api"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 
 /**
@@ -14,6 +14,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router"
  * 页面上不放「管理」链接：知道 `/admin` 这个地址的人才用得到它。
  */
 function AdminRoute() {
+  const { scope } = Route.useSearch()
   const session = useAdminSession()
   const logout = useAdminLogout()
   const navigate = useNavigate()
@@ -34,10 +35,12 @@ function AdminRoute() {
   if (session.data?.authenticated) {
     return (
       <AdminDashboard
+        scope={scope}
+        onSelect={(next) => void navigate({ to: "/admin", search: { scope: next } })}
         onLogout={() => {
           logout.mutate(undefined, {
             // 不管服务端是不是成功，本地都回到登录态；cookie 由服务端清
-            onSettled: () => navigate({ to: "/admin" }),
+            onSettled: () => navigate({ to: "/admin", search: {} }),
           })
         }}
       />
@@ -50,6 +53,11 @@ function AdminRoute() {
 }
 
 export const Route = createFileRoute("/admin")({
+  validateSearch: (search): { scope?: string } => {
+    const scope = search.scope
+    if (typeof scope !== "string") return {}
+    return scope === "all" || parseStreamerUid(scope) ? { scope } : {}
+  },
   head: () => ({
     meta: [
       { title: "管理面板 · 万象台" },

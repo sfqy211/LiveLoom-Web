@@ -290,6 +290,7 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
     // 管理员界面：浏览器会话。登录/登出/自检是公开的，其余都要 cookie。
     let session_admin = Router::new()
+        .route("/api/v1/admin/streamers", get(query::admin_list_streamers))
         .route("/api/v1/admin/streamers/{uid}/profile", put(profiles::set_profile))
         .route("/api/v1/admin/sessions/{id}", delete(withdraw))
         .route("/api/v1/admin/sessions/{id}/restore", post(restore_session))

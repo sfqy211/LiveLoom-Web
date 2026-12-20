@@ -16,6 +16,7 @@ export const API_PATH = {
   adminMe: "*/api/v1/admin/me",
   adminProfile: "*/api/v1/admin/streamers/:uid/profile",
   adminSessions: "*/api/v1/admin/sessions",
+  adminStreamers: "*/api/v1/admin/streamers",
   list: "*/api/v1/sessions",
   detail: "*/api/v1/sessions/:id",
   events: "*/api/v1/sessions/:id/events",

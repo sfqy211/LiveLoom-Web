@@ -87,6 +87,8 @@ export interface OverviewParams {
 }
 
 export interface StreamerListParams {
+  /** 管理名录包含仅有已撤回场次的主播，需要管理员会话。 */
+  admin?: boolean
   /** 主播名子串、精确 UID 或精确直播间号。 */
   q?: string
   /** 只看这个社团的主播。 */
@@ -372,7 +374,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 
     fetchStreamerList(params, signal) {
       return request(
-        "/api/v1/streamers",
+        params.admin ? "/api/v1/admin/streamers" : "/api/v1/streamers",
         streamerListResponseSchema,
         {
           q: params.q?.trim() || undefined,

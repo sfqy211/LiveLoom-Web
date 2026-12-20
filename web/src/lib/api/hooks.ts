@@ -229,6 +229,7 @@ export function useSetStreamerProfile(): UseMutationResult<
       // 归属会出现在名录、分类汇总、详情页和点阵的天数变体里：
       // 按前缀失效整个 ["streamers"]，不要只清某一天的缓存键。
       void queryClient.invalidateQueries({ queryKey: ["streamers"] })
+      void queryClient.invalidateQueries({ queryKey: ["admin", "streamers"] })
     },
   })
 }
@@ -238,7 +239,7 @@ export function useStreamerList(
   options: { enabled?: boolean } = {},
 ): UseQueryResult<StreamerSummary[], ApiError> {
   return useQuery<StreamerSummary[], ApiError>({
-    queryKey: streamerKeys.list(params),
+    queryKey: params.admin ? ["admin", ...streamerKeys.list(params)] : streamerKeys.list(params),
     queryFn: ({ signal }) => fetchStreamerList(params, signal),
     enabled: options.enabled ?? true,
     placeholderData: keepPreviousData,
@@ -398,7 +399,6 @@ export function useAdminSessionList(
   return useQuery<AdminSessionListResponse, ApiError>({
     queryKey: adminKeys.sessions(params),
     queryFn: ({ signal }) => fetchAdminSessionList(params, signal),
-    placeholderData: keepPreviousData,
     retry,
   })
 }
@@ -416,6 +416,7 @@ function useSessionVisibilityMutation(
       void queryClient.invalidateQueries({ queryKey: ["sessions"] })
       void queryClient.invalidateQueries({ queryKey: overviewKeys.all })
       void queryClient.invalidateQueries({ queryKey: ["streamers"] })
+      void queryClient.invalidateQueries({ queryKey: ["admin", "streamers"] })
     },
   })
 }

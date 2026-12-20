@@ -14,7 +14,7 @@ const SEARCH_DEBOUNCE_MS = 250
 /** 候选最多列几条：再多下拉框就盖住整屏了。 */
 const MAX_SUGGESTIONS = 6
 
-/** 搜索框的提示语与可访问名称。写死在这里，因为只有这一个搜索框用。 */
+/** 首页和管理面板共用搜索提示与可访问名称。 */
 const SEARCH_PLACEHOLDER = "搜索主播名、UID 或直播间号"
 const SEARCH_LABEL = "搜索主播"
 
@@ -25,24 +25,25 @@ const PANEL_EASE = [0.32, 0.72, 0, 1] as const
 const SEARCH_LAYOUT_ID = "streamer-search-box"
 
 export interface StreamerSearchProps {
-  /** 选中某位主播：跳去他的详情页。 */
+  /** 管理面板搜索包含已撤回场次的主播。 */
+  admin?: boolean
   onOpenStreamer: (uid: string) => void
 }
 
 /**
- * 首页的搜索入口：平时是页面上的一个搜索栏外观的按钮，点一下唤起浮层。
+ * 主播搜索入口：平时是页面上的一个搜索栏外观的按钮，点一下唤起浮层。
  *
  * 唤起时：背景模糊压暗，搜索框本体从页面上的原位滑到屏幕中间偏上，输入框自动获得焦点；
  * 关闭时再滑回原位。起止是同一个元素（共享 layoutId），所以位移有始有终。
  * 然后边打边搜：
  * - 每 250ms 防抖后拿当前的词查一次名录（后端按名字子串 / 精确 UID / 精确房间号匹配）；
- * - 候选里点一下就进那位主播的详情页；
+ * - 选中后交给调用方打开主播详情或管理该主播的场次；
  * - 键盘：上下移动、Esc 关闭浮层、回车进当前高亮的那位（没有高亮就进第一位）；
  * - 点背景、按 Esc 关闭浮层，焦点回到页面上的搜索栏。
  *
  * 没有「搜索」按钮：搜索即输入，进人即跳转。
  */
-export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactElement {
+export function StreamerSearch({ onOpenStreamer, admin }: StreamerSearchProps): ReactElement {
   const listboxId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -59,15 +60,17 @@ export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactEl
   }, [keyword])
 
   // 浮层没打开、或者还没输入时不查名录：避免每次开合都打一次全量列表。
-  const list = useStreamerList({ q: debounced }, { enabled: open && debounced !== undefined })
+  const list = useStreamerList({ q: debounced, admin }, { enabled: open && debounced !== undefined })
   // 空输入不展开：清空之后不应残留下一次的结果。
   // 防抖有 250ms，清空后这一小段里 `debounced` 还是旧词，所以用「搜索词是否为空」+ `isFetching`
   // 一起判断：词空了就立刻收，不必等防抖到点。
   const hasQuery = keyword.trim().length > 0
-  const visible = open && hasQuery && debounced !== undefined && !list.isError
+  const visible = open && hasQuery && debounced !== undefined
   // 词变了正在取新结果、或者旧结果还是上一次的词：都还没到「可展示」的状态
   const settled = debounced === normalizeQuery(keyword)
-  const suggestions = settled ? (list.data ?? []).slice(0, MAX_SUGGESTIONS) : []
+  const suggestions = settled && !list.isFetching && !list.isError
+    ? (list.data ?? []).slice(0, MAX_SUGGESTIONS)
+    : []
 
   const close = useCallback(() => {
     setOpen(false)
@@ -125,7 +128,7 @@ export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactEl
       return true
     }
     // 回车：进高亮的那位；没高亮就进第一位。总比什么都不发生好。
-    openStreamer(suggestions[Math.max(active, 0)])
+    openStreamer(suggestions[active] ?? suggestions[0])
     return true
   }
 
@@ -172,6 +175,12 @@ export function StreamerSearch({ onOpenStreamer }: StreamerSearchProps): ReactEl
       >
         <Loader2 className="size-4 animate-spin" aria-hidden="true" />
         正在搜索…
+      </p>
+    )
+  } else if (list.isError) {
+    body = (
+      <p role="alert" className="px-4 py-3 text-subhead text-danger">
+        主播搜索失败，请稍后重试。
       </p>
     )
   } else if (suggestions.length === 0) {

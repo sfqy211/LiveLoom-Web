@@ -19,93 +19,89 @@ import {
 import { formatCount, formatDayLabel, formatTime } from "@/lib/format"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
 import { cn } from "@/lib/utils"
-import { ChevronLeft, ChevronRight, LogOut, RotateCcw, ShieldCheck, Undo2 } from "lucide-react"
+import { ChevronLeft, ChevronRight, House, LogOut, RotateCcw, Undo2 } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { Classification } from "@/components/streamers/Classification"
-import { describeClassification } from "@/components/streamers/classification-copy"
+import { StreamerSearch } from "@/components/overview/StreamerSearch"
+import { StreamerAvatar } from "@/components/streamers/StreamerAvatar"
 import { ClassificationDialog } from "@/components/streamers/ClassificationDialog"
-import { describeStreamerError } from "@/components/streamers/presenters"
-
-type Tab = "streamers" | "sessions"
-
-const TABS: ReadonlyArray<{ value: Tab; label: string }> = [
-  { value: "streamers", label: "主播归属" },
-  { value: "sessions", label: "场次" },
-]
+import { describeStreamerError, streamerName } from "@/components/streamers/presenters"
 
 export interface AdminDashboardProps {
+  /** 空值展示名录，all 展示全部场次，其余为精确的主播 UID。 */
+  scope?: string
+  onSelect: (scope?: string) => void
   onLogout: () => void
 }
 
-/**
- * 管理面板。
- *
- * 两个页签，各自只做一件事：
- * - 主播归属：改每位主播的社团与分区；
- * - 场次：撤回 / 恢复。撤回是软删——列表里仍然看得见，带「已撤回」标记，
- *   点恢复就回到公开站。
- *
- * 公开站完全只读：这里的每个入口都要管理员会话。
- */
-export function AdminDashboard({ onLogout }: AdminDashboardProps) {
-  const [tab, setTab] = useState<Tab>("streamers")
+export function AdminDashboard({ scope, onSelect, onLogout }: AdminDashboardProps) {
+  const uid = scope === "all" ? undefined : scope
+  const [editing, setEditing] = useState<StreamerSummary | null>(null)
+  const taxonomy = useStreamerTaxonomy()
 
   return (
     <>
       <TopBar
+        leading={
+          <ChromeLink href="/" variant="bare" icon={<House />} aria-label="回到公开站">
+            <span className="hidden sm:inline">回到公开站</span>
+          </ChromeLink>
+        }
         nav={
           <nav aria-label="管理导航" className="flex items-center gap-0.5">
-            {TABS.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                aria-pressed={tab === item.value}
-                onClick={() => setTab(item.value)}
-                className={cn(
-                  "chrome-button chrome-button--bare !h-9 !px-2 !text-footnote sm:!px-3",
-                  tab === item.value
-                    ? "!bg-row-active font-semibold !text-label"
-                    : "!text-label-secondary",
-                )}
-              >
-                {item.label}
-              </button>
-            ))}
+            <ChromeButton
+              variant="bare"
+              aria-pressed={scope !== "all"}
+              onClick={() => onSelect()}
+              className={cn("!px-2 !text-footnote sm:!px-3", scope !== "all" && "!bg-row-active font-semibold")}
+            >
+              选择主播
+            </ChromeButton>
+            <ChromeButton
+              variant="bare"
+              aria-pressed={scope === "all"}
+              onClick={() => onSelect("all")}
+              className={cn("!px-2 !text-footnote sm:!px-3", scope === "all" && "!bg-row-active font-semibold")}
+            >
+              全部场次
+            </ChromeButton>
           </nav>
         }
         controls={
-          <div className="flex items-center gap-2">
-            <ChromeLink href="/" variant="bare" className="!h-9 !px-2 !text-footnote">
-              回到公开站
-            </ChromeLink>
-            <ChromeButton icon={<LogOut />} aria-label="退出登录" onClick={onLogout}>
-              退出
-            </ChromeButton>
-          </div>
+          <ChromeButton icon={<LogOut />} aria-label="退出登录" onClick={onLogout} className="!px-2">
+            <span className="hidden sm:inline">退出</span>
+          </ChromeButton>
         }
       />
       <PageContainer>
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-          <div>
-            <p className="eyebrow mb-2 flex items-center gap-1.5">
-              <ShieldCheck className="size-3.5" aria-hidden="true" />
-              管理员
-            </p>
-            <h1 className="text-title-2 text-label sm:text-large-title">管理面板</h1>
+        <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <h1 className="shrink-0 text-title-2 text-label sm:text-large-title">管理面板</h1>
+          <div className="w-full max-w-2xl">
+            <StreamerSearch admin onOpenStreamer={onSelect} />
           </div>
         </div>
-        {tab === "streamers" ? <StreamerAdmin /> : <SessionAdmin />}
+        {scope === undefined ? (
+          <StreamerAdmin onSelect={onSelect} onEdit={setEditing} />
+        ) : (
+          <SessionAdmin key={scope} uid={uid} onEdit={setEditing} />
+        )}
+        <ClassificationDialog
+          streamer={editing}
+          taxonomy={taxonomy.data}
+          onClose={() => setEditing(null)}
+        />
       </PageContainer>
     </>
   )
 }
 
-/** 主播归属管理。复用公开名录的数据与筛选。 */
-function StreamerAdmin() {
-  const [query, setQuery] = useState("")
-  const [editing, setEditing] = useState<StreamerSummary | null>(null)
-  const list = useStreamerList({ q: query.trim() || undefined })
-  const taxonomy = useStreamerTaxonomy()
+interface StreamerAdminProps {
+  onSelect: (uid: string) => void
+  onEdit: (streamer: StreamerSummary) => void
+}
+
+function StreamerAdmin({ onSelect, onEdit }: StreamerAdminProps) {
+  const list = useStreamerList({ admin: true })
 
   let content: ReactNode
   if (list.isPending) {
@@ -124,40 +120,46 @@ function StreamerAdmin() {
         }
       />
     )
-  } else if ((list.data ?? []).length === 0) {
+  } else if (list.data.length === 0) {
     content = (
       <StateView
         state="empty"
-        title="没有匹配的主播"
-        description="换个关键词试试。主播只有在被收录过一次直播之后才会出现在这里。"
+        title="还没有收录主播"
+        description="收录第一场直播后，主播会出现在这里。"
       />
     )
   } else {
     content = (
-      <MaterialCard as="div" className="overflow-hidden p-0">
-        <ul role="list" className="flex flex-col gap-0.5 p-2">
-          {(list.data ?? []).map((streamer) => (
+      <MaterialCard as="div" className="overflow-hidden p-0 sm:p-0">
+        <ul role="list" className="divide-y divide-separator">
+          {list.data.map((streamer) => (
             <li
               key={streamer.streamer_uid}
-              className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3 py-2.5 transition-colors hover:bg-row-hover sm:px-4"
+              className="flex items-center gap-2 px-3 hover:bg-row-hover sm:gap-4 sm:px-4"
             >
-              <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="truncate text-body font-semibold text-label">
-                    {streamer.streamer_name.trim() || `UID ${streamer.streamer_uid}`}
+              <button
+                type="button"
+                onClick={() => onSelect(streamer.streamer_uid)}
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-md py-3 text-left focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <StreamerAvatar src={streamer.avatar_url} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="truncate text-body font-semibold text-label">
+                      {streamerName(streamer)}
+                    </span>
+                    <Classification org={streamer.org} division={streamer.division} className="overflow-hidden" />
                   </span>
-                  <span className="text-caption tabular-nums text-label-tertiary">
+                  <span className="mt-0.5 block break-all text-caption tabular-nums text-label-secondary">
                     UID {streamer.streamer_uid} · 房间 {streamer.room_id}
                   </span>
-                </p>
-                <p className="mt-1 flex flex-wrap items-center gap-2">
-                  <Classification org={streamer.org} division={streamer.division} aria-hidden="true" />
-                  <span className="sr-only">
-                    {describeClassification(streamer.org, streamer.division)}
-                  </span>
-                </p>
-              </div>
-              <ChromeButton size="sm" variant="filled" onClick={() => setEditing(streamer)}>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-footnote tabular-nums text-tint">
+                  {formatCount(streamer.session_count)} 场
+                  <ChevronRight className="size-4" aria-hidden="true" />
+                </span>
+              </button>
+              <ChromeButton size="sm" variant="filled" onClick={() => onEdit(streamer)}>
                 编辑归属
               </ChromeButton>
             </li>
@@ -169,36 +171,25 @@ function StreamerAdmin() {
 
   return (
     <div className="flex flex-col gap-3">
-      <label className="flex flex-wrap items-center gap-2">
-        <span className="text-footnote text-label-secondary">搜索</span>
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="主播名、UID 或直播间号"
-          aria-label="搜索要管理的主播"
-          className="h-9 min-w-0 flex-1 basis-56 rounded-md bg-fill px-3 text-subhead text-label outline-none placeholder:text-label-tertiary focus-visible:ring-2 focus-visible:ring-ring sm:basis-72"
-        />
-        <span className="text-caption tabular-nums text-label-tertiary">
-          {list.data ? `${formatCount(list.data.length)} 位` : ""}
-        </span>
-      </label>
+      <div className="flex items-baseline gap-2">
+        <h2 className="text-body font-semibold text-label">主播列表</h2>
+        {list.data ? (
+          <span className="text-footnote text-label-secondary">{formatCount(list.data.length)} 位</span>
+        ) : null}
+      </div>
       {content}
-      <ClassificationDialog
-        streamer={editing}
-        taxonomy={taxonomy.data}
-        onClose={() => setEditing(null)}
-      />
     </div>
   )
 }
 
 /** 场次撤回 / 恢复。 */
-function SessionAdmin() {
-  const [filter, setFilter] = useState("")
+function SessionAdmin({ uid, onEdit }: { uid?: string; onEdit: (streamer: StreamerSummary) => void }) {
+  // 用最近的主播档案作为标题，翻到旧场次时仍保持同一个名字。
+  const directory = useStreamerList({ admin: true, q: uid }, { enabled: Boolean(uid) })
+  const streamer = directory.data?.find((item) => item.streamer_uid === uid)
   const [page, setPage] = useState(0)
   const list = useAdminSessionList({
-    streamer: filter.trim() || undefined,
+    uid,
     offset: page * ADMIN_PAGE_SIZE,
     limit: ADMIN_PAGE_SIZE,
   })
@@ -212,25 +203,33 @@ function SessionAdmin() {
 
   const mutationError = withdraw.error ?? restore.error
 
+  const changePage = (next: number) => {
+    setPage(next)
+    window.scrollTo({ top: 0 })
+  }
+
   return (
     <div className="flex flex-col gap-3">
-      <label className="flex flex-wrap items-center gap-2">
-        <span className="text-footnote text-label-secondary">筛选</span>
-        <input
-          type="search"
-          value={filter}
-          onChange={(event) => {
-            setFilter(event.target.value)
-            setPage(0)
-          }}
-          placeholder="主播名、UID 或直播间号"
-          aria-label="按主播筛选场次"
-          className="h-9 min-w-0 flex-1 basis-56 rounded-md bg-fill px-3 text-subhead text-label outline-none placeholder:text-label-tertiary focus-visible:ring-2 focus-visible:ring-ring sm:basis-72"
-        />
-        <span className="text-caption tabular-nums text-label-tertiary">
-          {list.data ? `${formatCount(total)} 场，其中 ${formatCount(withdrawn)} 场已撤回` : ""}
-        </span>
-      </label>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {streamer ? <StreamerAvatar src={streamer.avatar_url} /> : null}
+        <h2 className="min-w-0 break-all text-body font-semibold text-label">
+          {streamer ? streamerName(streamer) : uid ? "UID " + uid : "全部场次"}
+        </h2>
+        {streamer ? (
+          <>
+            <span className="text-footnote tabular-nums text-label-secondary">UID {uid}</span>
+            <Classification org={streamer.org} division={streamer.division} className="overflow-hidden" />
+            <ChromeButton size="sm" variant="filled" onClick={() => onEdit(streamer)}>
+              编辑归属
+            </ChromeButton>
+          </>
+        ) : null}
+        {list.data ? (
+          <span className="text-footnote tabular-nums text-label-secondary sm:ml-auto">
+            {formatCount(total)} 场，其中 {formatCount(withdrawn)} 场已撤回
+          </span>
+        ) : null}
+      </div>
 
       {mutationError ? (
         <p role="alert" className="text-footnote text-danger">
@@ -257,12 +256,12 @@ function SessionAdmin() {
         <StateView
           state="empty"
           title="没有匹配的场次"
-          description="换个筛选条件试试，或者清空筛选查看全部。"
+          description={uid ? "可以重新选择主播，或查看全部场次。" : "暂时还没有收录直播场次。"}
         />
       ) : (
         <>
-          <MaterialCard as="div" className="overflow-hidden p-0">
-            <ul role="list" className="flex flex-col gap-0.5 p-2">
+          <MaterialCard as="div" className="overflow-hidden p-0 sm:p-0">
+            <ul role="list" className="divide-y divide-separator">
               {(list.data?.sessions ?? []).map((session) => (
                 <AdminSessionRow
                   key={session.session_id}
@@ -288,7 +287,7 @@ function SessionAdmin() {
                   icon={<ChevronLeft />}
                   aria-label="上一页"
                   disabled={currentPage <= 0}
-                  onClick={() => setPage(currentPage - 1)}
+                  onClick={() => changePage(currentPage - 1)}
                 >
                   上一页
                 </ChromeButton>
@@ -296,7 +295,7 @@ function SessionAdmin() {
                   icon={<ChevronRight />}
                   aria-label="下一页"
                   disabled={currentPage >= pageCount - 1}
-                  onClick={() => setPage(currentPage + 1)}
+                  onClick={() => changePage(currentPage + 1)}
                 >
                   下一页
                 </ChromeButton>
@@ -326,13 +325,13 @@ function AdminSessionRow({
   return (
     <li
       className={cn(
-        "flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg px-3 py-2.5 sm:px-4",
-        withdrawn ? "opacity-60" : "hover:bg-row-hover",
+        "flex items-center gap-3 px-3 py-3 sm:px-4",
+        withdrawn ? "bg-fill/30" : "hover:bg-row-hover",
       )}
     >
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-baseline gap-x-2">
-          <span className="truncate text-body font-semibold text-label">
+          <span className="break-all text-body font-semibold text-label">
             {session.title.trim() || "未填写标题的直播"}
           </span>
           {withdrawn ? (
@@ -350,16 +349,18 @@ function AdminSessionRow({
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">{formatCount(session.event_count)} 条事件</span>
         </p>
-        <p className="mt-1 flex flex-wrap items-center gap-x-2 text-caption tabular-nums text-label-tertiary">
-          <ChromeLink
-            href={`/sessions/${session.session_id}`}
-            variant="bare"
-            className="!h-7 !px-1.5 !text-caption !text-tint"
-          >
-            在公开站查看
-          </ChromeLink>
-          <span className="break-all">{session.session_id}</span>
-        </p>
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 text-caption tabular-nums text-label-tertiary">
+          {!withdrawn ? (
+            <ChromeLink
+              href={`/sessions/${session.session_id}`}
+              variant="bare"
+              className="!h-7 !px-0 !text-caption !text-tint"
+            >
+              在公开站查看
+            </ChromeLink>
+          ) : null}
+          <span className="min-w-0 truncate select-all" title={session.session_id}>{session.session_id}</span>
+        </div>
       </div>
       {withdrawn ? (
         <ChromeButton size="sm" icon={<Undo2 />} disabled={busy} onClick={onRestore}>
