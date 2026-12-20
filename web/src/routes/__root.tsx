@@ -1,4 +1,5 @@
-import { createRootRoute, HeadContent, Outlet } from "@tanstack/react-router"
+import { useLayoutEffect, useRef } from "react"
+import { createRootRoute, HeadContent, Outlet, useMatches } from "@tanstack/react-router"
 import type { ErrorComponentProps } from "@tanstack/react-router"
 import {
   BrandMark,
@@ -26,10 +27,37 @@ function SiteFooter() {
   )
 }
 
-/**
- * 应用外壳：文档标题与元信息、壁纸、主内容区、页脚。
- * 顶栏不在这里——每个页面自己渲染 <TopBar>，因为各页的控制项不同。
- */
+/** 首页与名录共用顶栏，切换时保留导航滑块、焦点和节点状态。 */
+function SiteOutlet() {
+  const page = useMatches({
+    select: (matches) => {
+      const id = matches.at(-1)?.routeId
+      return id === "/" || id === "/streamers" ? id : null
+    },
+  })
+  const previous = useRef(page)
+  const content = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const from = previous.current
+    previous.current = page
+    if (content.current && from && from !== page) {
+      content.current.dataset.enterFrom = from === "/" ? "right" : "left"
+    }
+  }, [page])
+
+  if (!page) return <Outlet />
+
+  return (
+    <>
+      <TopBar nav={<SiteNav items={SITE_NAV} />} status />
+      <div key={page} ref={content} className="site-page">
+        <Outlet />
+      </div>
+    </>
+  )
+}
+
 function AppShell() {
   return (
     <>
@@ -45,7 +73,7 @@ function AppShell() {
       <div className="relative flex min-h-svh flex-col">
         {/* 跳转链接和路由的滚动恢复会把焦点移到这里；焦点环只留给键盘用户 */}
         <main id="main" tabIndex={-1} className="flex-1 outline-none">
-          <Outlet />
+          <SiteOutlet />
         </main>
         <SiteFooter />
       </div>

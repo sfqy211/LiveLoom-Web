@@ -1,5 +1,5 @@
 import { OverviewPage } from "@/components/overview"
-import { SiteNav } from "@/components/glass"
+import { routeTree } from "@/routeTree.gen"
 import { QueryClientProvider } from "@tanstack/react-query"
 import {
   RouterProvider,
@@ -13,7 +13,6 @@ import { http, HttpResponse } from "msw"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
 import { STREAMERS, overviewFixture } from "@/test/fixtures/api-overview"
-import { SITE_NAV } from "@/lib/nav"
 import { parseSearch, stringifySearch } from "@/lib/search-params"
 import { newQueryClient } from "@/test/fixtures/query-client"
 
@@ -24,10 +23,7 @@ beforeAll(() => mock.listen())
 afterEach(() => mock.reset())
 afterAll(() => mock.close())
 
-/**
- * 首页单独渲染；搜索候选的接口和首页统计一起挂上替身。
- * `opened` 收集「用户点了哪位主播」，用来断言跳转的目标。
- */
+/** 用实际路由验证首页内容和共享顶栏。 */
 async function renderOverview(
   handler = http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
 ) {
@@ -37,18 +33,8 @@ async function renderOverview(
     http.get(API_PATH.streamers, () => responses.ok({ streamers: [] })),
   )
   const queryClient = newQueryClient()
-  const opened: string[] = []
   const router = createRouter({
-    routeTree: createRootRoute({
-      component: () => (
-        <OverviewPage
-          onOpenStreamer={(uid) => opened.push(uid)}
-          range="24h"
-          onRangeChange={() => undefined}
-          nav={<SiteNav items={SITE_NAV} />}
-        />
-      ),
-    }),
+    routeTree,
     history: createMemoryHistory({ initialEntries: ["/"] }),
     context: { queryClient },
     parseSearch,
@@ -60,9 +46,7 @@ async function renderOverview(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { opened }
 }
-
 
 /** 首页 + 两位主播：边打边搜的测试用这份目录替身。 */
 async function renderWithStreamers() {
@@ -90,7 +74,6 @@ async function renderWithStreamers() {
           onOpenStreamer={(uid) => opened.push(uid)}
           range="24h"
           onRangeChange={() => undefined}
-          nav={<SiteNav items={SITE_NAV} />}
         />
       ),
     }),
@@ -138,6 +121,23 @@ describe("OverviewPage · 结构", () => {
     ).toBeInTheDocument()
   })
 
+  it("首页与主播名录双向切换时复用导航滑块", async () => {
+    const user = userEvent.setup()
+    await renderOverview()
+    const nav = screen.getByRole("navigation", { name: "主导航" })
+    const thumb = nav.querySelector(".chrome-nav__thumb")
+    expect(thumb).toBeInTheDocument()
+
+    await user.click(screen.getByRole("link", { name: "主播" }))
+    await screen.findByRole("heading", { name: "主播名录" })
+    expect(thumb).toBeInTheDocument()
+
+    await user.click(screen.getByRole("link", { name: "首页" }))
+    await screen.findByRole("heading", { name: "采集热度" })
+    expect(thumb).toBeInTheDocument()
+    expect(requestsTo(mock.requests, "/api/v1/ping")).toHaveLength(1)
+  })
+
   it("统计卡的数字来自归档，采集用量没有数据源时显式留空", async () => {
     await renderOverview()
     // 等统计真正取回来（卡片占位时数字是「—」）
@@ -182,7 +182,6 @@ describe("OverviewPage · 结构", () => {
             onOpenStreamer={() => undefined}
             range="24h"
             onRangeChange={(next) => ranges.push(next)}
-            nav={<SiteNav items={SITE_NAV} />}
           />
         ),
       }),

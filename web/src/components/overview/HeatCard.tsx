@@ -1,7 +1,6 @@
 import { MaterialCard, SegmentedControl } from "@/components/glass"
 import { Skeleton } from "@/components/ui/skeleton"
 import { OVERVIEW_RANGES, type ApiError, type Overview, type OverviewRange } from "@/lib/api"
-import { cn } from "@/lib/utils"
 import { lazy, Suspense, useId, type ReactElement, type ReactNode } from "react"
 import { ChartBoundary } from "@/components/session/ChartBoundary"
 import { InlineError } from "@/components/session/InlineError"
@@ -9,16 +8,9 @@ import { InlineError } from "@/components/session/InlineError"
 // Recharts 体积大，只在真的要画图时才去下载它。
 const OverviewChart = lazy(() => import("./OverviewChart"))
 
-/** 图表区域的高度是固定的：加载占位、真正的图、失败提示都占同样高，图加载完时页面不会跳。 */
-/**
- * 图表区域的高度。
- *
- * Recharts 的 `responsive` 靠观察容器尺寸，`flex-1` 分出来的高度在部分情况下
- * 读不到，曲线会整条消失。所以这里给一个确定的高度：在视口高度里减掉顶栏、
- * 搜索、四格统计和卡片内边距，剩下的都给图。矮屏有下限，不会压成一条缝。
- */
+// 给 Recharts 和加载占位相同的明确高度，限制高屏上的曲线高度，窄屏为两排统计留出空间。
 const CHART_FRAME =
-  "h-[clamp(14rem,calc(100svh-32rem),28rem)] w-full lg:h-[clamp(14rem,calc(100svh-26.5rem),34rem)]"
+  "h-[clamp(12rem,calc(75svh-23rem),22rem)] w-full lg:h-[clamp(14rem,calc(75svh-19rem),26rem)]"
 
 export interface HeatCardProps {
   overview: Overview | undefined
@@ -28,8 +20,6 @@ export interface HeatCardProps {
   range: OverviewRange
   onRangeChange: (range: OverviewRange) => void
   onRetry: () => void
-  /** 首页要让它吃掉剩余高度，所以允许外部补样式。 */
-  className?: string
 }
 
 const RANGE_LABELS: Record<OverviewRange, string> = {
@@ -84,7 +74,6 @@ export function HeatCard({
   range,
   onRangeChange,
   onRetry,
-  className,
 }: HeatCardProps): ReactElement {
   const headingId = useId()
   const window = overview?.window
@@ -102,7 +91,7 @@ export function HeatCard({
     body = <p className="text-subhead text-label-secondary">暂无数据</p>
   } else {
     body = (
-      <figure className="flex flex-1 flex-col gap-3">
+      <figure className="flex flex-col gap-3">
         <div className={CHART_FRAME}>
           {/* 图表的代码块下载失败、或者渲染出错，都只影响这一块 */}
           <ChartBoundary fallback={<p className="text-subhead text-label-secondary">曲线没能加载。</p>}>
@@ -119,7 +108,7 @@ export function HeatCard({
   }
 
   return (
-    <MaterialCard aria-labelledby={headingId} className={cn("flex flex-col", className)}>
+    <MaterialCard aria-labelledby={headingId}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2 id={headingId} className="text-subhead font-semibold text-label">
           采集热度
@@ -133,7 +122,7 @@ export function HeatCard({
           onChange={onRangeChange}
         />
       </div>
-      <div className="mt-2 flex flex-1 flex-col">{body}</div>
+      <div className="mt-3">{body}</div>
     </MaterialCard>
   )
 }

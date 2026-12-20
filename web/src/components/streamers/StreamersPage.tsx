@@ -1,4 +1,4 @@
-import { ChromeButton, PageContainer, PageHeader, StateView, TopBar } from "@/components/glass"
+import { ChromeButton, PageContainer, PageHeader, StateView } from "@/components/glass"
 import { Loader2, RotateCcw } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useStreamerList, type StreamersSearch } from "@/lib/api"
@@ -11,8 +11,6 @@ export interface StreamersPageProps {
   filters: StreamersSearch
   /** 打开某一位主播的详情页。 */
   onOpenStreamer: (uid: string) => void
-  /** 站内导航。 */
-  nav: ReactNode
 }
 
 /** 只在换了条件、列表里还是上一份数据时出现。 */
@@ -37,11 +35,7 @@ function RefreshingLabel() {
  * 从首页搜索跳过来时带着 ?q=，这里负责把唯一匹配的那一位锁上——
  * 「跳到名录并直接锁定到他」就是这一跳。
  */
-export function StreamersPage({
-  filters,
-  onOpenStreamer,
-  nav,
-}: StreamersPageProps) {
+export function StreamersPage({ filters, onOpenStreamer }: StreamersPageProps) {
   const list = useStreamerList({
     q: filters.q,
     org: filters.org,
@@ -108,26 +102,21 @@ export function StreamersPage({
   }
 
   return (
-    <>
-      {/* 名录页不放搜索框：搜索是首页的职责，这里只需要浏览与筛选 */}
-      <TopBar nav={nav} status />
-      <PageContainer>
-        <PageHeader
-          title="主播名录"
-          description="按所属社团与分区查看每位主播录过多少场。点开一位，看他的活跃度和全部场次。"
-          actions={
-            <div className="flex items-center gap-2">
-              {busy && <RefreshingLabel />}
-              <ChromeButton aria-pressed={savedOnly} variant="glass"
-                onClick={() => setSavedOnly(!savedOnly)}>
-                {savedOnly ? "查看全部" : "只看收藏"}
-              </ChromeButton>
-            </div>
-          }
-        />
-        <div className="flex flex-col gap-4">{content}</div>
-      </PageContainer>
-
-    </>
+    <PageContainer>
+      <PageHeader
+        title="主播名录"
+        description="按所属社团与分区查看每位主播录过多少场。点开一位，看他的活跃度和全部场次。"
+        actions={
+          <div className="flex items-center gap-2">
+            {busy && <RefreshingLabel />}
+            <ChromeButton aria-pressed={savedOnly} variant="glass"
+              onClick={() => setSavedOnly(!savedOnly)}>
+              {savedOnly ? "查看全部" : "只看收藏"}
+            </ChromeButton>
+          </div>
+        }
+      />
+      <div className="flex flex-col gap-4">{content}</div>
+    </PageContainer>
   )
 }

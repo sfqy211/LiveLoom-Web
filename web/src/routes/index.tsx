@@ -1,6 +1,4 @@
 import { OverviewPage } from "@/components/overview"
-import { SiteNav } from "@/components/glass"
-import { SITE_NAV } from "@/lib/nav"
 import { overviewRangeSchema, type OverviewRange } from "@/lib/api"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { z } from "zod"
@@ -34,7 +32,6 @@ function HomeRoute() {
       onRangeChange={(next) => {
         void navigate({ to: "/", search: { range: next }, replace: true })
       }}
-      nav={<SiteNav items={SITE_NAV} />}
     />
   )
 }

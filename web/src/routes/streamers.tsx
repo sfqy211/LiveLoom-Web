@@ -1,7 +1,5 @@
 import { StreamersPage } from "@/components/streamers"
-import { SiteNav } from "@/components/glass"
 import { streamersSearchSchema, type StreamersSearch } from "@/lib/api"
-import { SITE_NAV } from "@/lib/nav"
 import { createFileRoute } from "@tanstack/react-router"
 import { useCallback } from "react"
 
@@ -28,13 +26,7 @@ function StreamersRoute() {
     [navigate],
   )
 
-  return (
-    <StreamersPage
-      filters={filters}
-      onOpenStreamer={onOpenStreamer}
-      nav={<SiteNav items={SITE_NAV} />}
-    />
-  )
+  return <StreamersPage filters={filters} onOpenStreamer={onOpenStreamer} />
 }
 
 export const Route = createFileRoute("/streamers")({

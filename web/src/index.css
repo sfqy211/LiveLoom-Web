@@ -192,6 +192,22 @@
 .login-sheet {
   --glass-tint: color-mix(in srgb, var(--card) 65%, transparent);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .site-page[data-enter-from] {
+    --page-offset: 1rem;
+    animation: page-enter var(--duration-enter) var(--ease-out-quart);
+  }
+  .site-page[data-enter-from="left"] {
+    --page-offset: -1rem;
+  }
+}
+@keyframes page-enter {
+  from {
+    opacity: 0.2;
+    transform: translateX(var(--page-offset));
+  }
+}
+
 .site-bar {
   background: var(--bar-fill);
   border-bottom: 1px solid var(--material-hairline);
