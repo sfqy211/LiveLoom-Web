@@ -26,10 +26,7 @@ export function RangeFilter({ range, onRangeChange, day, onDayChange }: RangeFil
         size="sm"
         options={RANGE_OPTIONS}
         value={day ? undefined : range}
-        onChange={(value) => {
-          onDayChange(undefined)
-          onRangeChange(value)
-        }}
+        onChange={onRangeChange}
         className="range-control"
       />
       <DatePicker value={day} onChange={onDayChange} />

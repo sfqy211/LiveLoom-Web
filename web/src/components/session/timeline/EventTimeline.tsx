@@ -1,6 +1,7 @@
 import { ArchiveMessage, type OpenUrlHandler } from "@/components/danmaku"
 import type { DanmakuMessage } from "@danmaku-kit/ui/types"
-import { useWindowVirtualizer, type VirtualItem } from "@tanstack/react-virtual"
+import { useVirtualizer, useWindowVirtualizer, type VirtualItem } from "@tanstack/react-virtual"
+import { formatTime } from "@/lib/format"
 import { LoaderCircle } from "lucide-react"
 import {
   useEffect,
@@ -27,6 +28,8 @@ const OVERSCAN_ROWS = 10
 const SENTINEL_MARGIN_PX = 800
 
 export interface EventTimelineProps {
+  contained?: boolean
+  highlightFirst?: boolean
   events: DanmakuMessage[]
   /** 哨兵进入视口时请求下一页。 */
   onEndReached?: () => void
@@ -96,7 +99,7 @@ function initialViewport(): { width: number; height: number } {
 }
 
 /**
- * 事件时间线。窗口级虚拟滚动：页面原生滚动，没有内部滚动容器（应用外壳是悬浮的玻璃顶栏）。
+ * 事件时间线。独立阅读区使用容器虚拟滚动，其余情况跟随窗口。
  *
  * - 行的真实高度由 measureElement 测量；列表到文档顶部的距离作为 scrollMargin 交给虚拟器，
  *   列表位置变化（上方内容变高、窗口变窄）时重新测量。
@@ -105,6 +108,8 @@ function initialViewport(): { width: number; height: number } {
  * - events 为空时什么都不渲染，空态由页面负责。
  */
 export function EventTimeline({
+  contained = false,
+  highlightFirst = false,
   events,
   onEndReached,
   isFetchingNextPage = false,
@@ -126,20 +131,27 @@ export function EventTimeline({
   const inViewRef = useRef(false)
   const lastRequestedRef = useRef<DanmakuMessage[] | null>(null)
 
-  const rowVirtualizer = useWindowVirtualizer<HTMLElement>({
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const options = {
     count: rows.length,
-    estimateSize: (index) => (rows[index]?.kind === "day" ? ESTIMATED_DAY_ROW_PX : ESTIMATED_EVENT_ROW_PX),
+    estimateSize: (index: number) => (rows[index]?.kind === "day" ? ESTIMATED_DAY_ROW_PX : ESTIMATED_EVENT_ROW_PX),
     overscan: OVERSCAN_ROWS,
-    scrollMargin,
-    getItemKey: (index) => rows[index]?.key ?? index,
+    getItemKey: (index: number) => rows[index]?.key ?? index,
     initialRect,
+  }
+  const windowRows = useWindowVirtualizer<HTMLElement>({ ...options, enabled: !contained, scrollMargin })
+  const panelRows = useVirtualizer<HTMLDivElement, HTMLElement>({
+    ...options,
+    enabled: contained,
+    getScrollElement: () => scrollRef.current,
   })
+  const rowVirtualizer = contained ? panelRows : windowRows
 
   // 列表到文档顶部的距离。虚拟器靠它把窗口滚动位置换算成行号，而上方内容一变高它就变了，
   // 所以每次提交后都同步一次，并用 ResizeObserver 盯住整条祖先链（父级以上变高也会推动列表）。
   useLayoutEffect(() => {
     const list = listRef.current
-    if (!list) return
+    if (!list || contained) return
     const sync = () => {
       const next = list.getBoundingClientRect().top + window.scrollY
       setScrollMargin((current) => (current === next ? current : next))
@@ -149,7 +161,7 @@ export function EventTimeline({
     const observer = new ResizeObserver(sync)
     for (let node = list.parentElement; node; node = node.parentElement) observer.observe(node)
     return () => observer.disconnect()
-  }, [hasRows])
+  }, [hasRows, contained])
 
   const requestNextPage = useEffectEvent(() => {
     if (!inViewRef.current) return
@@ -176,11 +188,11 @@ export function EventTimeline({
         inViewRef.current = entries.some((entry) => entry.isIntersecting)
         requestNextPage()
       },
-      { rootMargin: `0px 0px ${SENTINEL_MARGIN_PX}px 0px` },
+      { root: contained ? scrollRef.current : null, rootMargin: `0px 0px ${SENTINEL_MARGIN_PX}px 0px` },
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [hasRows])
+  }, [hasRows, contained])
 
   if (!hasRows) return null
 
@@ -208,12 +220,19 @@ export function EventTimeline({
         aria-posinset={ordinals[item.index]}
         // 还有下一页没加载时总数未知，按 ARIA 的约定写 -1。
         aria-setsize={hasNextPage ? -1 : eventTotal}
-        className="flow-root"
+        className={highlightFirst && ordinals[item.index] === 1 ? "flow-root rounded-lg bg-tint/15" : "flow-root"}
       >
         {marker ? (
           <SystemMarker event={row.event} label={marker} detail={systemMarkerDetail(row.event)} />
         ) : (
-          <ArchiveMessage event={row.event} onOpenUrl={onOpenUrl} />
+          <div className={contained ? "flex items-start gap-2" : undefined}>
+            {contained && (
+              <time className="shrink-0 pt-1.5 text-caption tabular-nums text-label-secondary">
+                {formatTime(row.event.timestamp * 1000, true)}
+              </time>
+            )}
+            <ArchiveMessage event={row.event} onOpenUrl={onOpenUrl} className="min-w-0 flex-1" />
+          </div>
         )}
       </div>
     )
@@ -222,7 +241,7 @@ export function EventTimeline({
   const groups = groupRows(rowVirtualizer.getVirtualItems(), rows)
 
   return (
-    <div className={className}>
+    <div ref={scrollRef} className={className}>
       <div
         ref={listRef}
         role="feed"
@@ -244,7 +263,7 @@ export function EventTimeline({
           </div>
         ))}
       </div>
-      {/* 播报区常驻：加载状态出现时只改文字，读屏软件才读得出来。它放在 feed 外面，免得被 aria-busy 压住。 */}
+      {/* 播报区放在 feed 外避免被 aria-busy 压住。独立滚动时父容器需定位，防止 sr-only 撑高整页。 */}
       <p role="status" className="sr-only">
         {isFetchingNextPage ? "正在加载更多记录" : ""}
       </p>

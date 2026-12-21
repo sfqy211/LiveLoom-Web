@@ -141,6 +141,7 @@ export interface StreamerProfileParams {
 
 export interface EventPageParams {
   category?: Category
+  fromMs?: number
   /** 上一页返回的 next 游标。 */
   after?: string | null
   limit?: number
@@ -553,6 +554,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         {
           category: params.category,
           after: params.after ?? undefined,
+          from_ms: params.fromMs,
           limit: clampLimit(params.limit, EVENTS_PAGE_LIMIT, 2000),
         },
         signal,

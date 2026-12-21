@@ -8,7 +8,6 @@
  * - 亮度按「这一天开了几场」分 5 档（0 场不点亮）。
  */
 import type { StreamerDay } from "@/lib/api"
-import { formatDayLabel } from "@/lib/format"
 
 /** `YYYY-MM-DD` → 距 1970-01-01 的天数。只做日历运算，不涉及时区。 */
 export function dayIndex(day: string): number {
@@ -85,23 +84,19 @@ export function buildHeatmap(
     weeks.push(cells.slice(index, index + 7))
   }
 
-  // 月份标签放在「每月的第一周」那一列。标签宽约 4 个字符（「12月」），
-  // 而一格只有 13px，所以两列之间至少隔 4 周才写下一个，否则文字会叠在一起。
-  // 最后一个月的标签如果紧贴右边界、放不下，也一并跳过。
+  // 每个月份占两列，末月不足两列时让标签靠右。首月只有一周时优先标下一个月。
   const monthLabels: { week: number; label: string }[] = []
-  const MIN_WEEKS_BETWEEN_LABELS = 4
   let lastMonth = ""
   weeks.forEach((week, weekIndex) => {
-    const first = week.find((cell): cell is HeatCell & { day: string } => cell.day !== null)
-    if (!first) return
-    const month = first.day.slice(0, 7)
+    const last = week.filter((cell) => cell.day !== null).at(-1)
+    if (!last?.day) return
+    const month = last.day.slice(0, 7)
     if (month === lastMonth) return
     lastMonth = month
-    const previous = monthLabels[monthLabels.length - 1]
-    if (previous && weekIndex - previous.week < MIN_WEEKS_BETWEEN_LABELS) return
-    // 右边界放不下的不画：宁可少一个月份，也不要和旁边那个挤成一团
-    if (weeks.length - weekIndex < 4) return
-    monthLabels.push({ week: weekIndex, label: `${Number(month.slice(5))}月` })
+    const column = Math.min(weekIndex, Math.max(0, weeks.length - 2))
+    const previous = monthLabels.at(-1)
+    if (previous && column - previous.week < 2) monthLabels.pop()
+    monthLabels.push({ week: column, label: `${Number(month.slice(5))}月` })
   })
 
   return { weeks, monthLabels }
@@ -123,9 +118,9 @@ export function describeActivity(activity: readonly StreamerDay[], days: number)
 }
 
 /** 鼠标停在某一格上时的文案：日期 + 这一天的情况。 */
-export function describeDay(cell: HeatCell): string {
+export function describeDay(cell: Pick<HeatCell, "day" | "sessions" | "events">): string {
   if (!cell.day) return ""
-  const label = formatDayLabel(cell.day)
-  if (cell.sessions === 0) return `${label}：没有直播`
-  return `${label}：${cell.sessions} 场，${cell.events.toLocaleString("zh-CN")} 条事件`
+  const label = `${cell.day} 周${"一二三四五六日"[weekdayIndex(cell.day)]}`
+  if (cell.sessions === 0) return `${label} · 没有直播，0 条事件`
+  return `${label} · ${cell.sessions} 场，${cell.events.toLocaleString("zh-CN")} 条事件`
 }

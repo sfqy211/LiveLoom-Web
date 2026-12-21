@@ -4,14 +4,14 @@ import {
   createMemoryHistory,
   createRouter,
 } from "@tanstack/react-router"
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { http } from "msw"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { routeTree } from "@/routeTree.gen"
 import { API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
 import { STREAMERS, streamerProfileFixture } from "@/test/fixtures/api-overview"
-import { sessions } from "@/test/fixtures/api-sessions"
+import { sessionDetail, sessions } from "@/test/fixtures/api-sessions"
 import { parseSearch, stringifySearch } from "@/lib/search-params"
 import {
   activeDayCount,
@@ -57,7 +57,14 @@ async function renderDetail(
   entry = `/streamers/${STREAMERS[0].streamer_uid}`,
   handlers?: Parameters<typeof mock.reset>,
 ) {
-  mock.reset(...(handlers ?? [profileHandler(), sessionHandler()]))
+  mock.reset(
+    ...(handlers ?? [profileHandler(), sessionHandler()]),
+    http.get(API_PATH.detail, ({ params }) => {
+      const item = sessions.find((session) => session.session_id === params.id)
+      return item ? responses.ok(sessionDetail(item)) : responses.notFound()
+    }),
+    http.get(API_PATH.events, () => responses.ok({ events: [], next: null, total: 0 })),
+  )
   const queryClient = newQueryClient()
   const router = createRouter({
     routeTree,
@@ -134,10 +141,10 @@ describe("heatmap · helpers", () => {
   })
 
   it("单格文案区分「没直播」和「几场」", () => {
-    expect(describeDay({ day: "2026-12-13", sessions: 0, events: 0, watched: 0, level: 0 })).toContain(
+    expect(describeDay({ day: "2026-12-13", sessions: 0, events: 0 })).toContain(
       "没有直播",
     )
-    expect(describeDay({ day: "2026-12-13", sessions: 2, events: 10, watched: 0, level: 2 })).toContain(
+    expect(describeDay({ day: "2026-12-13", sessions: 2, events: 10 })).toContain(
       "2 场",
     )
   })
@@ -166,7 +173,7 @@ describe("StreamerDetailPage · normal", () => {
     expect(screen.getByText("场直播")).toBeInTheDocument()
   })
 
-  it("点阵在宽屏显示，每格都有可访问名称，悬停时给出那一天的详情", async () => {
+  it("点阵提供统一的图下提示，悬停时显示日期、场次和事件数", async () => {
     const user = userEvent.setup()
     await renderDetail()
     await screen.findByRole("heading", { level: 1, name: "夜航星" })
@@ -174,6 +181,8 @@ describe("StreamerDetailPage · normal", () => {
     const heatmap = screen.getByRole("group", { name: /直播活跃度，每天一格/ })
     const cells = within(heatmap).getAllByRole("button")
     expect(cells.length).toBeGreaterThan(300)
+    expect(heatmap.querySelector("[title]")).toBeNull()
+    expect(screen.getByText("每日开播场次")).toHaveTextContent("每日开播场次01234+")
 
     // 没有直播的日子：名称里写「没有直播」
     const empty = cells.find((cell) => cell.getAttribute("aria-label")?.includes("没有直播"))
@@ -188,6 +197,29 @@ describe("StreamerDetailPage · normal", () => {
     ).toBeInTheDocument()
   })
 
+  it("点击方格只看当天，方向键预览后可用 Enter 切换，再点选中日恢复时间段", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}?range=60&session=${sessions[0].session_id}`)
+    const grid = await screen.findByRole("group", { name: /直播活跃度，每天一格/ })
+    const last = within(grid).getByRole("button", { name: /2026-12-13 周日/ })
+    const previous = within(grid).getByRole("button", { name: /2026-12-12 周六/ })
+    await user.click(last)
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("date")).toBe("2026-12-13"))
+    expect(last).toHaveAttribute("aria-pressed", "true")
+    expect(router.state.location.search.session).toBeUndefined()
+    await user.unhover(last)
+    expect(screen.getByText("2026-12-13 周日 · 2 场，341 条事件")).toBeInTheDocument()
+    await user.keyboard("{ArrowUp}")
+    expect(previous).toHaveFocus()
+    expect(screen.getByText("2026-12-12 周六 · 1 场，341 条事件")).toBeInTheDocument()
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("date")).toBe("2026-12-12"))
+    await user.click(previous)
+    await waitFor(() => expect(router.state.location.search.day).toBeUndefined())
+    expect(router.state.location.search.range).toBe("60")
+    expect(previous).toHaveAttribute("aria-pressed", "false")
+  })
+
   it("默认近 30 天：列表请求带上「最后一场开播日」往前 30 天的范围", async () => {
     await renderDetail()
     await screen.findByRole("heading", { level: 1, name: "夜航星" })
@@ -200,6 +232,39 @@ describe("StreamerDetailPage · normal", () => {
     expect(url.searchParams.get("limit")).toBe("30")
     // 第一页不带 offset
     expect(url.searchParams.has("offset")).toBe(false)
+  })
+
+  it("热度定位直接请求对应起点，切场次保留分类并清除旧起点", async () => {
+    const user = userEvent.setup()
+    const first = sessions[0]
+    const second = { ...first, title: "上一场歌回", session_id: sessions[1].session_id }
+    const target = first.live_start_ms + 3_600_000
+    const path = `/streamers/${first.streamer_uid}`
+    const { router } = await renderDetail(`${path}?category=chat`, [
+      profileHandler(),
+      sessionHandler([first, second]),
+      http.get(API_PATH.detail, ({ params }) => responses.ok({
+        ...sessionDetail(params.id === first.session_id ? first : second),
+        heat: [
+          { category: "chat", first_ms: first.live_start_ms, count: 1 },
+          { category: "chat", first_ms: target, count: 153 },
+        ],
+      })),
+    ])
+    const track = await screen.findByRole("slider", { name: "按弹幕热度定位记录" })
+    fireEvent.keyDown(track, { key: "End" })
+    await waitFor(() => {
+      expect(requestsTo(mock.requests, "/events").at(-1)?.searchParams.get("from_ms")).toBe(String(target))
+    })
+    await user.click(screen.getByRole("button", { name: /上一场歌回/ }))
+    await screen.findByRole("heading", { name: second.title })
+    expect(router.state.location.pathname).toBe(path)
+    expect(router.state.location.search).toMatchObject({ session: second.session_id, category: "chat" })
+    await waitFor(() => {
+      const requests = requestsTo(mock.requests, `/${second.session_id}/events`)
+      expect(requests.at(-1)?.searchParams.get("category")).toBe("chat")
+      expect(requests.at(-1)?.searchParams.has("from_ms")).toBe(false)
+    })
   })
 
   it("每场直播是一张卡片：有封面时画封面，没封面时不留占位块，状态始终可见", async () => {

@@ -44,6 +44,8 @@ const RANGE_VALUES = ["7", "30", "60", "180", "365", "all"] as const
 export const streamerDetailSearchSchema = z
   .object({
     range: z.enum(RANGE_VALUES).optional().catch(undefined),
+    session: uuidSchema.optional().catch(undefined),
+    category: categorySchema.optional().catch(undefined),
     day: daySchema.optional().catch(undefined),
     page: z
       .union([z.string(), z.number()])

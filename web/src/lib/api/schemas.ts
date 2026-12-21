@@ -355,6 +355,11 @@ export const eventCountsSchema = z.object({
 /** GET /api/v1/sessions/{id}：摘要字段打平，外加各栏目事件数。 */
 export const sessionDetailSchema = sessionSummarySchema.extend({
   event_counts: eventCountsSchema,
+  heat: z.array(z.object({
+    category: categorySchema,
+    first_ms: z.int(),
+    count: z.int(),
+  })).optional(),
   subtitle_batches: z.int().optional(),
   analysis_reports: z.int().optional(),
 })

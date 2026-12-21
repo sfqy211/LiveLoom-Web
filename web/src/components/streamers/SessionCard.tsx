@@ -1,83 +1,64 @@
 import { StatusBadge } from "@/components/glass"
 import type { SessionSummary } from "@/lib/api"
 import { formatCount, formatDay, formatDayLabel, formatTime } from "@/lib/format"
-import { Link } from "@tanstack/react-router"
-import { useState } from "react"
-import { sessionTitle, sessionWhen } from "./session-summary"
+import { useLayoutEffect, useRef, useState } from "react"
+import { sessionTitle } from "./session-summary"
 
-export interface SessionCardProps {
+interface SessionCardProps {
   session: SessionSummary
-  /** 把主播名写出来。主播详情页里不需要（页头就是主播），留给将来的聚合视图。 */
-  showStreamer?: boolean
+  selected: boolean
+  onSelect: () => void
 }
 
-/**
- * 场次卡片。有封面时上方画封面并叠状态，没有封面时是一张紧凑的纯文字卡片。
- *
- * 封面来自 B 站的 `user_cover`，是外链：B 站 CDN 有防盗链，
- * 必须带 `referrerPolicy="no-referrer"`，否则会拿到一张 403 占位图。
- */
-export function SessionCard({ session, showStreamer = false }: SessionCardProps) {
-  // 封面是外链：地址失效、被防盗链拦下、服务端 404 都可能发生。
-  // 加载失败就当作没有封面，不留破图。
+export function SessionCard({ session, selected, onSelect }: SessionCardProps) {
   const [coverFailed, setCoverFailed] = useState(false)
-  const hasCover = Boolean(session.cover_url) && !coverFailed
-  const when = sessionWhen(session)
-  const metrics = [`${formatCount(session.event_count)} 条事件`]
-  if (session.watched !== null) metrics.push(`观看 ${formatCount(session.watched)}`)
+  const title = sessionTitle(session)
+  const row = useRef<HTMLLIElement>(null)
+
+  // 恢复链接或切换场次时只滚动场次列表，避免带动整页。
+  useLayoutEffect(() => {
+    const item = row.current
+    const list = item?.parentElement
+    if (!selected || !item || !list) return
+    const box = item.getBoundingClientRect()
+    const viewport = list.getBoundingClientRect()
+    if (box.left < viewport.left || box.right > viewport.right) list.scrollLeft += box.left - viewport.left
+    if (box.top < viewport.top) list.scrollTop += box.top - viewport.top
+    if (box.bottom > viewport.bottom) list.scrollTop += box.bottom - viewport.bottom
+  }, [selected])
 
   return (
-    <li>
-      <Link
-        to="/sessions/$sessionId"
-        params={{ sessionId: session.session_id }}
-        className="material group flex h-full flex-col overflow-hidden rounded-xl border border-border transition-colors hover:border-tint/50 active:border-tint"
+    <li ref={row} className="w-64 shrink-0 snap-start lg:w-full">
+      <button
+        type="button"
+        aria-pressed={selected}
+        title={title}
+        onClick={onSelect}
+        className="flex h-full w-full cursor-pointer items-center gap-3 rounded-xl border border-transparent p-2 text-left transition-colors hover:bg-fill aria-pressed:border-tint/40 aria-pressed:bg-tint/10 focus-visible:outline-tint"
       >
-        {hasCover ? (
-          <div className="relative aspect-video w-full overflow-hidden bg-fill">
-            <img
-              src={session.cover_url ?? undefined}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => setCoverFailed(true)}
-              className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-            />
-            <span className="absolute left-2 top-2">
-              <StatusBadge ended={session.ended} />
-            </span>
-          </div>
-        ) : null}
-
-        <div className="flex min-w-0 flex-1 flex-col gap-1 p-3">
-          {hasCover ? null : (
-            <div className="mb-1">
-              <StatusBadge ended={session.ended} />
-            </div>
-          )}
-          <p className="line-clamp-2 text-subhead font-semibold text-label">{sessionTitle(session)}</p>
-          <p className="flex flex-wrap items-center gap-x-1.5 text-caption text-label-secondary">
-            <span className="tabular-nums">
-              {formatDayLabel(formatDay(when.startMs))} {formatTime(when.startMs, false)}
-            </span>
-            {showStreamer ? (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="truncate">{session.streamer_name}</span>
-              </>
-            ) : null}
-          </p>
-          <p className="mt-auto flex flex-wrap items-center gap-x-1.5 text-caption tabular-nums text-label-tertiary">
-            {metrics.map((metric, index) => (
-              <span key={metric} className="flex items-center gap-x-1.5">
-                {index > 0 ? <span aria-hidden="true">·</span> : null}
-                <span>{metric}</span>
-              </span>
-            ))}
-          </p>
-        </div>
-      </Link>
+        {session.cover_url && !coverFailed && (
+          <img
+            src={session.cover_url}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setCoverFailed(true)}
+            className="aspect-video w-16 shrink-0 rounded-md object-cover xl:w-20"
+          />
+        )}
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex items-center justify-between gap-1 text-caption tabular-nums text-label-secondary">
+            <span>{formatDayLabel(formatDay(session.live_start_ms))} {formatTime(session.live_start_ms, false)}</span>
+            <StatusBadge ended={session.ended} />
+          </span>
+          <span className="truncate text-subhead font-semibold text-label">{title}</span>
+          <span className="truncate text-caption tabular-nums text-label-secondary">
+            {formatCount(session.event_count)} 条事件
+            {session.watched !== null && ` · 观看 ${formatCount(session.watched)}`}
+          </span>
+        </span>
+      </button>
     </li>
   )
 }

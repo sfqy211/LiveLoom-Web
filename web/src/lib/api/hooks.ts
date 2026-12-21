@@ -102,8 +102,8 @@ export const sessionKeys = {
       params.offset ?? 0,
     ] as const,
   detail: (sessionId: string) => ["sessions", sessionId] as const,
-  events: (sessionId: string, category: Category | undefined) =>
-    ["sessions", sessionId, "events", category ?? "all"] as const,
+  events: (sessionId: string, category: Category | undefined, fromMs?: number) =>
+    ["sessions", sessionId, "events", category ?? "all", fromMs] as const,
   online: (sessionId: string) => ["sessions", sessionId, "online"] as const,
   subtitles: (sessionId: string) => ["sessions", sessionId, "subtitles"] as const,
   analyses: (sessionId: string) => ["sessions", sessionId, "analyses"] as const,
@@ -285,9 +285,9 @@ export interface SessionEventsResult {
 
 export function useSessionEvents(
   sessionId: string,
-  options: { category?: Category; refetchInterval?: number | false } = {},
+  options: { category?: Category; fromMs?: number; refetchInterval?: number | false } = {},
 ): SessionEventsResult {
-  const { category } = options
+  const { category, fromMs } = options
   const query = useInfiniteQuery<
     EventPage,
     ApiError,
@@ -296,9 +296,9 @@ export function useSessionEvents(
     Cursor
   >({
     // 栏目不同就是另一份数据，必须进缓存键
-    queryKey: sessionKeys.events(sessionId, category),
+    queryKey: sessionKeys.events(sessionId, category, fromMs),
     queryFn: ({ pageParam, signal }) =>
-      fetchEventPage(sessionId, { category, after: pageParam, limit: EVENTS_PAGE_LIMIT }, signal),
+      fetchEventPage(sessionId, { category, fromMs, after: pageParam, limit: EVENTS_PAGE_LIMIT }, signal),
     initialPageParam: null,
     // 后端只在「本页取满」时才给 next，所以总数刚好是页大小整数倍时会多请求出一页空的，摊平后没有影响
     getNextPageParam: (lastPage) => lastPage.next ?? undefined,

@@ -6,15 +6,20 @@ import {
   useSessionRoomChanges,
   type SessionDetail,
 } from "@/lib/api"
-import { useEffect, type ReactElement, type ReactNode } from "react"
+import { useEffect, useState, type ReactElement, type ReactNode } from "react"
 import {
   BackButton,
   ChromeButton,
+  MaterialCard,
   PageContainer,
   SegmentedControl,
   StateView,
   TopBar,
 } from "@/components/glass"
+import { Link } from "@tanstack/react-router"
+import { ArrowUpRight, RotateCcw } from "lucide-react"
+import { formatCount, formatDuration, formatTime } from "@/lib/format"
+import { SessionHeat } from "./SessionHeat"
 import { OnlineCard } from "./OnlineCard"
 import { RoomChangesCard } from "./RoomChangesCard"
 import { SessionHeader } from "./SessionHeader"
@@ -24,6 +29,7 @@ import {
   CATEGORY_FILTERS,
   categoryFilterLabel,
   describeSessionError,
+  describeSessionTimes,
   sessionPageTitle,
   toSearchCategory,
   type CategoryFilter,
@@ -96,66 +102,149 @@ interface SessionContentProps {
   onCategoryChange: (next: CategoryFilter) => void
 }
 
-/**
- * 摘要回来之后的内容区。事件、在线、分区三个查询放在这里，是为了在 404 / 撤回时不去请求它们：
- * 摘要都没有的场次，后面的接口只会再回三次 404。
- */
-function SessionContent({ sessionId, session, category, onCategoryChange }: SessionContentProps): ReactElement {
-  const live = !session.ended
-  const events = useSessionEvents(sessionId, {
-    category: toSearchCategory(category),
-    refetchInterval: live ? LIVE_POLL_MS : false,
-  })
-  const online = useSessionOnline(sessionId, { refetchInterval: live ? LIVE_POLL_MS : false })
-  const roomChanges = useSessionRoomChanges(sessionId, { refetchInterval: live ? LIVE_POLL_MS : false })
-
+function CategoryTabs({ session, category, onCategoryChange }: Omit<SessionContentProps, "sessionId">) {
   return (
-    <>
-      <SessionHeader session={session} />
-      <div className="flex flex-col gap-6">
-        <SessionStats session={session} />
-        <OnlineCard
-          samples={online.data}
-          isPending={online.isPending}
-          error={online.error}
-          onRetry={() => void online.refetch()}
-        />
-        <RoomChangesCard
-          changes={roomChanges.data}
-          isPending={roomChanges.isPending}
-          error={roomChanges.error}
-          onRetry={() => void roomChanges.refetch()}
-        />
-        <SessionTranscript key={sessionId} session={session} interval={live ? LIVE_POLL_MS : false} />
-        <TimelineSection
-          category={category}
-          events={events.events}
-          total={events.total}
-          isPending={events.isPending}
-          isError={events.isError}
-          error={events.error}
-          isFetchingNextPage={events.isFetchingNextPage}
-          hasNextPage={events.hasNextPage}
-          fetchNextPage={events.fetchNextPage}
-          refetch={events.refetch}
-          onViewAll={() => onCategoryChange("all")}
-        />
-      </div>
-    </>
+    <SegmentedControl<CategoryFilter>
+      options={CATEGORY_FILTERS.map((option) => ({
+        value: option.value,
+        label: categoryFilterLabel(option.value, session),
+      }))}
+      value={category}
+      onChange={onCategoryChange}
+      aria-label="事件分类"
+      className="w-full sm:w-auto session-categories"
+    />
   )
 }
 
-/**
- * 场次详情页。外壳（壁纸、main、页脚）由 __root.tsx 提供，这里只有顶栏和内容。
- *
- * 五种状态：
- * - 加载：头部和时间线各一块骨架；
- * - 找不到：整页换成 SessionNotFound（那一页只有它，标题是 h1）；
- * - 错误：按错误的种类给说法，能重试的给「重试」；
- * - 正常：头部、数据条、在线人数、分区变更、时间线；
- * - 边界（超长标题、缺失的可选字段、进行中的场次、空的分类）由各区块自己处理。
- */
-export function SessionDetailPage({ sessionId, category, onCategoryChange }: SessionDetailPageProps): ReactElement {
+function SessionOverview({ session }: { session: SessionDetail }) {
+  const interval = session.ended ? false : LIVE_POLL_MS
+  const online = useSessionOnline(session.session_id, { refetchInterval: interval })
+  const roomChanges = useSessionRoomChanges(session.session_id, { refetchInterval: interval })
+  return (
+    <div className="flex flex-col gap-3">
+      <SessionStats session={session} />
+      <OnlineCard
+        samples={online.data}
+        isPending={online.isPending}
+        error={online.error}
+        onRetry={() => void online.refetch()}
+      />
+      <RoomChangesCard
+        changes={roomChanges.data}
+        isPending={roomChanges.isPending}
+        error={roomChanges.error}
+        onRetry={() => void roomChanges.refetch()}
+      />
+      <SessionTranscript session={session} interval={interval} />
+    </div>
+  )
+}
+
+function SessionReader({
+  session, sessionId, category, onCategoryChange, embedded = false,
+}: SessionContentProps & { embedded?: boolean }) {
+  const [position, setPosition] = useState<{ fromMs?: number; revision: number }>({ revision: 0 })
+  const { fromMs } = position
+  const events = useSessionEvents(sessionId, {
+    category: toSearchCategory(category),
+    fromMs,
+    refetchInterval: session.ended ? false : LIVE_POLL_MS,
+  })
+  const contained = embedded || Boolean(session.heat?.length)
+  const seek = (time?: number) => setPosition((prev) => ({ fromMs: time, revision: prev.revision + 1 }))
+  const times = describeSessionTimes(session)
+  const Wrapper = contained ? MaterialCard : "div"
+
+  return (
+    <Wrapper className={`flex min-w-0 flex-col gap-3 ${embedded ? "" : "mt-3"}`}>
+      {embedded && (
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="break-all text-title-3 font-semibold text-label">{session.title.trim() || "未填写标题的直播"}</h2>
+            <p className="mt-1 text-caption tabular-nums text-label-secondary">
+              {times.range} · <span className="whitespace-nowrap">{formatDuration(times.durationMs)}</span>
+              {session.watched != null && ` · 观看 ${formatCount(session.watched)}`}
+              {session.likes != null && ` · 点赞 ${formatCount(session.likes)}`}
+            </p>
+          </div>
+          <Link
+            className="flex shrink-0 items-center gap-1 py-1 text-footnote text-tint"
+            to="/sessions/$sessionId"
+            params={{ sessionId }}
+            search={{ category: toSearchCategory(category) }}
+          >
+            场次详情 <ArrowUpRight className="size-4" aria-hidden="true" />
+          </Link>
+        </div>
+      )}
+      <SessionHeat key={category} session={session} category={category} fromMs={fromMs} onSeek={seek} />
+      {(embedded || fromMs !== undefined) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {embedded && (
+            <CategoryTabs
+              session={session}
+              category={category}
+              onCategoryChange={(next) => {
+                seek()
+                onCategoryChange(next)
+              }}
+            />
+          )}
+          {fromMs !== undefined && (
+            <div className="flex items-center gap-2 text-caption tabular-nums text-label-secondary">
+              <span role="status">从 {formatTime(fromMs, true)} 起</span>
+              <ChromeButton size="sm" icon={<RotateCcw />} onClick={() => seek()}>从头查看</ChromeButton>
+            </div>
+          )}
+        </div>
+      )}
+      <TimelineSection
+        key={`${category}-${position.revision}`}
+        contained={contained}
+        highlightFirst={fromMs !== undefined}
+        category={category}
+        events={events.events}
+        total={events.total}
+        isPending={events.isPending}
+        isError={events.isError}
+        error={events.error}
+        isFetchingNextPage={events.isFetchingNextPage}
+        hasNextPage={events.hasNextPage}
+        fetchNextPage={events.fetchNextPage}
+        refetch={events.refetch}
+        onViewAll={() => onCategoryChange("all")}
+      />
+    </Wrapper>
+  )
+}
+
+export function SessionPreview(props: SessionDetailPageProps) {
+  const [expanded, setExpanded] = useState(false)
+  const query = useLiveDetail(props.sessionId)
+  if (query.isPending) return <StateView state="loading" rows={10} />
+  if (!query.data || query.error?.kind === "missing") {
+    const copy = describeSessionError(query.error ?? UNKNOWN_ERROR)
+    return (
+      <StateView
+        state="error"
+        title={copy.title}
+        description={copy.description}
+        action={copy.canRetry && <ChromeButton onClick={() => void query.refetch()}>重试</ChromeButton>}
+      />
+    )
+  }
+  return (
+    <div className="min-w-0">
+      <SessionReader {...props} session={query.data} embedded />
+      <details className="mt-3" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary className="cursor-pointer py-2 text-footnote text-label-secondary">场次概览与更多记录</summary>
+        {expanded && <SessionOverview session={query.data} />}
+      </details>
+    </div>
+  )
+}
+function useLiveDetail(sessionId: string) {
   const session = useSessionDetail(sessionId)
   const data = session.data
   const live = data?.ended === false
@@ -170,6 +259,23 @@ export function SessionDetailPage({ sessionId, category, onCategoryChange }: Ses
     return () => window.clearInterval(timer)
   }, [live, refetchSession])
 
+  return session
+}
+
+/**
+ * 场次详情页。外壳（壁纸、main、页脚）由 __root.tsx 提供，这里只有顶栏和内容。
+ *
+ * 五种状态：
+ * - 加载：头部和时间线各一块骨架；
+ * - 找不到：整页换成 SessionNotFound（那一页只有它，标题是 h1）；
+ * - 错误：按错误的种类给说法，能重试的给「重试」；
+ * - 正常：头部、数据条、在线人数、分区变更、时间线；
+ * - 边界（超长标题、缺失的可选字段、进行中的场次、空的分类）由各区块自己处理。
+ */
+export function SessionDetailPage({ sessionId, category, onCategoryChange }: SessionDetailPageProps): ReactElement {
+  const session = useLiveDetail(sessionId)
+  const data = session.data
+
   // 路由的 head() 拿不到查询数据，只能给兜底标题；场次回来之后再换成真正的标题。
   const title = data ? sessionPageTitle(data) : null
   useEffect(() => {
@@ -182,16 +288,7 @@ export function SessionDetailPage({ sessionId, category, onCategoryChange }: Ses
       // 分类控件带着各栏目的数量，所以要等场次的计数回来才出现
       controls={
         data ? (
-          <SegmentedControl<CategoryFilter>
-            options={CATEGORY_FILTERS.map((option) => ({
-              value: option.value,
-              label: categoryFilterLabel(option.value, data),
-            }))}
-            value={category}
-            onChange={onCategoryChange}
-            aria-label="事件分类"
-            className="w-full sm:w-auto"
-          />
+          <CategoryTabs session={data} category={category} onCategoryChange={onCategoryChange} />
         ) : undefined
       }
     />
@@ -214,7 +311,10 @@ export function SessionDetailPage({ sessionId, category, onCategoryChange }: Ses
     <>
       {topBar}
       <PageContainer>
-        <SessionContent
+        <SessionHeader session={data} />
+        <SessionOverview key={sessionId} session={data} />
+        <SessionReader
+          key={`${sessionId}-${category}`}
           sessionId={sessionId}
           session={data}
           category={category}

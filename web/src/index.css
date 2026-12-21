@@ -935,10 +935,12 @@
     width: 100%;
   }
   .chrome-segmented.range-control .chrome-segmented__item,
+  .session-categories .chrome-segmented__item,
   .site-bar__controls .chrome-segmented__item {
     padding-inline: 2px;
     font-size: var(--text-caption);
   }
+  .session-categories .chrome-segmented__item,
   .site-bar__controls .chrome-segmented__item {
     white-space: normal;
     line-height: 1.2;

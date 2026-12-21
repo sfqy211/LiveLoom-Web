@@ -1,141 +1,204 @@
 import type { StreamerDay } from "@/lib/api"
-import { formatDayLabel } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { useId, useState, type ReactElement } from "react"
-import { buildHeatmap, describeActivity, describeDay, type HeatCell } from "./heatmap"
+import { CalendarDays, Check } from "lucide-react"
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
+import { buildHeatmap, describeActivity, describeDay } from "./heatmap"
 
-/** 亮度档位对应的填充。0 档是「没直播」，用最淡的一层底色。 */
-const LEVEL_CLASS: readonly string[] = [
-  "bg-fill",
-  "bg-chart-1/25",
-  "bg-chart-1/45",
-  "bg-chart-1/70",
-  "bg-chart-1",
+const LEVELS = [
+  { label: "0", color: "bg-fill" },
+  { label: "1", color: "bg-chart-1/25" },
+  { label: "2", color: "bg-chart-1/45" },
+  { label: "3", color: "bg-chart-1/70" },
+  { label: "4+", color: "bg-chart-1" },
 ]
 
-const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"]
+const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
 export interface ActivityHeatmapProps {
   startDay: string
   endDay: string
   days: number
   activity: StreamerDay[]
+  selectedDay?: string
+  onDayChange: (day: string | undefined) => void
 }
 
-/**
- * 「他什么时候直播过」的点阵，照 GitHub 贡献图的排法：一列一周、一行一天，
- * 当天开了几场决定这一格的亮度。
- *
- * 只在宽屏显示（`hidden lg:block`）：一年 53 列至少要 700px 才排得开，
- * 手机上这个信息用「按时间段筛选的场次列表」代替，那才是移动端真正要用的东西。
- *
- * 鼠标停在某一格上时给出那一天的详情；键盘用户可以用 Tab 逐格走，
- * 每一格的说明都写在 aria-label 里，不依赖悬停。
- */
-export function ActivityHeatmap({
-  startDay,
-  endDay,
-  days,
-  activity,
-}: ActivityHeatmapProps): ReactElement {
-  const headingId = useId()
-  const { weeks, monthLabels } = buildHeatmap(startDay, endDay, activity)
-  const [hovered, setHovered] = useState<HeatCell | null>(null)
+interface GridProps extends ActivityHeatmapProps {
+  onPreview: (label: string | null) => void
+}
 
+// 信息栏随指针移动时，整年的按钮无需重新渲染。
+const ActivityGrid = memo(function ActivityGrid({
+  startDay, endDay, days, activity, selectedDay, onDayChange, onPreview,
+}: GridProps) {
+  const { weeks, monthLabels } = useMemo(
+    () => buildHeatmap(startDay, endDay, activity),
+    [startDay, endDay, activity],
+  )
+  const viewport = useRef<HTMLDivElement>(null)
+  const anchor = selectedDay && selectedDay >= startDay && selectedDay <= endDay ? selectedDay : endDay
+  const [focused, setFocused] = useState<string>()
+
+  // 首次进入或容器变窄时显示最新日期。取消筛选时保留用户当前的滚动位置。
+  const lastWidth = useRef(0)
+  useLayoutEffect(() => {
+    const scroll = viewport.current
+    if (!scroll) return
+    const reveal = () => {
+      const resized = lastWidth.current !== scroll.clientWidth
+      lastWidth.current = scroll.clientWidth
+      const target = scroll.querySelector<HTMLButtonElement>("[aria-pressed=true]")
+      if (!target) {
+        if (resized) scroll.scrollLeft = scroll.scrollWidth
+        return
+      }
+      const cell = target.getBoundingClientRect()
+      const bounds = scroll.getBoundingClientRect()
+      if (cell.left < bounds.left || cell.right > bounds.right) {
+        scroll.scrollLeft += cell.left - bounds.left - (bounds.width - cell.width) / 2
+      }
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(scroll)
+    return () => observer.disconnect()
+  }, [selectedDay, weeks])
+
+  function move(event: KeyboardEvent<HTMLButtonElement>) {
+    const buttons = viewport.current?.querySelectorAll("button")
+    if (!buttons) return
+    const index = Array.from(buttons).indexOf(event.currentTarget)
+    const positions: Record<string, number> = {
+      ArrowUp: index - 1,
+      ArrowDown: index + 1,
+      ArrowLeft: index - 7,
+      ArrowRight: index + 7,
+      Home: 0,
+      End: buttons.length - 1,
+    }
+    const next = positions[event.key]
+    if (next === undefined) return
+    event.preventDefault()
+    buttons[next]?.focus()
+  }
+
+  if (!weeks.length) return null
   return (
-    <section aria-labelledby={headingId} className="hidden lg:block">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id={headingId} className="text-title-3 text-label">
-          直播活跃度
-        </h2>
-        <p className="text-footnote tabular-nums text-label-tertiary">
-          {weekdayLabel(startDay)} 至 {weekdayLabel(endDay)} · 最近 {days} 天
-        </p>
+    <div
+      className="mt-3 grid grid-cols-[2rem_minmax(0,1fr)] gap-2 text-subhead font-medium text-label-secondary [container-type:inline-size] [--min-week:1.75rem] md:[--min-week:1.1875rem]"
+      style={{ "--week-width": `max(var(--min-week), (100cqi - 2.5rem) / ${weeks.length})` } as CSSProperties}
+    >
+      <div className="pt-7" aria-hidden="true">
+        {WEEKDAYS.map((label) => (
+          <div key={label} className="flex h-[var(--week-width)] items-center whitespace-nowrap leading-none">
+            {label}
+          </div>
+        ))}
       </div>
-      <p className="mt-1 text-footnote text-label-secondary">{describeActivity(activity, days)}</p>
-
-      <div className="mt-4 flex gap-2">
-        {/* 左侧星期标签：只标一、三、五，和 GitHub 一样只标能区分的几行 */}
-        <div className="flex flex-col gap-[3px] pt-5 text-caption text-label-tertiary">
-          {WEEKDAYS.map((label, index) => (
-            <span key={label} className="flex h-2.5 items-center leading-none">
-              {index % 2 === 0 ? label : "\u00a0"}
+      <div
+        ref={viewport}
+        role="group"
+        aria-label={`最近 ${days} 天的直播活跃度，每天一格`}
+        className="relative overflow-x-auto overscroll-x-contain"
+        onMouseLeave={() => onPreview(null)}
+        onBlur={() => {
+          setFocused(undefined)
+          onPreview(null)
+        }}
+      >
+        <div
+          className="grid"
+          style={{ gridTemplateColumns: `repeat(${weeks.length}, var(--week-width))` }}
+        >
+          {monthLabels.map(({ week, label }) => (
+            <span
+              key={week}
+              aria-hidden="true"
+              className="row-start-1 h-7 whitespace-nowrap pl-0.5"
+              style={{ gridColumn: `${week + 1} / span 2` }}
+            >
+              {label}
             </span>
           ))}
-        </div>
-
-        <div className="min-w-0">
-          {/* 月份标签按列定位，和下面的格子列宽对齐（格子 10px + 间距 3px） */}
-          <div className="relative mb-1 h-4">
-            {monthLabels.map(({ week, label }) => (
-              <span
-                key={`${week}-${label}`}
-                className="absolute top-0 text-caption text-label-tertiary"
-                style={{ left: week * 13 }}
-              >
-                {label}
-              </span>
-            ))}
-          </div>
-
-          <div
-            className="flex gap-[3px]"
-            onMouseLeave={() => setHovered(null)}
-            role="group"
-            aria-label={`最近 ${days} 天的直播活跃度，每天一格`}
-          >
-            {weeks.map((week, weekIndex) => (
-              <div key={weekIndex} className="flex flex-col gap-[3px]">
-                {week.map((cell, dayIndexInWeek) => {
-                  if (!cell.day) {
-                    // 首尾补白：占位，不参与交互
-                    return <span key={`pad-${dayIndexInWeek}`} className="size-2.5" aria-hidden="true" />
-                  }
-                  return (
-                    <button
-                      key={cell.day}
-                      type="button"
-                      aria-label={describeDay(cell)}
-                      title={describeDay(cell)}
-                      onMouseEnter={() => setHovered(cell)}
-                      onFocus={() => setHovered(cell)}
-                      onBlur={() => setHovered(null)}
+          {weeks.map((week, index) => (
+            <div key={index} className="row-start-2">
+              {week.map((cell, row) => {
+                const day = cell.day
+                if (!day) return <div key={row} className="aspect-square" aria-hidden="true" />
+                const label = describeDay(cell)
+                const selected = day === selectedDay
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    aria-label={label}
+                    aria-pressed={selected}
+                    tabIndex={day === (focused ?? anchor) ? 0 : -1}
+                    onKeyDown={move}
+                    onMouseEnter={() => onPreview(label)}
+                    onFocus={() => {
+                      setFocused(day)
+                      onPreview(label)
+                    }}
+                    onClick={() => onDayChange(selected ? undefined : day)}
+                    className="group block aspect-square w-full cursor-pointer p-0.5 focus-visible:outline-none"
+                  >
+                    <span
+                      aria-hidden="true"
                       className={cn(
-                        "size-2.5 rounded-[2px] transition-[outline] duration-100",
-                        "hover:outline hover:outline-1 hover:outline-offset-1 hover:outline-label",
-                        "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                        LEVEL_CLASS[cell.level],
+                        "flex size-full items-center justify-center rounded-[3px]",
+                        "group-hover:outline group-hover:outline-label group-focus-visible:outline-2 group-focus-visible:outline-ring",
+                        selected && "outline-2 outline-offset-1 outline-label",
+                        LEVELS[cell.level].color,
                       )}
-                    />
-                  )
-                })}
-              </div>
-            ))}
-          </div>
+                    >
+                      {selected && <Check className="size-4/5 text-label" strokeWidth={3} />}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          ))}
         </div>
       </div>
+    </div>
+  )
+})
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {/* 悬停提示固定占一行高度：出现/消失时下面的内容不跳 */}
-        <p className="min-h-5 text-footnote tabular-nums text-label-secondary" aria-live="polite">
-          {hovered ? describeDay(hovered) : "把鼠标停在格子上，可以看那一天的记录。"}
-        </p>
-        <div className="flex items-center gap-1.5 text-caption text-label-tertiary">
-          <span>少</span>
-          {LEVEL_CLASS.map((className, level) => (
-            <span
-              key={level}
-              aria-hidden="true"
-              className={cn("size-2.5 rounded-[2px]", className)}
-            />
+export function ActivityHeatmap(props: ActivityHeatmapProps) {
+  const { startDay, endDay, days, activity, selectedDay } = props
+  const headingId = useId()
+  const [preview, setPreview] = useState<string | null>(null)
+  const selected = activity.find((entry) => entry.day === selectedDay)
+  const selection = selectedDay && selectedDay >= startDay && selectedDay <= endDay
+    ? describeDay(selected ?? { day: selectedDay, sessions: 0, events: 0 })
+    : null
+
+  return (
+    <section aria-labelledby={headingId}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id={headingId} className="text-title-3 text-label">直播活跃度</h2>
+        <p className="text-footnote tabular-nums text-label-secondary">{startDay} 至 {endDay}</p>
+      </div>
+      <p className="mt-1 text-footnote text-label-secondary">{describeActivity(activity, days)}</p>
+      <ActivityGrid {...props} onPreview={setPreview} />
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
+        <div className="flex min-h-6 items-center gap-2">
+          <CalendarDays className="hidden size-4 text-label-secondary sm:block" aria-hidden="true" />
+          <p className="text-footnote font-medium tabular-nums text-label sm:text-subhead" aria-live="polite">
+            {preview ?? selection ?? "点击日期筛选直播场次"}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-footnote tabular-nums text-label-secondary sm:gap-3">
+          每日开播场次
+          {LEVELS.map(({ label, color }) => (
+            <span key={label} className="flex items-center gap-1">
+              <span aria-hidden="true" className={cn("size-3.5 rounded-[3px]", color)} />
+              {label}
+            </span>
           ))}
-          <span>多</span>
         </div>
       </div>
     </section>
   )
-}
-
-function weekdayLabel(day: string): string {
-  return formatDayLabel(day)
 }

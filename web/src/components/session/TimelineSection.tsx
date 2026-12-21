@@ -9,6 +9,8 @@ import { EventTimeline } from "./timeline"
 const LOADING_ROWS = 12
 
 export interface TimelineSectionProps {
+  contained?: boolean
+  highlightFirst?: boolean
   category: CategoryFilter
   events: DanmakuMessage[]
   /** 当前栏目在服务端的总数。 */
@@ -29,6 +31,8 @@ export interface TimelineSectionProps {
  * 已经加载出一部分之后才失败的，保留已有的行，只在列表末尾给出错误和重试。
  */
 export function TimelineSection({
+  contained,
+  highlightFirst,
   category,
   events,
   total,
@@ -89,15 +93,19 @@ export function TimelineSection({
   const loadMoreError =
     isError && error && !isFetchingNextPage ? { message: error.message, onRetry: fetchNextPage } : null
 
+  const Section = contained ? "section" : MaterialCard
   return (
-    <MaterialCard aria-labelledby={headingId}>
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+    <Section aria-labelledby={headingId}>
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 id={headingId} className="eyebrow">
           {title}
         </h2>
         <p className="text-caption tabular-nums text-label-tertiary">{describeTimelineCount(events.length, total)}</p>
       </div>
       <EventTimeline
+        contained={contained}
+        highlightFirst={highlightFirst}
+        className={contained ? "relative h-[clamp(20rem,55svh,42rem)] overflow-y-auto pr-1" : undefined}
         events={events}
         onEndReached={fetchNextPage}
         isFetchingNextPage={isFetchingNextPage}
@@ -105,6 +113,6 @@ export function TimelineSection({
         loadMoreError={loadMoreError}
         ariaLabel={title}
       />
-    </MaterialCard>
+    </Section>
   )
 }

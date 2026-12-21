@@ -1,5 +1,6 @@
 import { SiteNav, StateView, ChromeLink, TopBar, PageContainer } from "@/components/glass"
 import { StreamerDetailPage } from "@/components/streamers"
+import { toCategoryFilter, toSearchCategory } from "@/components/session"
 import { SITE_NAV } from "@/lib/nav"
 import {
   parseStreamerUid,
@@ -34,21 +35,33 @@ function StreamerDetailRoute() {
 
   return (
     <StreamerDetailPage
+      key={parsed}
       uid={parsed}
+      sessionId={search.session}
+      category={toCategoryFilter(search.category)}
+      onSessionChange={(session) => {
+        void navigate({ search: (prev) => ({ ...prev, session }), resetScroll: false })
+      }}
+      onCategoryChange={(category) => {
+        void navigate({
+          search: (prev) => ({ ...prev, category: toSearchCategory(category) }),
+          replace: true,
+          resetScroll: false,
+        })
+      }}
       range={search.range ?? "30"}
       day={search.day}
       page={(search.page ?? 1) - 1}
       onRangeChange={(range) => {
         // 换时间段是明确的动作，回到第一页。
-        // 带参数的路由上必须写死 to + params：只给 search 的话路由不知道要更新哪一条。
-        void navigate({ to: "/streamers/$uid", params: { uid: parsed }, search: (prev) => ({ ...prev, range, page: undefined }) })
+        void navigate({ resetScroll: false, search: (prev) => ({ ...prev, range, day: undefined, session: undefined, page: undefined }) })
       }}
       onDayChange={(day) => {
-        void navigate({ to: "/streamers/$uid", params: { uid: parsed }, search: (prev) => ({ ...prev, day, page: undefined }) })
+        void navigate({ resetScroll: false, search: (prev) => ({ ...prev, day, session: undefined, page: undefined }) })
       }}
       onPageChange={(page) => {
         // 页码从 0 开始，URL 上写 1 起，读起来更自然
-        void navigate({ to: "/streamers/$uid", params: { uid: parsed }, search: (prev) => ({ ...prev, page: page + 1 }) })
+        void navigate({ resetScroll: false, search: (prev) => ({ ...prev, session: undefined, page: page + 1 }) })
       }}
       nav={<SiteNav items={SITE_NAV} />}
     />

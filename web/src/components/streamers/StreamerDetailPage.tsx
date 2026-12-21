@@ -10,7 +10,7 @@ import { useSessionPage, useStreamerProfile, SESSION_PAGE_SIZE } from "@/lib/api
 import { formatCount, formatDayLabel } from "@/lib/format"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
 import { ChevronLeft, ChevronRight, Radio, RotateCcw } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { Star } from "lucide-react"
 import { toggleFavorite, useFavorites } from "@/lib/favorites"
 import { ActivityHeatmap } from "./ActivityHeatmap"
@@ -18,9 +18,10 @@ import { describeStreamerError } from "./presenters"
 import { Classification } from "./Classification"
 import { StreamerAvatar } from "./StreamerAvatar"
 import { describeClassification } from "./classification-copy"
-import { describeActivity } from "./heatmap"
 import { RangeFilter } from "./RangeFilter"
 import { rangeFrom, type RangeValue } from "./range-values"
+import { SessionPreview } from "@/components/session/SessionDetailPage"
+import type { CategoryFilter } from "@/components/session/session-format"
 import { SessionCard } from "./SessionCard"
 
 /** 点阵覆盖的天数，固定一年。 */
@@ -29,6 +30,10 @@ const HEATMAP_DAYS = 365
 export interface StreamerDetailPageProps {
   /** 路径里的主播 UID（已校验非空）。 */
   uid: string
+  sessionId?: string
+  category: CategoryFilter
+  onSessionChange: (sessionId: string) => void
+  onCategoryChange: (category: CategoryFilter) => void
   /** 时间范围：`7` / `30` / … / `all`。 */
   range: RangeValue
   /** 精确到某一天；有值时忽略 range。 */
@@ -131,11 +136,15 @@ function ProfileHeader({
 /**
  * 主播详情页。
  *
- * 三段：身份与累计数字 → 直播活跃度点阵（仅宽屏）→ 按时间段筛选的场次卡片。
+ * 三段：身份与累计数字 → 直播活跃度点阵 → 场次列表与记录阅读区。
  * 点阵和场次列表用的是同一份「最后一场开播日」锚点，所以「近 7 天」在两边是同一段。
  */
 export function StreamerDetailPage({
   uid,
+  sessionId,
+  category,
+  onSessionChange,
+  onCategoryChange,
   range,
   day,
   onRangeChange,
@@ -166,6 +175,9 @@ export function StreamerDetailPage({
     enabled: profile.data !== undefined,
   })
 
+  const browser = useRef<HTMLDivElement>(null)
+  const list = sessions.data?.sessions ?? []
+  const active = list.find((item) => item.session_id === sessionId) ?? list[0]
   const total = sessions.data?.total ?? 0
   const pageCount = Math.max(1, Math.ceil(total / SESSION_PAGE_SIZE))
   const currentPage = Math.min(page, pageCount - 1)
@@ -209,36 +221,26 @@ export function StreamerDetailPage({
             endDay={profile.data.end_day}
             days={profile.data.days}
             activity={profile.data.activity}
+            selectedDay={day}
+            onDayChange={onDayChange}
           />
-          {/* 窄屏没有点阵，用一句话交代活跃度，避免这段信息整块消失。
-              这里只数窗口内的场次（activity 的合计），不拿累计场次冒充。 */}
-          <p className="text-footnote text-label-secondary lg:hidden">
-            {describeActivity(profile.data.activity, profile.data.days)}
-          </p>
         </MaterialCard>
 
         <section aria-labelledby="streamer-sessions">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-            <h2 id="streamer-sessions" className="text-title-3 text-label">
-              直播场次
-            </h2>
-            <p className="text-footnote tabular-nums text-label-tertiary">
-              {sessions.data ? `共 ${formatCount(total)} 场` : "正在统计"}
-            </p>
-          </div>
-
-          <div className="mt-3">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <div className="flex items-baseline gap-3">
+              <h2 id="streamer-sessions" className="text-title-3 text-label">
+                直播场次
+              </h2>
+              <p className="text-footnote tabular-nums text-label-secondary">
+                {sessions.data ? `共 ${formatCount(total)} 场` : "正在统计"}
+              </p>
+            </div>
             <RangeFilter
               range={range}
-              onRangeChange={(next) => {
-                onRangeChange(next)
-                onPageChange(0)
-              }}
+              onRangeChange={onRangeChange}
               day={day}
-              onDayChange={(next) => {
-                onDayChange(next)
-                onPageChange(0)
-              }}
+              onDayChange={onDayChange}
             />
           </div>
 
@@ -264,7 +266,7 @@ export function StreamerDetailPage({
               })()
             ) : sessions.isPending && sessions.fetchStatus !== "idle" ? (
               <StateView state="loading" rows={4} />
-            ) : (sessions.data?.sessions.length ?? 0) === 0 ? (
+            ) : !active ? (
               <StateView
                 state="empty"
                 title={day ? "这一天没有直播" : "这个时间段没有直播"}
@@ -282,46 +284,68 @@ export function StreamerDetailPage({
                 }
               />
             ) : (
-              <>
-                <ul
-                  role="list"
-                  className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-                  aria-busy={sessions.isPlaceholderData || undefined}
-                >
-                  {sessions.data?.sessions.map((session) => (
-                    <SessionCard key={session.session_id} session={session} />
-                  ))}
-                </ul>
-
-                {pageCount > 1 ? (
-                  <nav
-                    aria-label="场次分页"
-                    className="mt-4 flex flex-wrap items-center justify-between gap-2"
+              <div
+                ref={browser}
+                className="grid min-w-0 scroll-mt-20 items-start gap-3 lg:grid-cols-[minmax(19rem,28%)_minmax(0,1fr)]"
+              >
+                <MaterialCard as="aside" aria-label="选择直播场次" className="min-w-0 p-1.5 sm:p-2 lg:sticky lg:top-20">
+                  <ul
+                    key={`${range}-${day}-${page}`}
+                    role="list"
+                    className="flex snap-x gap-1 overflow-x-auto lg:max-h-[calc(100svh-10rem)] lg:min-h-[min(30rem,60svh)] lg:flex-col lg:overflow-y-auto"
+                    aria-busy={sessions.isPlaceholderData || undefined}
                   >
-                    <p className="text-footnote tabular-nums text-label-tertiary">
-                      第 {currentPage + 1} / {pageCount} 页
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <ChromeButton
-                        icon={<ChevronLeft />}
-                        aria-label="上一页"
-                        disabled={currentPage <= 0}
-                        onClick={() => onPageChange(currentPage - 1)}
-                      >
-                        上一页
-                      </ChromeButton>
-                      <ChromeButton
-                        icon={<ChevronRight />}
-                        aria-label="下一页"
-                        disabled={currentPage >= pageCount - 1}
-                        onClick={() => onPageChange(currentPage + 1)}
-                      >
-                        下一页
-                      </ChromeButton>
-                    </div>
-                  </nav>
-                ) : null}
-              </>
+                    {list.map((session) => (
+                      <SessionCard
+                        key={session.session_id}
+                        session={session}
+                        selected={active.session_id === session.session_id}
+                        onSelect={() => {
+                          browser.current?.scrollIntoView?.({ block: "start" })
+                          if (active.session_id !== session.session_id) onSessionChange(session.session_id)
+                        }}
+                      />
+                    ))}
+                  </ul>
+
+                  {pageCount > 1 ? (
+                    <nav
+                      aria-label="场次分页"
+                      className="mt-1 flex flex-wrap items-center justify-between gap-1 border-t border-separator pt-1"
+                    >
+                      <p className="text-footnote tabular-nums text-label-tertiary">
+                        第 {currentPage + 1} / {pageCount} 页
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <ChromeButton
+                          size="sm"
+                          icon={<ChevronLeft />}
+                          aria-label="上一页"
+                          disabled={sessions.isPlaceholderData || currentPage <= 0}
+                          onClick={() => onPageChange(currentPage - 1)}
+                        >
+                          上一页
+                        </ChromeButton>
+                        <ChromeButton
+                          size="sm"
+                          icon={<ChevronRight />}
+                          aria-label="下一页"
+                          disabled={sessions.isPlaceholderData || currentPage >= pageCount - 1}
+                          onClick={() => onPageChange(currentPage + 1)}
+                        >
+                          下一页
+                        </ChromeButton>
+                      </div>
+                    </nav>
+                  ) : null}
+                </MaterialCard>
+                <SessionPreview
+                  key={active.session_id}
+                  sessionId={active.session_id}
+                  category={category}
+                  onCategoryChange={onCategoryChange}
+                />
+              </div>
             )}
           </div>
         </section>
