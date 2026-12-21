@@ -2380,6 +2380,49 @@ async fn subtitles_and_analysis_reports_ingest_and_query() {
     assert_eq!(me["batches"], 0);
     assert_eq!(me["subtitle_batches"], 0);
     assert_eq!(me["analysis_reports"], 0);
+
+    let defaults = format!("{admin}/default-rooms");
+    let feed = format!("{}/api/v1/node/rooms", server.base);
+    assert_eq!(
+        client.get(&feed).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        get_json_with_cookie(&client, &defaults, &owner).await["rooms"],
+        json!([])
+    );
+    for enabled in [true, false] {
+        let room = json!({"room_id": "100", "remark": "测试房间", "enabled": enabled});
+        client
+            .put(&defaults)
+            .header("cookie", &owner)
+            .json(&room)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let fetched = client
+            .get(&feed)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(fetched["rooms"], json!([room]));
+    }
+    let invalid = client
+        .put(&defaults)
+        .header("cookie", &owner)
+        .json(&json!({"room_id": "0", "enabled": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         client
             .get(format!("{}/api/v1/recorder/me", server.base))
@@ -2545,6 +2588,13 @@ async fn subtitles_and_analysis_reports_ingest_and_query() {
         .unwrap();
     assert_eq!(me["subtitle_batches"], 1);
     assert_eq!(me["analysis_reports"], 1);
+    let detail = get_detail(&client, &server.base, id).await;
+    let devices = get_json_with_cookie(&client, &format!("{admin}/devices"), &owner).await;
+    for field in ["batches", "subtitle_batches", "analysis_reports"] {
+        assert_eq!(devices["devices"][0][field], me[field]);
+    }
+    assert_eq!(detail["subtitle_batches"], 1);
+    assert_eq!(detail["analysis_reports"], 1);
 
     // 撤回后公开查询 404、上传 410；恢复后重新可见。
     let withdraw = client

@@ -214,6 +214,8 @@ pub struct SessionDetailResponse {
     pub summary: SessionSummary,
     /// 各栏目的事件总数，键为 chat / gift / activity。
     pub event_counts: EventCounts,
+    pub subtitle_batches: i64,
+    pub analysis_reports: i64,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -1202,9 +1204,18 @@ pub async fn session_detail(
         .await?
         .ok_or_else(|| ApiError::not_found("unknown session"))?;
     let event_counts = fetch_event_counts(&db, session_id).await?;
+    let counts = db
+        .query_one(
+            "SELECT (SELECT count(*) FROM ll_subtitle_batches WHERE session_id=$1),
+                    (SELECT count(*) FROM ll_analysis_reports WHERE session_id=$1)",
+            &[&session_id],
+        )
+        .await?;
     Ok(Json(SessionDetailResponse {
         summary,
         event_counts,
+        subtitle_batches: counts.get(0),
+        analysis_reports: counts.get(1),
     }))
 }
 

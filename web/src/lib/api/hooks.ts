@@ -16,6 +16,7 @@ import {
 import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query"
 import { useMemo } from "react"
 import {
+  defaultClient,
   adminLogin,
   adminLogout,
   ApiError,
@@ -43,6 +44,8 @@ import {
 } from "./client"
 import type {
   AdminSession,
+  Analyses,
+  Subtitles,
   OverviewRange,
   AdminSessionListResponse,
   Category,
@@ -102,6 +105,8 @@ export const sessionKeys = {
   events: (sessionId: string, category: Category | undefined) =>
     ["sessions", sessionId, "events", category ?? "all"] as const,
   online: (sessionId: string) => ["sessions", sessionId, "online"] as const,
+  subtitles: (sessionId: string) => ["sessions", sessionId, "subtitles"] as const,
+  analyses: (sessionId: string) => ["sessions", sessionId, "analyses"] as const,
   roomChanges: (sessionId: string) => ["sessions", sessionId, "room-changes"] as const,
 }
 
@@ -324,6 +329,24 @@ export function useSessionOnline(
     queryKey: sessionKeys.online(sessionId),
     queryFn: ({ signal }) => fetchOnline(sessionId, signal),
     refetchInterval: options.refetchInterval,
+    retry,
+  })
+}
+
+export function useSessionSubtitles(sessionId: string, refetchInterval: number | false) {
+  return useQuery<Subtitles, ApiError>({
+    queryKey: sessionKeys.subtitles(sessionId),
+    queryFn: ({ signal }) => defaultClient.fetchSubtitles(sessionId, signal),
+    refetchInterval,
+    retry,
+  })
+}
+
+export function useSessionAnalyses(sessionId: string, refetchInterval: number | false) {
+  return useQuery<Analyses, ApiError>({
+    queryKey: sessionKeys.analyses(sessionId),
+    queryFn: ({ signal }) => defaultClient.fetchAnalyses(sessionId, signal),
+    refetchInterval,
     retry,
   })
 }

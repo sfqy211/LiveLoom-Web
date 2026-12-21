@@ -301,7 +301,9 @@ pub(crate) async fn devices(
         .await?
         .query(
             "SELECT n.id,n.name,a.username,n.created_at_ms,n.revoked_at_ms,
-             (SELECT count(*) FROM ll_batches b WHERE b.node_id=n.id)
+             (SELECT count(*) FROM ll_batches b WHERE b.node_id=n.id),
+             (SELECT count(*) FROM ll_subtitle_batches s WHERE s.node_id=n.id),
+             (SELECT count(*) FROM ll_analysis_reports r WHERE r.node_id=n.id)
          FROM ll_nodes n LEFT JOIN ll_accounts a ON a.id=n.account_id
          WHERE n.account_id=$1 OR $2 ORDER BY n.created_at_ms DESC",
             &[&actor.id, &(actor.role == "super_admin")],
@@ -317,6 +319,8 @@ pub(crate) async fn devices(
                 "created_at_ms": row.get::<_, i64>(3),
                 "revoked_at_ms": row.get::<_, Option<i64>>(4),
                 "batches": row.get::<_, i64>(5),
+                "subtitle_batches": row.get::<_, i64>(6),
+                "analysis_reports": row.get::<_, i64>(7),
             })
         })
         .collect();

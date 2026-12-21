@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS ll_profile_bases (
     org_source text
 );
 
+-- 停用也要下发给已同步过的节点，方便节点停止对应采集任务。
+CREATE TABLE IF NOT EXISTS ll_default_rooms (
+    room_id text PRIMARY KEY,
+    remark text,
+    enabled boolean NOT NULL
+);
+
 -- TODO: 后续再设计账号/IP 黑名单及解封流程。
 
 CREATE TABLE IF NOT EXISTS ll_invitations (

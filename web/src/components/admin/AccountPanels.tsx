@@ -222,7 +222,10 @@ export function DevicesPanel() {
               {device.name} · {device.username ?? "独立节点"}
             </p>
             <p className="text-footnote text-label-secondary">
-              {device.batches} 份提交 · {new Date(device.created_at_ms).toLocaleString()}
+              弹幕 {device.batches} 批
+              {device.subtitle_batches != null && ` · 字幕 ${device.subtitle_batches} 批`}
+              {device.analysis_reports != null && ` · AI 报告 ${device.analysis_reports} 份`}
+              {" · "}{new Date(device.created_at_ms).toLocaleString()}
             </p>
             <p className="break-all text-caption text-label-tertiary select-all">{device.id}</p>
           </div>

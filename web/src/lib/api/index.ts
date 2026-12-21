@@ -31,6 +31,8 @@ export {
   useSessionDetail,
   useSessionEvents,
   useSessionOnline,
+  useSessionSubtitles,
+  useSessionAnalyses,
   useSessionPage,
   useSessionRoomChanges,
   useSetStreamerProfile,

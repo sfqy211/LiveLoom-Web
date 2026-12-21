@@ -7,6 +7,7 @@ mod events;
 mod nodes;
 mod profiles;
 mod query;
+mod rooms;
 mod submissions;
 mod subtitles;
 mod timeline;
@@ -291,6 +292,7 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route("/api/v1/batches", post(ingest))
         .route("/api/v1/subtitles", post(subtitles::ingest))
         .route("/api/v1/analyses", post(analyses::ingest))
+        .route("/api/v1/node/rooms", get(rooms::for_node))
         .route("/api/v1/recorder/me", get(accounts::device_me))
         // axum 默认 body 上限 2MB，一批 512KB 的事件加上 JSON 开销可能逼近它。
         // 提到 16MB 留足余量，同时仍然是一道防止超大载荷的闸门。
@@ -324,6 +326,10 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route(
             "/api/v1/admin/accounts/{id}/role",
             put(accounts::change_role),
+        )
+        .route(
+            "/api/v1/admin/default-rooms",
+            get(rooms::for_admin).put(rooms::save),
         )
         .route("/api/v1/admin/invitations", post(accounts::invite))
         .route("/api/v1/admin/audit", get(accounts::log))

@@ -29,6 +29,7 @@ import {
   type CategoryFilter,
   type SessionErrorCopy,
 } from "./session-format"
+import { SessionTranscript } from "./SessionTranscript"
 import { TimelineSection } from "./TimelineSection"
 
 /** 进行中的场次还在录，各块数据按这个间隔刷新。 */
@@ -125,6 +126,7 @@ function SessionContent({ sessionId, session, category, onCategoryChange }: Sess
           error={roomChanges.error}
           onRetry={() => void roomChanges.refetch()}
         />
+        <SessionTranscript key={sessionId} session={session} interval={live ? LIVE_POLL_MS : false} />
         <TimelineSection
           category={category}
           events={events.events}

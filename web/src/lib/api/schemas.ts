@@ -355,6 +355,8 @@ export const eventCountsSchema = z.object({
 /** GET /api/v1/sessions/{id}：摘要字段打平，外加各栏目事件数。 */
 export const sessionDetailSchema = sessionSummarySchema.extend({
   event_counts: eventCountsSchema,
+  subtitle_batches: z.int().optional(),
+  analysis_reports: z.int().optional(),
 })
 
 export type SessionDetail = z.output<typeof sessionDetailSchema>
@@ -382,6 +384,40 @@ export const onlineSamplesResponseSchema = z.object({
   session_id: uuidSchema,
   samples: z.array(onlineSampleSchema),
 })
+
+export const subtitlesSchema = z.object({
+  session_id: uuidSchema,
+  batch_count: z.int(),
+  segments: z.array(z.object({
+    start_ms: z.int(),
+    end_ms: z.int(),
+    text: z.string(),
+    language: z.string().nullish(),
+    speaker: z.string().nullish(),
+    confidence: z.number().nullish(),
+    source: z.string(),
+  })),
+})
+
+export const analysesSchema = z.object({
+  session_id: uuidSchema,
+  reports: z.array(z.object({
+    window_start_ms: z.int(),
+    window_end_ms: z.int(),
+    generated_at_ms: z.int(),
+    provider: z.string(),
+    model: z.string(),
+    summary: z.string(),
+    highlights: z.array(z.object({ at_ms: z.int(), title: z.string(), detail: z.string() })),
+    topics: z.array(z.string()),
+    keywords: z.array(z.string()),
+    danmaku_context_included: z.boolean(),
+    chat_tokens_used: z.int(),
+  })),
+})
+
+export type Subtitles = z.output<typeof subtitlesSchema>
+export type Analyses = z.output<typeof analysesSchema>
 
 export const roomChangeSchema = z.object({
   seq: z.int(),
@@ -535,10 +571,20 @@ export const adminSessionSchema = z.discriminatedUnion("authenticated", [
 export const accountListSchema = z.object({ accounts: z.array(accountSchema) })
 export const deviceCredentialSchema = z.object({ id: z.uuid(), name: z.string(), token: z.string() })
 export const invitationSchema = z.object({ code: z.string() })
+export const defaultRoomsSchema = z.object({
+  rooms: z.array(z.object({
+    room_id: z.string(),
+    remark: z.string().nullable(),
+    enabled: z.boolean(),
+  })),
+})
+export type DefaultRoom = z.output<typeof defaultRoomsSchema>["rooms"][number]
+
 export const deviceListSchema = z.object({
   devices: z.array(z.object({
     id: z.uuid(), name: z.string(), username: z.string().nullable(),
     created_at_ms: z.int(), revoked_at_ms: z.int().nullable(), batches: z.int(),
+    subtitle_batches: z.int().optional(), analysis_reports: z.int().optional(),
   })),
 })
 export const auditSchema = z.object({

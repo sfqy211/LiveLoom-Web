@@ -9,6 +9,12 @@ import {
   accountListSchema,
   invitationSchema,
   deviceListSchema,
+  defaultRoomsSchema,
+  subtitlesSchema,
+  analysesSchema,
+  type DefaultRoom,
+  type Subtitles,
+  type Analyses,
   deviceCredentialSchema,
   submissionsSchema,
   submissionDetailSchema,
@@ -177,6 +183,8 @@ export interface ApiClient {
   changeRole(id: string, role: Account["role"]): Promise<void>
   changePassword(input: { current_password: string; password: string }): Promise<void>
   invite(): Promise<z.output<typeof invitationSchema>>
+  defaultRooms(): Promise<z.output<typeof defaultRoomsSchema>>
+  saveDefaultRoom(room: DefaultRoom): Promise<void>
   devices(): Promise<z.output<typeof deviceListSchema>>
   pairDevice(name: string): Promise<z.output<typeof deviceCredentialSchema>>
   revokeDevice(id: string): Promise<void>
@@ -194,6 +202,8 @@ export interface ApiClient {
   fetchSessionDetail(sessionId: string, signal?: AbortSignal): Promise<SessionDetail>
   fetchEventPage(sessionId: string, params: EventPageParams, signal?: AbortSignal): Promise<EventPage>
   fetchOnline(sessionId: string, signal?: AbortSignal): Promise<OnlineSample[]>
+  fetchSubtitles(sessionId: string, signal?: AbortSignal): Promise<Subtitles>
+  fetchAnalyses(sessionId: string, signal?: AbortSignal): Promise<Analyses>
   fetchRoomChanges(sessionId: string, signal?: AbortSignal): Promise<RoomChange[]>
 }
 
@@ -461,6 +471,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     changeRole: (id, role) => writeRequest(`/api/v1/admin/accounts/${id}/role`, "PUT", { role }, undefined),
     changePassword: (body) => writeRequest("/api/v1/admin/password", "PUT", body, undefined),
     invite: () => request("/api/v1/admin/invitations", invitationSchema, undefined, undefined, { method: "POST" }),
+    defaultRooms: () => request("/api/v1/admin/default-rooms", defaultRoomsSchema),
+    saveDefaultRoom: (room) => writeRequest("/api/v1/admin/default-rooms", "PUT", room, undefined),
     devices: () => request("/api/v1/admin/devices", deviceListSchema),
     pairDevice: (name) => request("/api/v1/admin/devices", deviceCredentialSchema, undefined, undefined, {
       method: "POST", body: { name },
@@ -551,6 +563,14 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       return request(`${sessionPath(sessionId)}/online`, onlineSamplesResponseSchema, undefined, signal).then(
         (response) => response.samples,
       )
+    },
+
+    fetchSubtitles(sessionId, signal) {
+      return request(`${sessionPath(sessionId)}/subtitles`, subtitlesSchema, undefined, signal)
+    },
+
+    fetchAnalyses(sessionId, signal) {
+      return request(`${sessionPath(sessionId)}/analyses`, analysesSchema, undefined, signal)
     },
 
     fetchRoomChanges(sessionId, signal) {
