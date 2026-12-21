@@ -582,6 +582,20 @@ async fn paginates_session_events_with_cursor() {
 
     let detail = get_detail(&client, &server.base, id).await;
     assert_eq!(detail["event_count"], 3);
+    assert_eq!(detail["heat"][0]["first_ms"], START + 1_000);
+    assert_eq!(detail["heat"][0]["category"], "chat");
+    assert_eq!(detail["heat"][0]["count"], 3);
+    let start = (START + 2_000).to_string();
+    let seek = get_events(
+        &client,
+        &server.base,
+        id,
+        &[("category", "chat"), ("from_ms", &start), ("limit", "1")],
+    )
+    .await;
+    assert_eq!(seek["total"], 2);
+    assert_eq!(seek["events"][0]["id"], "p2");
+    assert_eq!(seek["next"], next);
     test_db.drop_schema().await;
 }
 

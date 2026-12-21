@@ -121,6 +121,8 @@ pub struct EventListQuery {
     pub category: Option<String>,
     /// 游标：上一页最后一条的 `<event_ts_ms>:<message_id>`。
     pub after: Option<String>,
+    /// 定位到指定时间，保留这一毫秒内的全部事件。翻页时沿用同一个起点。
+    pub from_ms: Option<i64>,
     /// 本页条数，上限见 [`MAX_EVENTS_PER_CATEGORY`]。
     pub limit: Option<i64>,
 }
@@ -214,6 +216,7 @@ pub struct SessionDetailResponse {
     pub summary: SessionSummary,
     /// 各栏目的事件总数，键为 chat / gift / activity。
     pub event_counts: EventCounts,
+    pub heat: Vec<HeatPoint>,
     pub subtitle_batches: i64,
     pub analysis_reports: i64,
 }
@@ -223,6 +226,14 @@ pub struct EventCounts {
     pub chat: i64,
     pub gift: i64,
     pub activity: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HeatPoint {
+    pub category: String,
+    /// 分钟内的第一条记录，用于定位。
+    pub first_ms: i64,
+    pub count: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -489,28 +500,37 @@ fn parse_cursor(raw: &str) -> Option<(i64, String)> {
     (!message_id.is_empty()).then(|| (ts, message_id.to_string()))
 }
 
-async fn fetch_event_counts(
+async fn fetch_event_heat(
     db: &tokio_postgres::Client,
     session_id: Uuid,
-) -> Result<EventCounts, ApiError> {
+) -> Result<(EventCounts, Vec<HeatPoint>), ApiError> {
+    // 一次聚合同时生成全场热度和分类总数，不读取事件正文。
     let rows = db
         .query(
-            "SELECT category, count(*) FROM ll_events WHERE session_id=$1 GROUP BY category",
+            "SELECT category, count(*), min(event_ts_ms) AS first_ms
+             FROM ll_events WHERE session_id=$1
+             GROUP BY category, event_ts_ms / 60000 ORDER BY first_ms",
             &[&session_id],
         )
         .await?;
     let mut counts = EventCounts::default();
+    let mut heat = Vec::with_capacity(rows.len());
     for row in rows {
         let category: String = row.get(0);
         let count: i64 = row.get(1);
         match category.as_str() {
-            "chat" => counts.chat = count,
-            "gift" => counts.gift = count,
-            "activity" => counts.activity = count,
-            _ => {}
+            "chat" => counts.chat += count,
+            "gift" => counts.gift += count,
+            "activity" => counts.activity += count,
+            _ => continue,
         }
+        heat.push(HeatPoint {
+            category,
+            first_ms: row.get(2),
+            count,
+        });
     }
-    Ok(counts)
+    Ok((counts, heat))
 }
 
 async fn fetch_summary(
@@ -1203,7 +1223,7 @@ pub async fn session_detail(
     let summary = fetch_summary(&db, session_id)
         .await?
         .ok_or_else(|| ApiError::not_found("unknown session"))?;
-    let event_counts = fetch_event_counts(&db, session_id).await?;
+    let (event_counts, heat) = fetch_event_heat(&db, session_id).await?;
     let counts = db
         .query_one(
             "SELECT (SELECT count(*) FROM ll_subtitle_batches WHERE session_id=$1),
@@ -1214,6 +1234,7 @@ pub async fn session_detail(
     Ok(Json(SessionDetailResponse {
         summary,
         event_counts,
+        heat,
         subtitle_batches: counts.get(0),
         analysis_reports: counts.get(1),
     }))
@@ -1326,8 +1347,9 @@ pub async fn session_events(
     let total: i64 = db
         .query_one(
             "SELECT count(*) FROM ll_events
-             WHERE session_id=$1 AND ($2::text IS NULL OR category=$2)",
-            &[&session_id, &category],
+             WHERE session_id=$1 AND ($2::text IS NULL OR category=$2)
+               AND ($3::bigint IS NULL OR event_ts_ms >= $3)",
+            &[&session_id, &category, &query.from_ms],
         )
         .await?
         .get(0);
@@ -1342,9 +1364,17 @@ pub async fn session_events(
              WHERE session_id=$1
                AND ($2::text IS NULL OR category=$2)
                AND ($3::bigint IS NULL OR (event_ts_ms, message_id) > ($3, $4))
+               AND ($6::bigint IS NULL OR event_ts_ms >= $6)
              ORDER BY event_ts_ms, message_id
              LIMIT $5",
-            &[&session_id, &category, &cursor_ts, &cursor_id, &limit],
+            &[
+                &session_id,
+                &category,
+                &cursor_ts,
+                &cursor_id,
+                &limit,
+                &query.from_ms,
+            ],
         )
         .await?;
 
