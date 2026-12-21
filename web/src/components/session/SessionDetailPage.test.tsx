@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router"
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { http } from "msw"
 import { act } from "react"
 import { beforeEach } from "vitest"
@@ -100,6 +100,7 @@ interface ServeOptions {
   events?: { events: object[]; next: string | null; total: number; truncated: boolean }
   samples?: Array<{ at_ms: number; online: number; high_energy: number }>
   changes?: typeof roomChanges
+  recordings?: { subtitle_batches: number; analysis_reports: number }
 }
 
 /** 一套完整的场次数据。默认：摘要第一场、每种事件各一条、没有在线采样、没有分区变更。 */
@@ -108,9 +109,10 @@ function serveSession({
   events = eventPageResponse(wireEventsOfEveryType, null, wireEventsOfEveryType.length),
   samples = [],
   changes = [],
+  recordings,
 }: ServeOptions = {}) {
   mock.reset(
-    http.get(API_PATH.detail, () => responses.ok(sessionDetail(summary))),
+    http.get(API_PATH.detail, () => responses.ok({ ...sessionDetail(summary), ...recordings })),
     http.get(API_PATH.events, () => responses.ok(events)),
     http.get(API_PATH.online, () => responses.ok({ session_id: summary.session_id, samples })),
     http.get(API_PATH.roomChanges, () => responses.ok({ session_id: summary.session_id, changes })),
@@ -120,6 +122,43 @@ function serveSession({
 const requestsToPath = (suffix: string) => mock.requests.filter((url) => url.pathname.endsWith(suffix))
 
 describe("场次详情页 · 正常", () => {
+  it("按需读取字幕和 AI 报告，切换内容时保留弹幕时间线", async () => {
+    serveSession({ recordings: { subtitle_batches: 1, analysis_reports: 1 } })
+    const id = sessionId(1)
+    const start = sessions[0].live_start_ms
+    mock.server.use(
+      http.get(`${API_PATH.detail}/subtitles`, () => responses.ok({
+        session_id: id,
+        batch_count: 1,
+        segments: ["欢迎回来", "开始点歌"].map((text, index) => ({
+          start_ms: start + index * 1000, end_ms: start + (index + 1) * 1000, text, source: "asr",
+        })),
+      })),
+      http.get(`${API_PATH.detail}/analyses`, () => responses.ok({
+        session_id: id,
+        reports: [{
+          window_start_ms: start, window_end_ms: start + 60000, generated_at_ms: start + 65000,
+          model: "test", provider: "local", summary: "主播征集点歌",
+          highlights: [{ at_ms: start + 1000, title: "点歌时间", detail: "开放点歌" }],
+          topics: ["歌回"], keywords: ["点歌"], danmaku_context_included: true, chat_tokens_used: 120,
+        }],
+      })),
+    )
+    await openSession(`/sessions/${id}`)
+    const button = await screen.findByRole("button", { name: "字幕 · 1 批" })
+    expect(requestsToPath("/subtitles")).toHaveLength(0)
+    fireEvent.click(button)
+    expect(await screen.findByText("欢迎回来")).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText("搜索字幕"), { target: { value: "点歌" } })
+    expect(screen.queryByText("欢迎回来")).not.toBeInTheDocument()
+    expect(screen.getByText("开始点歌")).toBeInTheDocument()
+    expect(requestsToPath("/analyses")).toHaveLength(0)
+    fireEvent.click(screen.getByRole("button", { name: "AI 报告 · 1 份" }))
+    expect(await screen.findByText("点歌时间")).toBeInTheDocument()
+    expect(screen.getByText("主播征集点歌")).toBeInTheDocument()
+    expect(screen.getByRole("feed", { name: "全部记录" })).toBeInTheDocument()
+  })
+
   it("头部、数据条、时间线都按真实数据渲染，一页只有一个 h1", async () => {
     serveSession()
     await openSession(`/sessions/${sessionId(1)}`)

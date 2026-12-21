@@ -261,6 +261,8 @@ const actions: Record<string, string> = {
   add_device: "关联设备",
   register_device_account: "录制端注册",
   revoke_device: "撤销设备凭据",
+  enable_default_room: "保存默认房间（启用）",
+  disable_default_room: "保存默认房间（停用）",
   edit_profile: "编辑主播资料",
   withdraw_session: "撤回场次",
   restore_session: "恢复场次",
