@@ -1,6 +1,7 @@
 import { formatArchiveTime } from "@danmaku-kit/ui/display"
 import type { OverviewBucket } from "@/lib/api"
-import { formatCount } from "@/lib/format"
+import { formatDay } from "@/lib/format"
+import type { HeatPeaks } from "./HeatCard"
 import { useId, type ReactElement } from "react"
 import {
   Area,
@@ -12,13 +13,6 @@ import {
   YAxis,
   type TooltipContentProps,
 } from "recharts"
-
-/**
- * 首页的 24 小时曲线。这个文件只通过 React.lazy 引入：Recharts 体积大，不能进主包。
- *
- * 四条线：进场、弹幕、礼物、在线人数。前三条共用左侧「条数」轴，
- * 在线人数单独走右侧「人」轴——量级差两三个数量级，放同一根轴上会被压成一条直线。
- */
 
 /** 横轴刻度数：24 个小时配 6 个刻度。 */
 const TICK_COUNT = 6
@@ -67,11 +61,18 @@ function pickTicks(buckets: readonly OverviewBucket[]): number[] {
   })
 }
 
-function ChartTooltip({ active, payload }: Partial<TooltipContentProps<number>>): ReactElement | null {
+function ChartTooltip({
+  active,
+  payload,
+  bucketMs,
+}: Partial<TooltipContentProps<number>> & { bucketMs: number }): ReactElement | null {
   const entry = payload?.[0]
   const point: unknown = entry?.payload
   if (!active || !isChartPoint(point)) return null
 
+  const end = point.at_ms + bucketMs
+  const startDay = formatDay(point.at_ms).slice(5)
+  const endDay = formatDay(end).slice(5)
   const rows = [
     { label: "进场", value: point.entries, className: "bg-chart-1" },
     { label: "弹幕", value: point.chats, className: "bg-chart-2" },
@@ -81,17 +82,18 @@ function ChartTooltip({ active, payload }: Partial<TooltipContentProps<number>>)
   return (
     <div className="material material-raised rounded-lg px-3 py-2 text-footnote">
       <p className="tabular-nums text-label-secondary">
-        {formatArchiveTime(point.at_ms, false)}–{formatArchiveTime(point.at_ms + 3_600_000, false)}
+        {startDay} {formatArchiveTime(point.at_ms, false)}–{endDay !== startDay && endDay + " "}
+        {formatArchiveTime(end, false)}
       </p>
       {rows.map((row) => (
         <p key={row.label} className="tabular-nums text-label">
           <span aria-hidden="true" className={`mr-3 inline-block h-0.5 w-4 align-middle ${row.className}`} />
-          {row.label} {formatCount(row.value)} 条
+          {row.label} {row.value.toLocaleString("zh-CN")} 条
         </p>
       ))}
       <p className="tabular-nums text-label">
         <span aria-hidden="true" className="mr-3 inline-block w-4 border-t-2 border-dashed border-chart-3 align-middle" />
-        在线 {point.online_avg === null ? "无采样" : formatCount(point.online_avg)}
+        在线 {point.online_avg === null ? "无采样" : point.online_avg.toLocaleString("zh-CN") + " 人"}
       </p>
     </div>
   )
@@ -99,18 +101,29 @@ function ChartTooltip({ active, payload }: Partial<TooltipContentProps<number>>)
 
 export interface OverviewChartProps {
   buckets: OverviewBucket[]
+  peaks: HeatPeaks
+  bucketMs: number
+}
+
+function percent(value: number, peak: number): number {
+  return peak > 0 ? (value / peak) * 100 : 0
 }
 
 /**
  * 颜色全部走 --chart-* token，明暗两个模式自动成对切换。
  * 不开动画：一张静态的曲线图没有状态要说明。
  */
-export default function OverviewChart({ buckets }: OverviewChartProps): ReactElement {
+export default function OverviewChart({ buckets, peaks, bucketMs }: OverviewChartProps): ReactElement {
   // useId 的结果带特殊字符，不能直接放进 url(#…)；只保留字母数字。
   const gradientId = `overview-line-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`
-  // 在线人数缺采样的小时不能画成 0：那会在曲线上留下一段假的贴地直线。
-  // Recharts 的 connectNulls={false} 会让缺口断开，这里保持默认。
-  const data = buckets
+  // 曲线按各自的峰值缩放，悬停仍读取原值。缺采样时保留断点。
+  const data = buckets.map((bucket) => ({
+    ...bucket,
+    entriesPct: percent(bucket.entries, peaks.entries),
+    chatsPct: percent(bucket.chats, peaks.chats),
+    giftsPct: percent(bucket.gifts, peaks.gifts),
+    onlinePct: bucket.online_avg === null ? null : percent(bucket.online_avg, peaks.online_avg ?? 0),
+  }))
 
   return (
     <ComposedChart
@@ -140,35 +153,22 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
         axisLine={false}
         tickLine={false}
       />
-      {/* 左轴：进场 / 弹幕 / 礼物三条曲线的条数 */}
       <YAxis
-        yAxisId="counts"
-        domain={[0, "auto"]}
-        tickFormatter={(value: number) => formatCount(value)}
+        domain={[0, 100]}
+        ticks={[0, 25, 50, 75, 100]}
+        unit="%"
         tick={{ className: "text-caption", fill: "currentColor" }}
         axisLine={false}
         tickLine={false}
-        width={56}
-      />
-      {/* 右轴：在线人数 */}
-      <YAxis
-        yAxisId="online"
-        orientation="right"
-        domain={[0, "auto"]}
-        tickFormatter={(value: number) => formatCount(value)}
-        tick={{ className: "text-caption", fill: "currentColor" }}
-        axisLine={false}
-        tickLine={false}
-        width={52}
+        width={48}
       />
       <Tooltip
-        content={<ChartTooltip />}
+        content={<ChartTooltip bucketMs={bucketMs} />}
         isAnimationActive={false}
         cursor={{ className: "stroke-separator", strokeDasharray: "4 4" }}
       />
       <Line
-        yAxisId="counts"
-        dataKey="entries"
+        dataKey="entriesPct"
         name="进场"
         type="monotone"
         className="text-chart-1"
@@ -179,10 +179,9 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
         isAnimationActive={false}
       />
       <Area
-        yAxisId="counts"
         fill={`url(#${gradientId})`}
         fillOpacity={1}
-        dataKey="chats"
+        dataKey="chatsPct"
         name="弹幕"
         type="monotone"
         className="text-chart-2"
@@ -193,8 +192,7 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
         isAnimationActive={false}
       />
       <Line
-        yAxisId="counts"
-        dataKey="gifts"
+        dataKey="giftsPct"
         name="礼物"
         type="monotone"
         className="text-chart-4"
@@ -205,8 +203,7 @@ export default function OverviewChart({ buckets }: OverviewChartProps): ReactEle
         isAnimationActive={false}
       />
       <Line
-        yAxisId="online"
-        dataKey="online_avg"
+        dataKey="onlinePct"
         name="在线人数"
         type="monotone"
         className="text-chart-3"

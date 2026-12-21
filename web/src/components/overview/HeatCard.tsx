@@ -1,6 +1,6 @@
 import { MaterialCard, SegmentedControl } from "@/components/glass"
 import { Skeleton } from "@/components/ui/skeleton"
-import { OVERVIEW_RANGES, type ApiError, type Overview, type OverviewRange } from "@/lib/api"
+import { OVERVIEW_RANGES, type ApiError, type Overview, type OverviewBucket, type OverviewRange } from "@/lib/api"
 import { lazy, Suspense, useId, type ReactElement, type ReactNode } from "react"
 import { ChartBoundary } from "@/components/session/ChartBoundary"
 import { InlineError } from "@/components/session/InlineError"
@@ -39,34 +39,38 @@ function ChartSkeleton() {
   )
 }
 
-/** 图例：四条曲线的名字与颜色。只陈述画了什么，不做任何解读。 */
-function Legend() {
+function getPeaks(buckets: OverviewBucket[]) {
+  const online = buckets.flatMap((bucket) => bucket.online_avg === null ? [] : [bucket.online_avg])
+  return {
+    entries: Math.max(...buckets.map((bucket) => bucket.entries)),
+    chats: Math.max(...buckets.map((bucket) => bucket.chats)),
+    gifts: Math.max(...buckets.map((bucket) => bucket.gifts)),
+    online_avg: online.length ? Math.max(...online) : null,
+  }
+}
+
+export type HeatPeaks = ReturnType<typeof getPeaks>
+
+function Legend({ peaks }: { peaks: HeatPeaks }) {
   const items = [
-    { label: "进场", className: "bg-chart-1" },
-    { label: "弹幕", className: "bg-chart-2" },
-    { label: "礼物", className: "bg-chart-4" },
+    { label: "进场", className: "bg-chart-1", value: peaks.entries },
+    { label: "弹幕", className: "bg-chart-2", value: peaks.chats },
+    { label: "礼物", className: "bg-chart-4", value: peaks.gifts },
+    { label: "在线人数", className: "border-t-2 border-dashed border-chart-3", value: peaks.online_avg },
   ]
   return (
-    <ul className="flex flex-wrap items-center gap-x-5 gap-y-1 text-footnote text-label-secondary">
+    <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-footnote text-label-secondary sm:flex sm:flex-wrap sm:gap-x-5">
       {items.map((item) => (
         <li key={item.label} className="flex items-center gap-2">
-          <span aria-hidden="true" className={`inline-block h-0.5 w-5 ${item.className}`} />
-          {item.label}
+          <span aria-hidden="true" className={`inline-block h-0.5 w-5 shrink-0 ${item.className}`} />
+          <span>{item.label}</span>
+          <span className="tabular-nums text-label">{item.value?.toLocaleString("zh-CN") ?? "无采样"}</span>
         </li>
       ))}
-      <li className="flex items-center gap-2">
-        <span aria-hidden="true" className="inline-block w-5 border-t-2 border-dashed border-chart-3" />
-        在线人数
-      </li>
     </ul>
   )
 }
 
-/**
- * 24 小时曲线。窗口里没有数据时只写一句「暂无数据」，不做任何说明性描述。
- *
- * 线本身的数值靠悬停给出；图下面只放图例，不写总量、峰值、环比这类文字。
- */
 export function HeatCard({
   overview,
   isPending,
@@ -90,18 +94,20 @@ export function HeatCard({
   } else if (!hasData) {
     body = <p className="text-subhead text-label-secondary">暂无数据</p>
   } else {
+    const peaks = getPeaks(buckets)
     body = (
       <figure className="flex flex-col gap-3">
         <div className={CHART_FRAME}>
           {/* 图表的代码块下载失败、或者渲染出错，都只影响这一块 */}
           <ChartBoundary fallback={<p className="text-subhead text-label-secondary">曲线没能加载。</p>}>
             <Suspense fallback={<Skeleton className="h-full w-full rounded-lg" />}>
-              <OverviewChart buckets={buckets} />
+              <OverviewChart buckets={buckets} peaks={peaks} bucketMs={window.bucket_ms} />
             </Suspense>
           </ChartBoundary>
         </div>
-        <figcaption>
-          <Legend />
+        <figcaption className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <span className="text-caption text-label-secondary">各项峰值（100%）</span>
+          <Legend peaks={peaks} />
         </figcaption>
       </figure>
     )
