@@ -114,15 +114,52 @@ pub struct StreamerListQuery {
     pub limit: Option<i64>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct EventSearch {
+    pub author: Option<String>,
+    pub keyword: Option<String>,
+}
+
+impl EventSearch {
+    fn terms(&self) -> Result<(Option<&str>, Option<&str>), ApiError> {
+        let author = self
+            .author
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let keyword = self
+            .keyword
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if author.is_some_and(|s| s.len() > 512) || keyword.is_some_and(|s| s.len() > 1024) {
+            return Err(ApiError::invalid("search term too long"));
+        }
+        Ok((author, keyword))
+    }
+}
+
+// 热度与列表使用同一匹配条件。数字按 UID 精确匹配，其余按字面量搜索。
+const EVENT_SEARCH: &str = "session_id=$1
+    AND ($2::text IS NULL OR CASE WHEN $2 ~ '^[0-9]+$' THEN uid::text=$2
+                                  ELSE strpos(lower(username),lower($2))>0 END)
+    AND ($3::text IS NULL OR strpos(lower(payload->>'content'),lower($3))>0)";
+
 /// 场次事件列表的查询参数。
 #[derive(Debug, Deserialize)]
 pub struct EventListQuery {
+    #[serde(flatten)]
+    pub search: EventSearch,
     /// 栏目过滤：chat / gift / activity。缺省返回全部。
     pub category: Option<String>,
     /// 游标：上一页最后一条的 `<event_ts_ms>:<message_id>`。
     pub after: Option<String>,
-    /// 定位到指定时间，保留这一毫秒内的全部事件。翻页时沿用同一个起点。
+    pub before: Option<String>,
+    /// 仅定位首屏，不改变统计和翻页边界。
+    pub at_ms: Option<i64>,
+    /// 筛选区间为左闭右开。
     pub from_ms: Option<i64>,
+    pub to_ms: Option<i64>,
     /// 本页条数，上限见 [`MAX_EVENTS_PER_CATEGORY`]。
     pub limit: Option<i64>,
 }
@@ -234,6 +271,10 @@ pub struct HeatPoint {
     /// 分钟内的第一条记录，用于定位。
     pub first_ms: i64,
     pub count: i64,
+    pub chats: i64,
+    pub entries: i64,
+    pub likes: i64,
+    pub spend_milli_yuan: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -242,6 +283,7 @@ pub struct EventListResponse {
     pub events: Vec<Value>,
     /// 下一页游标；`None` 表示没有更多。
     pub next: Option<String>,
+    pub previous: Option<String>,
     /// 当前栏目的事件总数（不受分页影响）。
     pub total: i64,
     /// 是否因为达到 2000 条硬上限而截断。
@@ -503,14 +545,26 @@ fn parse_cursor(raw: &str) -> Option<(i64, String)> {
 async fn fetch_event_heat(
     db: &tokio_postgres::Client,
     session_id: Uuid,
+    search: &EventSearch,
 ) -> Result<(EventCounts, Vec<HeatPoint>), ApiError> {
-    // 一次聚合同时生成全场热度和分类总数，不读取事件正文。
+    let (author, keyword) = search.terms()?;
+    // 与消息金额胶囊口径一致。礼物和上舰是千分之一元单价，醒目留言直接记元。
+    // like 是单次互动数量，likes 是累计快照，不能逐条相加。
     let rows = db
         .query(
-            "SELECT category, count(*), min(event_ts_ms) AS first_ms
-             FROM ll_events WHERE session_id=$1
-             GROUP BY category, event_ts_ms / 60000 ORDER BY first_ms",
-            &[&session_id],
+            &format!("SELECT category, count(*), min(event_ts_ms) AS first_ms,
+                count(*) FILTER (WHERE event_type='danmaku'),
+                count(*) FILTER (WHERE event_type='entry'),
+                sum(CASE WHEN event_type='like' THEN COALESCE((payload->>'count')::bigint,1)
+                         ELSE 0 END)::bigint,
+                sum(CASE
+                    WHEN event_type='superChat' THEN COALESCE((payload->>'price')::numeric,0)*1000
+                    WHEN event_type IN ('gift','guard') AND COALESCE(payload->>'coinType','') <> 'silver'
+                        THEN COALESCE((payload->>'price')::numeric,0)*COALESCE((payload->>'count')::numeric,1)
+                    ELSE 0 END)::bigint
+             FROM ll_events WHERE {EVENT_SEARCH}
+             GROUP BY category, event_ts_ms / 60000 ORDER BY first_ms"),
+            &[&session_id, &author, &keyword],
         )
         .await?;
     let mut counts = EventCounts::default();
@@ -528,6 +582,10 @@ async fn fetch_event_heat(
             category,
             first_ms: row.get(2),
             count,
+            chats: row.get(3),
+            entries: row.get(4),
+            likes: row.get(5),
+            spend_milli_yuan: row.get(6),
         });
     }
     Ok((counts, heat))
@@ -1217,13 +1275,15 @@ pub async fn streamer_profile(
 pub async fn session_detail(
     State(state): State<Arc<Archive>>,
     Path(id): Path<String>,
+    Query(search): Query<EventSearch>,
 ) -> Result<Json<SessionDetailResponse>, ApiError> {
     let session_id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found("unknown session"))?;
     let db = state.connect().await?;
-    let summary = fetch_summary(&db, session_id)
+    let mut summary = fetch_summary(&db, session_id)
         .await?
         .ok_or_else(|| ApiError::not_found("unknown session"))?;
-    let (event_counts, heat) = fetch_event_heat(&db, session_id).await?;
+    let (event_counts, heat) = fetch_event_heat(&db, session_id, &search).await?;
+    summary.event_count = event_counts.chat + event_counts.gift + event_counts.activity;
     let counts = db
         .query_one(
             "SELECT (SELECT count(*) FROM ll_subtitle_batches WHERE session_id=$1),
@@ -1334,51 +1394,105 @@ pub async fn session_events(
         }
         None => None,
     };
-    let cursor = match query.after.as_deref() {
-        Some(raw) => Some(parse_cursor(raw).ok_or_else(|| ApiError::invalid("invalid cursor"))?),
-        None => None,
-    };
-
+    if [
+        query.before.is_some(),
+        query.after.is_some(),
+        query.at_ms.is_some(),
+    ]
+    .into_iter()
+    .filter(|set| *set)
+    .count()
+        > 1
+        || matches!((query.from_ms, query.to_ms), (Some(a), Some(b)) if a >= b)
+    {
+        return Err(ApiError::invalid("invalid event window"));
+    }
+    let cursor = query
+        .before
+        .as_deref()
+        .or(query.after.as_deref())
+        .map(|raw| parse_cursor(raw).ok_or_else(|| ApiError::invalid("invalid cursor")))
+        .transpose()?;
+    let (author, keyword) = query.search.terms()?;
     let db = state.connect().await?;
     if fetch_summary(&db, session_id).await?.is_none() {
         return Err(ApiError::not_found("unknown session"));
     }
 
+    let filter = format!(
+        "{EVENT_SEARCH}
+        AND ($4::text IS NULL OR category=$4)
+        AND ($5::bigint IS NULL OR event_ts_ms >= $5)
+        AND ($6::bigint IS NULL OR event_ts_ms < $6)"
+    );
+    let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[
+        &session_id,
+        &author,
+        &keyword,
+        &category,
+        &query.from_ms,
+        &query.to_ms,
+    ];
     let total: i64 = db
         .query_one(
-            "SELECT count(*) FROM ll_events
-             WHERE session_id=$1 AND ($2::text IS NULL OR category=$2)
-               AND ($3::bigint IS NULL OR event_ts_ms >= $3)",
-            &[&session_id, &category, &query.from_ms],
+            &format!("SELECT count(*) FROM ll_events WHERE {filter}"),
+            params,
         )
         .await?
         .get(0);
 
-    let (cursor_ts, cursor_id) = match &cursor {
-        Some((ts, id)) => (Some(*ts), Some(id.clone())),
-        None => (None, None),
-    };
-    let rows = db
-        .query(
-            "SELECT payload, event_ts_ms, message_id FROM ll_events
-             WHERE session_id=$1
-               AND ($2::text IS NULL OR category=$2)
-               AND ($3::bigint IS NULL OR (event_ts_ms, message_id) > ($3, $4))
-               AND ($6::bigint IS NULL OR event_ts_ms >= $6)
-             ORDER BY event_ts_ms, message_id
-             LIMIT $5",
-            &[
-                &session_id,
-                &category,
-                &cursor_ts,
-                &cursor_id,
-                &limit,
-                &query.from_ms,
-            ],
-        )
-        .await?;
+    // 定位时预取一段上文。向前翻页先倒序取相邻记录，再还原时间顺序。
+    let select = format!("SELECT payload, event_ts_ms, message_id FROM ll_events WHERE {filter}");
+    let mut rows = Vec::new();
+    let mut has_earlier = false;
+    if query.before.is_some() || query.at_ms.is_some() {
+        let context = if query.before.is_some() {
+            limit
+        } else {
+            limit / 2
+        };
+        let earlier_limit = context + 1;
+        let mut args = params.to_vec();
+        let condition = if let Some((time, id)) = &cursor {
+            args.extend_from_slice(&[time, id, &earlier_limit]);
+            "(event_ts_ms, message_id) < ($7, $8) ORDER BY event_ts_ms DESC, message_id DESC LIMIT $9"
+        } else {
+            args.extend_from_slice(&[&query.at_ms, &earlier_limit]);
+            "event_ts_ms < $7 ORDER BY event_ts_ms DESC, message_id DESC LIMIT $8"
+        };
+        rows = db
+            .query(&format!("{select} AND {condition}"), &args)
+            .await?;
+        has_earlier = rows.len() > context as usize;
+        if has_earlier {
+            rows.pop();
+        }
+        rows.reverse();
+    }
+
+    if query.before.is_none() {
+        let remaining = limit - rows.len() as i64;
+        let mut args = params.to_vec();
+        let condition = if let Some((time, id)) = &cursor {
+            args.extend_from_slice(&[time, id, &remaining]);
+            "(event_ts_ms, message_id) > ($7, $8) ORDER BY event_ts_ms, message_id LIMIT $9"
+        } else {
+            args.extend_from_slice(&[&query.at_ms, &remaining]);
+            "($7::bigint IS NULL OR event_ts_ms >= $7) ORDER BY event_ts_ms, message_id LIMIT $8"
+        };
+        rows.extend(
+            db.query(&format!("{select} AND {condition}"), &args)
+                .await?,
+        );
+    }
 
     let truncated = total > MAX_EVENTS_PER_CATEGORY;
+    let previous = if has_earlier {
+        rows.first()
+            .map(|row| format!("{}:{}", row.get::<_, i64>(1), row.get::<_, String>(2)))
+    } else {
+        None
+    };
     let mut events = Vec::with_capacity(rows.len());
     let mut next = None;
     for row in rows {
@@ -1389,11 +1503,12 @@ pub async fn session_events(
         events.push(payload);
     }
     // 本页取满才可能有下一页；否则说明已经到底。
-    if events.len() < limit as usize {
+    if query.before.is_none() && events.len() < limit as usize {
         next = None;
     }
     Ok(Json(EventListResponse {
         events,
+        previous,
         next,
         total,
         truncated,

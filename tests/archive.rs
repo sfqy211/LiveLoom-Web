@@ -599,6 +599,93 @@ async fn paginates_session_events_with_cursor() {
     test_db.drop_schema().await;
 }
 
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn seeks_and_filters_events_in_both_directions() {
+    let test_db = TestDb::new().await;
+    let server = serve(&test_db.url).await;
+    let client = Client::new();
+    let (_, token) = issue_node(&client, &format!("{}/api/v1/nodes", server.base), "定位").await;
+    let id = session_id("42", START, 0);
+    let mut gift = event_at(START, "gift", "gift", 5_000, "礼物");
+    gift["price"] = json!(2500);
+    gift["count"] = json!(3);
+    let mut free = gift.clone();
+    free["id"] = json!("free");
+    free["coinType"] = json!("silver");
+    let mut likes = event_at(START, "like", "like", 6_000, "点赞");
+    likes["count"] = json!(8);
+    let mut other = event("other", 4_000, "100% off");
+    other["uid"] = json!(99);
+    other["username"] = json!("路人");
+    let events = vec![
+        event("a", 1_000, "开始"),
+        event("b", 2_000, "100% OFF"),
+        event("c", 2_000, "100X off"),
+        event("d", 3_000, "100% off"),
+        other,
+        gift,
+        free,
+        likes,
+        event_at(START, "entry", "in", 7_000, "进场"),
+    ];
+    upload(&client, &server, &token, &batch(events))
+        .await
+        .error_for_status()
+        .unwrap();
+    let at = (START + 3_000).to_string();
+    let page = get_events(&client, &server.base, id, &[("at_ms", &at), ("limit", "4")]).await;
+    assert_eq!(page["total"], 9);
+    assert_eq!(page["events"][0]["id"], "b");
+    assert_eq!(page["events"][2]["id"], "d");
+    let before = page["previous"].as_str().unwrap();
+    let earlier = get_events(&client, &server.base, id, &[("before", before)]).await;
+    assert_eq!(earlier["events"][0]["id"], "a");
+    assert_eq!(earlier["events"].as_array().unwrap().len(), 1);
+    let after = page["next"].as_str().unwrap();
+    let later = get_events(&client, &server.base, id, &[("after", after)]).await;
+    assert_eq!(later["events"].as_array().unwrap().len(), 4);
+
+    let from = (START + 2_000).to_string();
+    let matches = get_events(
+        &client,
+        &server.base,
+        id,
+        &[
+            ("from_ms", &from),
+            ("to_ms", &at),
+            ("author", "42"),
+            ("keyword", "100% off"),
+        ],
+    )
+    .await;
+    assert_eq!(matches["total"], 1);
+    assert_eq!(matches["events"][0]["id"], "b");
+    let named = get_events(&client, &server.base, id, &[("author", "路")]).await;
+    assert_eq!(named["total"], 1);
+    let filtered = get_json(
+        &client,
+        &format!("{}/api/v1/sessions/{id}?author=42&keyword=100%25", server.base),
+    )
+    .await;
+    assert_eq!(filtered["event_count"], 2);
+    assert_eq!(filtered["heat"][0]["count"], 2);
+    let detail = get_detail(&client, &server.base, id).await;
+    let sum = |key: &str| {
+        detail["heat"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|point| point[key].as_i64().unwrap())
+            .sum::<i64>()
+    };
+    assert_eq!(sum("chats"), 5);
+    assert_eq!(sum("entries"), 1);
+    assert_eq!(sum("likes"), 8);
+    assert_eq!(sum("spend_milli_yuan"), 7500);
+    test_db.drop_schema().await;
+}
+
 /// `category` 按栏目过滤：danmaku → chat，gift → gift，entry → activity。
 #[tokio::test]
 #[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
