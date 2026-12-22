@@ -1,0 +1,337 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useVirtualizer } from "@tanstack/react-virtual"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { UserRoundSearch } from "lucide-react"
+import { ArchiveMessage } from "@/components/danmaku"
+import { ChromeButton } from "@/components/glass"
+import { useAdminSession } from "@/lib/api"
+import { defaultClient } from "@/lib/api/client"
+import type { SessionDetail, Source, Sources } from "@/lib/api/schemas"
+import { formatTime, formatDuration } from "@/lib/format"
+import type { TimelineSectionProps } from "./TimelineSection"
+import type { TimeRange } from "./SessionHeat"
+import { readingBlocks, type Song } from "./readingBlocks"
+import { VersionCompare } from "./VersionCompare"
+
+interface Props extends TimelineSectionProps {
+  session: SessionDetail
+  range?: TimeRange
+  interval: number | false
+  revision: number
+  seek: (ms: number) => void
+  onSongSource: (songs?: Song[]) => void
+}
+
+interface Choice {
+  contributor?: string
+  model?: string
+  version?: string
+}
+
+function read<T>(key: string, fallback: T): T {
+  try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback }
+  catch { return fallback }
+}
+
+function save(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* private browser */ }
+}
+
+function matches(r: Source, pref: Choice) {
+  return (!pref.contributor || r.contributor_id === pref.contributor)
+    && (!pref.model || r.model === pref.model)
+    && (!pref.version || r.model_version === pref.version)
+}
+
+const label = (r: Source) => [
+  r.own ? "我的上传" : "上传者 " + r.contributor_id.slice(0, 6),
+  r.model, r.model_version, r.revision ? "修订 " + r.revision : "旧版", r.pinned ? "已置顶" : "",
+].filter(Boolean).join(" · ")
+
+function songName(s: Song) {
+  const type = { live_cover: "翻唱", original_playback: "原唱播放", sing_along: "跟唱",
+    live_original: "主播原创", instrumental: "伴奏" }[s.performance_type ?? ""]
+  return [s.title_guess || "演唱片段", type, s.needs_review ? "待确认" : ""].filter(Boolean).join(" · ")
+}
+
+export function ReadingTimeline(props: Props) {
+  const identity = useAdminSession()
+  const viewer = identity.data?.authenticated ? identity.data.account.id : "guest"
+  const id = props.session.session_id
+  const versions = useQuery({
+    queryKey: ["admin", "sources", viewer, id],
+    queryFn: ({ signal }) => defaultClient.fetchSources(id, signal),
+    enabled: viewer !== "guest",
+    refetchInterval: props.interval || 60_000,
+    gcTime: 0, retry: false,
+  })
+  const sources = !versions.error && versions.data?.viewer === viewer ? versions.data : undefined
+  return <>
+    {versions.error && <p role="status" className="text-caption text-label-secondary">
+      版本读取失败，已回退到公开内容。<button onClick={() => void versions.refetch()}>重试</button>
+    </p>}
+    <Reader key={viewer + id} {...props} viewer={viewer} sources={sources} />
+  </>
+}
+
+function Reader({ viewer, sources, session, events, interval, range, revision, atMs, onAuthor,
+  hasPreviousPage, hasNextPage, isFetchingNextPage, isFetchingPreviousPage, isPending, isError,
+  fetchPreviousPage, fetchNextPage, refetch, seek, category, onSongSource }: Props & { viewer: string; sources?: Sources }) {
+  const id = session.session_id
+  const storage = "liveloom.reader.v1." + viewer
+  const globalKey = storage + ".default"
+  const channelKey = storage + "." + session.streamer_uid
+  const [pref, setPref] = useState<Choice>(() => read(channelKey, read(globalKey, {})))
+  const [scope, setScope] = useState("channel")
+  const [mode, setMode] = useState("both")
+  const [selected, setSelected] = useState<string>()
+  const [aiRun, setAiRun] = useState<string>()
+  const [aiModel, setAiModel] = useState(() => read(channelKey + ".ai", ""))
+  const [songRun, setSongRun] = useState<string>()
+  const [locked, setLocked] = useState<string>()
+  const [display, setDisplay] = useState(() => read(storage, { captions: true, ai: false, dense: false }))
+  const [folded, setFolded] = useState(new Set<number>())
+  const [compare, setCompare] = useState<number>()
+  const [message, setMessage] = useState("")
+  const client = useQueryClient()
+  const runs = sources?.runs.filter(r => r.kind === "subtitle") ?? []
+  const preferred = runs.find(r => matches(r, pref))
+  const current = runs.find(r => r.run_id === (selected ?? locked)) ?? preferred ?? runs[0]
+  const selectedId = current?.run_id
+  const lockedChoiceMissing = Boolean(selected && !runs.some(r => r.run_id === selected))
+  useEffect(() => {
+    if (interval && selectedId) setLocked(selectedId)
+  }, [interval, selectedId])
+  const analyses = sources?.runs.filter(r => r.kind === "analysis"
+    && (r.input_run_id ? r.input_run_id === selectedId : r.contributor_id === current?.contributor_id)) ?? []
+  const analysis = analyses.find(r => r.run_id === aiRun) ?? analyses.find(r => r.model === aiModel) ?? analyses[0]
+  const songSources = sources?.runs.filter(r => r.kind === "song") ?? []
+  const songs = useMemo(() => sources?.runs.find(r => r.run_id === songRun)?.intervals ?? session.songs ?? [],
+    [songRun, sources, session.songs])
+  useEffect(() => {
+    onSongSource(songRun ? songs : undefined)
+    return () => onSongSource(undefined)
+  }, [songs, songRun, onSongSource])
+  const hasCaptions = Boolean(session.subtitle_batches)
+  const captions = hasCaptions && display.captions
+  const hasAI = Boolean(session.analysis_reports) && (!sources || analyses.length > 0)
+  const ai = captions && hasAI && display.ai
+  const container = useRef<HTMLDivElement>(null)
+  const anchor = useRef<number | undefined>(atMs)
+  const previousKey = useRef("")
+  const first = hasPreviousPage ? (events[0]?.timestamp ?? 0) * 1000 : Math.min(session.live_start_ms, (events[0]?.timestamp ?? Infinity) * 1000)
+  const last = hasNextPage ? (events.at(-1)?.timestamp ?? 0) * 1000 + 1000 : Number.MAX_SAFE_INTEGER
+  const from = Math.max(range?.fromMs ?? 0, first)
+  const to = Math.min(range?.toMs ?? Number.MAX_SAFE_INTEGER, last)
+  const window = { from_ms: from, to_ms: to }
+  const subs = useQuery({
+    queryKey: ["admin", "reader", viewer, id, "subtitles", selectedId, window],
+    queryFn: ({ signal }) => defaultClient.fetchSubtitles(id, signal, { ...window, run_id: selectedId }),
+    enabled: captions && !isPending && to > from,
+    refetchInterval: interval, gcTime: 0, retry: false,
+  })
+  const summaries = useQuery({
+    queryKey: ["admin", "reader", viewer, id, "analyses", selectedId, analysis?.run_id, window],
+    queryFn: ({ signal }) => defaultClient.fetchAnalyses(id, signal, {
+      ...window, run_id: analysis?.run_id, subtitle_run_id: selectedId,
+    }),
+    enabled: ai && !isPending && to > from,
+    refetchInterval: interval, gcTime: 0, retry: false,
+  })
+  const hiddenCounts = useMemo(() => {
+    const counts = new Map<number, number>()
+    for (const song of songs) {
+      if (!folded.has(song.start_ms)) continue
+      counts.set(song.start_ms, events.filter(e => e.timestamp * 1000 >= song.start_ms && e.timestamp * 1000 < song.end_ms).length)
+    }
+    return counts
+  }, [songs, folded, events])
+  const rows = useMemo(() => readingBlocks(from, to, events, captions ? subs.data?.segments ?? [] : [],
+    ai ? summaries.data?.reports ?? [] : [], songs, folded),
+    [from, to, events, captions, subs.data, ai, summaries.data, songs, folded])
+  const list = useVirtualizer({
+    count: rows.length, getScrollElement: () => container.current, estimateSize: () => 68,
+    getItemKey: i => rows[i].time, overscan: 6,
+    initialRect: { height: 540, width: 900 },
+  })
+  function toggle(s: Song) {
+    anchor.current = s.start_ms
+    const next = new Set(folded)
+    if (next.has(s.start_ms)) next.delete(s.start_ms)
+    else next.add(s.start_ms)
+    setFolded(next)
+  }
+  const navigation = [category, revision, atMs].join("/")
+  const loaded = !isPending && !(captions && subs.isLoading) && !(ai && summaries.isLoading)
+  useLayoutEffect(() => {
+    if (!loaded || !rows.length) return
+    if (previousKey.current !== navigation) {
+      previousKey.current = navigation
+      anchor.current = atMs ?? from
+      const song = songs.find(s => atMs !== undefined && atMs >= s.start_ms && atMs < s.end_ms)
+      if (song && folded.has(song.start_ms)) {
+        const next = new Set(folded)
+        next.delete(song.start_ms)
+        setFolded(next)
+        return
+      }
+    }
+    const t = anchor.current ?? from
+    let index = rows.length - 1
+    while (index > 0 && rows[index].time > t) index--
+    list.scrollToIndex(Math.max(index, 0), { align: "start" })
+  }, [rows, navigation, loaded, list, from, atMs, folded, songs])
+
+  function choose(source?: Source) {
+    setSelected(source?.run_id)
+    setLocked(undefined)
+    setAiRun(undefined)
+    const choice = source ? {
+      contributor: mode === "model" ? undefined : source.contributor_id,
+      model: mode === "contributor" ? undefined : source.model,
+      version: mode === "contributor" ? undefined : source.model_version ?? undefined,
+    } : {}
+    setPref(choice)
+    if (scope !== "once") save(channelKey, scope === "global" ? null : choice)
+    if (scope === "global") save(globalKey, choice)
+  }
+  function flip(key: keyof typeof display) {
+    const next = { ...display, [key]: !display[key] }
+    setDisplay(next)
+    save(storage, next)
+  }
+  async function moderate(action: string) {
+    const reason = globalThis.prompt(action === "withdraw" ? "撤回本场这个字幕版本并隐藏关联总结。请输入原因" : "请输入本次复核的依据")
+    if (!reason?.trim() || !selectedId) return
+    try {
+      await defaultClient.sourceAction(id, selectedId, action, reason.trim())
+      client.removeQueries({ queryKey: ["admin", "reader", viewer, id] })
+      await client.invalidateQueries({ queryKey: ["admin", "sources", viewer, id] })
+      await client.invalidateQueries({ queryKey: ["sessions", id] })
+      setSelected(undefined)
+      setMessage("版本已更新")
+    } catch { setMessage("操作失败，请检查版本状态和权限。") }
+  }
+  const style = "rounded-lg border border-separator bg-fill px-2 py-1 text-footnote text-label"
+  const grid = "grid min-w-0 gap-x-3 gap-y-1 " + (ai
+    ? "md:grid-cols-[minmax(0,42fr)_minmax(0,34fr)_minmax(0,24fr)]"
+    : captions ? "md:grid-cols-[minmax(0,55fr)_minmax(0,45fr)]" : "grid-cols-1")
+  return (
+    <section className="min-w-0" aria-label="直播内容时间线">
+      <div className="flex flex-wrap items-center gap-2">
+        {hasCaptions && <ChromeButton size="sm" variant={captions ? "filled" : "plain"} onClick={() => flip("captions")} aria-pressed={captions}>字幕</ChromeButton>}
+        {captions && hasAI && <ChromeButton size="sm" variant={ai ? "filled" : "plain"} onClick={() => flip("ai")} aria-pressed={ai}>AI 总结</ChromeButton>}
+        {runs.length > 0 && <select aria-label="字幕版本" className={style + " max-w-full"} value={current && preferred && (selected || pref.model || pref.contributor) ? current.run_id : ""}
+          onChange={e => choose(runs.find(r => r.run_id === e.target.value))}>
+          <option value="">自动推荐</option>
+          {runs.map(r => <option key={r.run_id} value={r.run_id}>{label(r)}</option>)}
+        </select>}
+        {ai && analyses.length > 0 && <select className={style} aria-label="总结模型" value={analysis?.run_id ?? ""} onChange={e => {
+          setAiRun(e.target.value)
+          const model = analyses.find(r => r.run_id === e.target.value)?.model ?? ""
+          setAiModel(model)
+          save(channelKey + ".ai", model)
+        }}>
+          {analyses.map(r => <option key={r.run_id} value={r.run_id}>{label(r)}</option>)}
+        </select>}
+        {runs.length > 1 && <ChromeButton size="sm" onClick={() => setCompare(compare === undefined ? Math.max(anchor.current ?? from, current?.start_ms ?? from) : undefined)}>对比版本</ChromeButton>}
+        {songSources.length > 1 && <select aria-label="演唱来源" className={style + " max-w-full"} value={songRun ?? ""}
+          onChange={e => { setSongRun(e.target.value); setFolded(new Set()) }}>
+          <option value="">演唱 · 多来源合并</option>
+          {songSources.map(r => <option key={r.run_id} value={r.run_id}>{label(r)}</option>)}
+        </select>}
+        {songs.length > 0 && <ChromeButton size="sm" onClick={() => setFolded(folded.size === songs.length ? new Set() : new Set(songs.map(s => s.start_ms)))}>
+          {folded.size === songs.length ? "展开演唱" : "收起演唱"}
+        </ChromeButton>}
+        {songs.some(s => s.performance_type === "live_cover") && <ChromeButton size="sm" onClick={() =>
+          setFolded(new Set(songs.filter(s => s.performance_type === "live_cover").map(s => s.start_ms)))}>仅收起翻唱</ChromeButton>}
+        <ChromeButton size="sm" aria-pressed={display.dense} onClick={() => flip("dense")}>{display.dense ? "标准行距" : "紧凑行距"}</ChromeButton>
+      </div>
+      {current && <details className="my-2 text-caption text-label-secondary">
+        <summary className="cursor-pointer">{preferred && !lockedChoiceMissing ? "" : "偏好版本缺席，临时采用 "}{label(current)}
+          {current.coverage_ms != null && " · 有效窗口 " + formatDuration(current.coverage_ms)}
+          {current.gaps != null && " · 间隔 " + current.gaps + " 处"}
+        </summary>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <select aria-label="记忆范围" value={scope} className={style} onChange={e => setScope(e.target.value)}>
+            <option value="channel">对此 UP 主记住</option><option value="once">仅本次</option><option value="global">全局默认</option>
+          </select>
+          <select aria-label="记忆内容" value={mode} className={style} onChange={e => setMode(e.target.value)}>
+            <option value="both">上传者和模型</option><option value="contributor">仅上传者</option><option value="model">仅模型</option>
+          </select>
+          <ChromeButton size="sm" onClick={() => choose(current)}>记住当前版本</ChromeButton>
+          <ChromeButton size="sm" onClick={() => choose()}>恢复自动推荐</ChromeButton>
+          {sources?.moderator && <ChromeButton size="sm" onClick={() => void moderate(current.pinned ? "unpin" : "pin")}>{current.pinned ? "取消置顶" : "复核置顶"}</ChromeButton>}
+          {(sources?.moderator || current.own) && <ChromeButton size="sm" onClick={() => void moderate("withdraw")}>撤回本版</ChromeButton>}
+          <span>Recorder {current.recorder_version ?? "版本未知"}</span>
+          {sources?.ratings?.length ? <ol className="w-full">
+            {[...sources.ratings].sort((a,b) => b.preferences / b.decisive - a.preferences / a.decisive).map(rating => {
+              const source = runs.find(r => r.run_id === rating.run_id)
+              return source ? <li key={rating.run_id}>{label(source)} · 偏好票 {rating.preferences} / {rating.decisive}
+                · {rating.windows} 个片段 · {rating.reviewers} 人</li> : null
+            })}
+          </ol> : runs.length > 1 && <span>盲评样本不足，满 20 段及 5 名评审后显示偏好排行</span>}
+        </div>
+      </details>}
+      {compare !== undefined && current && runs.length > 1 && <VersionCompare sessionId={id} viewer={viewer} at={compare}
+        sources={runs} current={current} onChoose={r => {choose(r); setCompare(undefined)}} />}
+      {message && <p role="status">{message}</p>}
+      {isError && <ChromeButton size="sm" onClick={refetch}>重试弹幕</ChromeButton>}
+      {captions && subs.error && <ChromeButton size="sm" onClick={() => void subs.refetch()}>重试字幕</ChromeButton>}
+      {ai && summaries.error && <ChromeButton size="sm" onClick={() => void summaries.refetch()}>重试总结</ChromeButton>}
+      <div className={grid + " mt-2 border-b border-separator py-2 text-footnote font-semibold text-label-secondary"}>
+        <span>弹幕</span>{captions && <span className="hidden md:block">字幕</span>}{ai && <span className="hidden md:block">AI 总结</span>}
+      </div>
+      {hasPreviousPage && <ChromeButton size="sm" disabled={isFetchingPreviousPage} onClick={fetchPreviousPage}>更早的记录</ChromeButton>}
+      <div ref={container} role="feed" aria-label="同步时间线" className="relative h-[clamp(20rem,55svh,44rem)] overflow-y-auto"
+        onScroll={e => {
+          const top = e.currentTarget.scrollTop
+          const item = list.getVirtualItems().find(v => v.end > top + 1)
+          if (item && loaded) anchor.current = rows[item.index]?.time
+          if (top + e.currentTarget.clientHeight > list.getTotalSize() - 300 && hasNextPage && !isFetchingNextPage) fetchNextPage()
+        }}>
+        <div className="relative" style={{ height: list.getTotalSize() }}>
+          {list.getVirtualItems().map(item => {
+            const r = rows[item.index]
+            const song = r.song
+            const closed = song && folded.has(song.start_ms)
+            return <article key={item.key} ref={list.measureElement} data-index={item.index}
+              style={{ transform: "translateY(" + item.start + "px)" }}
+              className={"absolute inset-x-0 top-0 border-b border-separator/50 " + (song ? "bg-tint/5" : "")}>
+              {song && r.header && <div className="flex items-center gap-2 bg-tint/10 px-2 py-2 text-footnote">
+                <button className="min-w-0 flex-1 cursor-pointer text-left font-medium text-tint" onClick={() => seek(song.start_ms)}>
+                  ♫ {songName(song)} · {formatTime(song.start_ms, true)} – {formatTime(song.end_ms, true)}
+                  {closed && " · 已载入 " + hiddenCounts.get(song.start_ms) + " 条弹幕"}
+                  {song.source_count ? " · " + song.source_count + " 个来源" : ""}
+                </button>
+                <button className="shrink-0 cursor-pointer text-tint" aria-expanded={!closed} onClick={() => toggle(song)}>{closed ? "展开" : "收起"}</button>
+              </div>}
+              {!closed && <div className={grid + (display.dense ? " py-1 text-footnote" : " py-2 text-subhead")}>
+                <div className="min-w-0">
+                  <time className="text-caption tabular-nums text-label-secondary">{formatTime(r.time, true)}</time>
+                  {r.events.map(e => <div key={e.id} className="group flex min-w-0 items-start gap-1">
+                    <ArchiveMessage event={e} className="min-w-0 flex-1" />
+                    <button className="shrink-0 p-1 text-label-secondary hover:text-tint" aria-label={"只看 " + e.username}
+                      onClick={() => onAuthor(String(e.uid || e.username))}><UserRoundSearch className="size-3.5" /></button>
+                  </div>)}
+                </div>
+                {captions && <div className="min-w-0 wrap-anywhere md:border-l md:border-separator md:px-3">
+                  {r.captions.map((c,i) => <p key={c.segment_id ?? i}><span className="mr-2 text-caption text-tint md:hidden">字幕</span>{c.speaker && c.speaker + "　"}{c.text}</p>)}
+                </div>}
+                {ai && <div className="min-w-0 wrap-anywhere text-footnote text-label-secondary md:border-l md:border-separator md:px-3">
+                  {r.reports.map((a,i) => <div key={a.report_id ?? i}>
+                    <span className="text-caption text-tint">{a.model} · 至 {formatTime(a.window_end_ms,true)}</span>
+                    <p>{a.summary}</p>
+                    {a.highlights.map((h,j) => <button key={j} className="block text-left text-tint" onClick={() => seek(h.at_ms)}>{formatTime(h.at_ms,true)} {h.title}</button>)}
+                  </div>)}
+                </div>}
+              </div>}
+            </article>
+          })}
+        </div>
+        {!rows.length && <p className="py-6 text-center text-footnote text-label-secondary">{loaded ? "此时段没有可见记录" : "正在读取时间线…"}</p>}
+      </div>
+      {hasNextPage && <ChromeButton size="sm" disabled={isFetchingNextPage} onClick={fetchNextPage}>加载后续记录</ChromeButton>}
+    </section>
+  )
+}

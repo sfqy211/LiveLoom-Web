@@ -2570,6 +2570,40 @@ async fn subtitles_and_analysis_reports_ingest_and_query() {
         .unwrap();
     assert_eq!(duplicate["duplicate"], true);
 
+    let song = json!({
+        "song_id": Uuid::new_v4(),
+        "protocol_version": liveloom_contract::PROTOCOL_VERSION,
+        "room_id": subtitle_batch["room_id"],
+        "streamer_uid": subtitle_batch["streamer_uid"],
+        "streamer_name": subtitle_batch["streamer_name"],
+        "title": subtitle_batch["title"],
+        "live_start_ms": START,
+        "start_ms": START + 2_000,
+        "end_ms": START + 78_000,
+        "singing_ms": 64_000,
+        "needs_review": true
+    });
+    let post_song = |body: &Value| {
+        client
+            .post(format!("{}/api/v1/songs", server.base))
+            .bearer_auth(&token)
+            .json(body)
+            .send()
+    };
+    for duplicate in [false, true] {
+        let result = post_song(&song).await.unwrap().json::<Value>().await.unwrap();
+        assert_eq!(result["session_id"], id.to_string());
+        assert_eq!(result["duplicate"], duplicate);
+    }
+    let mut invalid = song.clone();
+    invalid["singing_ms"] = json!(70_000);
+    assert_eq!(post_song(&invalid).await.unwrap().status(), StatusCode::CONFLICT);
+    invalid["singing_ms"] = json!(77_000);
+    assert_eq!(post_song(&invalid).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let detail = get_detail(&client, &server.base, id).await;
+    assert_eq!(detail["songs"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["songs"][0]["needs_review"], true);
+
     // batch_id 相同但正文变化：409；夹带凭据或空分段：422。
     let mut changed = subtitle_batch.clone();
     changed["segments"][0]["text"] = json!("改过的字幕");
@@ -2705,6 +2739,7 @@ async fn subtitles_and_analysis_reports_ingest_and_query() {
         .await
         .unwrap();
     assert_eq!(withdraw.status(), StatusCode::NO_CONTENT);
+    assert_eq!(post_song(&song).await.unwrap().status(), StatusCode::GONE);
     assert_eq!(
         client
             .get(format!("{}/api/v1/sessions/{id}/subtitles", server.base))
@@ -2772,5 +2807,70 @@ async fn subtitles_and_analysis_reports_ingest_and_query() {
         StatusCode::UNAUTHORIZED
     );
 
+    db.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn recognition_versions_are_isolated() {
+    let db = TestDb::new().await;
+    let server = serve(&db.url).await;
+    let client = Client::new();
+    let root = format!("{}/api/v1",server.base);
+    let admin = admin_cookie(&client,&server.base,ADMIN).await;
+    let id = session_id("42",START,0);
+    let url = format!("{root}/sessions/{id}");
+    let mut tokens = Vec::new();
+    for name in ["private-device-alpha","private-device-beta"] {
+        tokens.push(issue_node(&client,&format!("{root}/nodes"),name).await.1);
+    }
+    let input = Uuid::new_v4();
+    for (i,token) in tokens.iter().enumerate() {
+        let mut meta = json!({"run_id":input,"model":"Tiny","model_version":"1",
+            "recorder_version":"1","pipeline_version":"2","config_digest":"test","revision":1});
+        let end = START + 30_000 * (1+i as i64);
+        let subtitle = json!({"batch_id":Uuid::new_v4(),"streamer_uid":"42","room_id":"100",
+            "streamer_name":"主播","title":"演唱测试","live_start_ms":START,
+            "window_start_ms":START,"window_end_ms":end,"recognition":meta,
+            "coverage":{"start_ms":START,"end_ms":end},
+            "segments":[{"start_ms":START,"end_ms":end,"text":format!("版本{i}"),"source":"asr"}]});
+        meta["run_id"]=json!(Uuid::new_v4());
+        meta["input_subtitle_run_id"]=json!(input);
+        let report=json!({"room_id":"100","streamer_uid":"42","live_start_ms":START,
+            "window_start_ms":START,"window_end_ms":end,"provider":"local","model":"Tiny",
+            "generated_at_ms":START+65_000,"summary":format!("摘要{i}"),"recognition":meta});
+        for (kind,payload) in [("analyses",report),("subtitles",subtitle)] {
+            client.post(format!("{root}/{kind}")).bearer_auth(token).json(&payload)
+                .send().await.unwrap().error_for_status().unwrap();
+        }
+    }
+    let guest=get_json(&client,&format!("{url}/subtitles")).await;
+    assert_eq!(guest["segments"].as_array().unwrap().len(),1);
+    assert_eq!(guest["segments"][0]["text"],"版本1");
+    let sources=get_json_with_cookie(&client,&format!("{url}/sources"),&admin).await;
+    assert!(!sources.to_string().contains("private-device"));
+    let runs=sources["runs"].as_array().unwrap();
+    assert_eq!(runs.len(),4);
+    let other=runs.iter().find(|r|r["kind"]=="subtitle"&&r["run_id"]!=guest["run_id"]).unwrap()["run_id"].as_str().unwrap();
+    let query=format!("{url}/subtitles?run_id={other}");
+    assert_eq!(client.get(&query).send().await.unwrap().status(),StatusCode::UNAUTHORIZED);
+    assert_eq!(get_json_with_cookie(&client,&query,&admin).await["segments"][0]["text"],"版本0");
+    let reports=get_json_with_cookie(&client,&format!("{url}/analyses?subtitle_run_id={other}"),&admin).await;
+    assert_eq!(reports["reports"][0]["summary"],"摘要0");
+    for choice in ["a", "b"] {
+        let vote=client.put(format!("{url}/votes")).header("cookie",&admin)
+            .json(&json!({"first":other,"second":guest["run_id"],"choice":choice,"start_ms":START/30000*30000}))
+            .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+        assert_eq!(vote["windows"],1);
+        assert_eq!(vote["reviewers"],1);
+        assert!(vote.get("preferences").is_none());
+    }
+    for action in ["pin","withdraw"] {
+        client.put(format!("{url}/sources/{other}")).header("cookie",&admin)
+            .json(&json!({"action":action,"reason":"复核"})).send().await.unwrap().error_for_status().unwrap();
+        let visible=get_json(&client,&format!("{url}/subtitles")).await;
+        assert_eq!(visible["segments"][0]["text"],if action=="pin" {"版本0"} else {"版本1"});
+    }
+    assert_eq!(client.get(query).header("cookie",&admin).send().await.unwrap().status(),StatusCode::NOT_FOUND);
     db.drop_schema().await;
 }

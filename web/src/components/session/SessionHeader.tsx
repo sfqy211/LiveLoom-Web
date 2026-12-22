@@ -1,7 +1,7 @@
 import { PageHeader, StatusBadge } from "@/components/glass"
 import type { SessionDetail } from "@/lib/api"
 import { formatDuration } from "@/lib/format"
-import type { ReactElement, ReactNode } from "react"
+import { useState, type ReactElement, type ReactNode } from "react"
 import { describeSessionTimes, formatRecordedUntil } from "./session-format"
 
 /**
@@ -24,33 +24,45 @@ function MetaItem({ children }: { children: ReactNode }) {
  * 时间一律按北京时间（归档的固定时区，和访客所在的时区无关）。
  * 每一项自己不许换行，换行只发生在项与项之间。
  */
+export function SessionCover({ session }: { session: SessionDetail }) {
+  const [failed, setFailed] = useState(false)
+  if (!session.cover_url || failed) return null
+  return <img src={session.cover_url} alt="" referrerPolicy="no-referrer" decoding="async"
+    className="aspect-video w-20 shrink-0 rounded-lg object-cover sm:w-32" onError={() => setFailed(true)} />
+}
+
 export function SessionHeader({ session }: { session: SessionDetail }): ReactElement {
   const times = describeSessionTimes(session)
 
   return (
-    <PageHeader
-      eyebrow={session.streamer_name || undefined}
-      title={session.title || "这场直播没有标题"}
-      description={
-        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5">
-          <StatusBadge ended={session.ended} className="self-center" />
-          <MetaItem>
-            <span className="tabular-nums">{times.range}（北京时间）</span>
-          </MetaItem>
-          <MetaItem>
-            <span className="tabular-nums">{formatDuration(times.durationMs)}</span>
-          </MetaItem>
-          <MetaItem>
-            <span className="tabular-nums">房间号 {session.room_id}</span>
-          </MetaItem>
-          {/* 「录到这里」不等于下播时间：进行中的场次要说明数据截至哪一刻 */}
-          {session.ended ? null : (
-            <MetaItem>
-              <span className="tabular-nums">{formatRecordedUntil(session.observed_until_ms)}</span>
-            </MetaItem>
-          )}
-        </span>
-      }
-    />
+    <div className="flex items-center gap-4">
+      <SessionCover key={session.session_id + session.cover_url} session={session} />
+      <div className="min-w-0 flex-1">
+        <PageHeader
+          eyebrow={session.streamer_name || undefined}
+          title={session.title || "这场直播没有标题"}
+          description={
+            <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5">
+              <StatusBadge ended={session.ended} className="self-center" />
+              <MetaItem>
+                <span className="tabular-nums">{times.range}（北京时间）</span>
+              </MetaItem>
+              <MetaItem>
+                <span className="tabular-nums">{formatDuration(times.durationMs)}</span>
+              </MetaItem>
+              <MetaItem>
+                <span className="tabular-nums">房间号 {session.room_id}</span>
+              </MetaItem>
+              {/* 「录到这里」不等于下播时间：进行中的场次要说明数据截至哪一刻 */}
+              {session.ended ? null : (
+                <MetaItem>
+                  <span className="tabular-nums">{formatRecordedUntil(session.observed_until_ms)}</span>
+                </MetaItem>
+              )}
+            </span>
+          }
+        />
+      </div>
+    </div>
   )
 }

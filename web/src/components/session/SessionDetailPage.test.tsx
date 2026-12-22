@@ -100,7 +100,12 @@ interface ServeOptions {
   events?: { events: object[]; next: string | null; total: number; truncated: boolean }
   samples?: Array<{ at_ms: number; online: number; high_energy: number }>
   changes?: typeof roomChanges
-  recordings?: { subtitle_batches: number; analysis_reports: number }
+  recordings?: {
+    recognition_version?: number
+    subtitle_batches?: number
+    analysis_reports?: number
+    songs?: Array<{ start_ms: number; end_ms: number; singing_ms: number; needs_review: boolean }>
+  }
 }
 
 /** 一套完整的场次数据。默认：摘要第一场、每种事件各一条、没有在线采样、没有分区变更。 */
@@ -122,6 +127,48 @@ function serveSession({
 const requestsToPath = (suffix: string) => mock.requests.filter((url) => url.pathname.endsWith(suffix))
 
 describe("场次详情页 · 正常", () => {
+  it("同步阅读时折叠整首歌，关字幕同时收起总结", async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(540)
+    const start = sessions[0].live_start_ms
+    serveSession({ recordings: {
+      recognition_version: 1, subtitle_batches: 1, analysis_reports: 1,
+      songs: [{ start_ms: start, end_ms: start + 90_000, singing_ms: 80_000, needs_review: false }],
+    } })
+    const id = sessionId(1)
+    mock.server.use(
+      http.get(API_PATH.adminMe, () => responses.ok({ authenticated: false })),
+      http.get(API_PATH.detail + "/subtitles", () => responses.ok({
+        session_id: id, batch_count: 1, segments: [
+          { start_ms: start, end_ms: start + 4000, text: "测试歌词", source: "asr" },
+          { start_ms: start + 90000, end_ms: start + 95000, text: "演唱结束", source: "asr" },
+        ],
+      })),
+      http.get(API_PATH.detail + "/analyses", () => responses.ok({ session_id: id, reports: [] })),
+    )
+    await openSession("/sessions/" + id)
+    expect(await screen.findByText("测试歌词")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "收起演唱" }))
+    expect(screen.queryByText("测试歌词")).not.toBeInTheDocument()
+    expect(screen.getByText("演唱结束")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "AI 总结" }))
+    fireEvent.click(screen.getByRole("button", { name: "字幕" }))
+    expect(screen.queryByRole("button", { name: "AI 总结" })).not.toBeInTheDocument()
+    expect(screen.getByRole("feed")).toBeInTheDocument()
+    localStorage.clear()
+  })
+
+  it("点击演唱片段可以定位到开唱时的弹幕", async () => {
+    const start = sessions[0].live_start_ms + 60_000
+    serveSession({ recordings: {
+      songs: [{ start_ms: start, end_ms: start + 90_000, singing_ms: 80_000, needs_review: true }],
+    } })
+    await openSession(`/sessions/${sessionId(1)}`)
+    fireEvent.click(await screen.findByText("演唱片段 · 1 段"))
+    fireEvent.click(screen.getByText("待确认"))
+    await waitFor(() => expect(requestsToPath("/events").some(url =>
+      url.searchParams.get("at_ms") === String(start))).toBe(true))
+  })
+
   it("按需读取字幕和 AI 报告，切换内容时保留弹幕时间线", async () => {
     serveSession({ recordings: { subtitle_batches: 1, analysis_reports: 1 } })
     const id = sessionId(1)

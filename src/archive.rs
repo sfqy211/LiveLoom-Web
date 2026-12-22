@@ -118,6 +118,13 @@ impl Archive {
             &[&batch.batch_id, &serde_json::to_value(&batch)?],
         )
         .await?;
+        let messages: Vec<_> = batch.events.iter().map(|e| e.id.as_str()).collect();
+        tx.execute(
+            "INSERT INTO ll_event_sources(batch_id,message_id)
+            SELECT $1,unnest($2::text[]) ON CONFLICT DO NOTHING",
+            &[&batch.batch_id, &messages],
+        )
+        .await?;
         tx.commit().await?;
         self.cache.changed();
         Ok((id, false))

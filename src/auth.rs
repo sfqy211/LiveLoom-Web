@@ -342,7 +342,10 @@ pub(crate) async fn logout(
         .into_response())
 }
 
-async fn current(state: &Archive, headers: &HeaderMap) -> Result<Option<Account>, ApiError> {
+pub(crate) async fn current(
+    state: &Archive,
+    headers: &HeaderMap,
+) -> Result<Option<Account>, ApiError> {
     let Some(token) = session_token(headers) else {
         return Ok(None);
     };

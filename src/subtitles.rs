@@ -291,9 +291,10 @@ pub(crate) async fn ingest(
         true,
     )
     .await?;
+    let run = crate::recognition::register(&tx, id, node_id, "subtitle", &value).await?;
     tx.execute(
-        "INSERT INTO ll_subtitle_batches (batch_id, session_id, digest, node_id, room_id, window_start_ms, window_end_ms)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        "INSERT INTO ll_subtitle_batches (batch_id, session_id, digest, node_id, room_id, window_start_ms, window_end_ms, run_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
         &[
             &batch.batch_id,
             &id,
@@ -302,6 +303,7 @@ pub(crate) async fn ingest(
             &batch.room_id,
             &batch.window_start_ms,
             &batch.window_end_ms,
+            &run,
         ],
     )
     .await?;
@@ -332,8 +334,13 @@ pub(crate) async fn ingest(
 pub(crate) async fn session_subtitles(
     State(state): State<Arc<Archive>>,
     Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Query(selection): axum::extract::Query<crate::recognition::Selection>,
 ) -> Result<Json<Value>, ApiError> {
     let session_id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found("unknown session"))?;
+    let run = selection
+        .select(&state, &headers, session_id, "subtitle")
+        .await?;
     let db = state.connect().await?;
     let visible = db
         .query_opt(
@@ -347,11 +354,15 @@ pub(crate) async fn session_subtitles(
     }
     let rows = db
         .query(
-            "SELECT start_ms, end_ms, text, language, speaker, confidence, source
+            "SELECT start_ms, end_ms, text, language, speaker, confidence, source, batch_id, seq
              FROM ll_subtitles
-             WHERE session_id=$1
+             WHERE session_id=$1 AND batch_id IN (
+                 SELECT batch_id FROM ll_subtitle_batches b JOIN ll_recognition_runs r ON b.run_id=r.id
+                 WHERE b.run_id=$2 AND NOT r.withdrawn
+             )
+             AND end_ms>coalesce($3::bigint,0) AND start_ms<coalesce($4::bigint,9223372036854775807)
              ORDER BY start_ms, end_ms, batch_id, seq",
-            &[&session_id],
+            &[&session_id,&run,&selection.from_ms,&selection.to_ms],
         )
         .await?;
     let segments: Vec<Value> = rows
@@ -365,19 +376,21 @@ pub(crate) async fn session_subtitles(
                 "speaker": row.get::<_, Option<String>>(4),
                 "confidence": row.get::<_, Option<f32>>(5),
                 "source": row.get::<_, String>(6),
+                "segment_id": format!("{}:{}",row.get::<_,Uuid>(7),row.get::<_,i32>(8)),
             })
         })
         .collect();
     let batch_count: i64 = db
         .query_one(
-            "SELECT count(*) FROM ll_subtitle_batches WHERE session_id=$1",
-            &[&session_id],
+            "SELECT count(*) FROM ll_subtitle_batches WHERE session_id=$1 AND run_id=$2",
+            &[&session_id, &run],
         )
         .await?
         .get(0);
     Ok(Json(json!({
         "session_id": session_id,
         "batch_count": batch_count,
+        "run_id":run,
         "segments": segments,
     })))
 }

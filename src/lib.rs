@@ -7,7 +7,9 @@ mod events;
 mod nodes;
 mod profiles;
 mod query;
+mod recognition;
 mod rooms;
+mod songs;
 mod submissions;
 mod subtitles;
 mod timeline;
@@ -169,6 +171,7 @@ impl Archive {
             .await?;
         tx.batch_execute(include_str!("accounts.sql")).await?;
         tx.batch_execute(include_str!("subtitles.sql")).await?;
+        tx.batch_execute(include_str!("recognition.sql")).await?;
         let namespace: String = tx
             .query_one(
                 "SELECT current_database() || ':' || current_schema() || ':' ||
@@ -287,10 +290,19 @@ async fn health(State(state): State<Arc<Archive>>) -> Result<Json<Value>, ApiErr
     Ok(Json(json!({"status":"ok"})))
 }
 
+async fn private_response(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
 pub fn router(state: Arc<Archive>) -> Router {
     let upload = Router::new()
         .route("/api/v1/batches", post(ingest))
         .route("/api/v1/subtitles", post(subtitles::ingest))
+        .route("/api/v1/songs", post(songs::ingest))
         .route("/api/v1/analyses", post(analyses::ingest))
         .route("/api/v1/node/rooms", get(rooms::for_node))
         .route("/api/v1/recorder/me", get(accounts::device_me))
@@ -338,6 +350,11 @@ pub fn router(state: Arc<Archive>) -> Router {
             get(accounts::devices).post(accounts::pair_device),
         )
         .route("/api/v1/admin/devices/{id}", delete(accounts::revoke))
+        .route("/api/v1/sessions/{id}/votes", put(recognition::vote))
+        .route(
+            "/api/v1/sessions/{id}/sources/{run}",
+            put(recognition::moderate),
+        )
         .route("/api/v1/admin/password", put(accounts::change_password))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -359,6 +376,10 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route("/api/v1/streamers/{uid}", get(query::streamer_profile))
         .route("/api/v1/sessions", get(query::list_sessions))
         .route("/api/v1/sessions/{id}", get(query::session_detail))
+        .route(
+            "/api/v1/sessions/{id}/sources",
+            get(recognition::sources).layer(middleware::map_response(private_response)),
+        )
         .route("/api/v1/sessions/{id}/events", get(query::session_events))
         .route("/api/v1/sessions/{id}/online", get(query::session_online))
         .route(
@@ -367,11 +388,11 @@ pub fn router(state: Arc<Archive>) -> Router {
         )
         .route(
             "/api/v1/sessions/{id}/subtitles",
-            get(subtitles::session_subtitles),
+            get(subtitles::session_subtitles).layer(middleware::map_response(private_response)),
         )
         .route(
             "/api/v1/sessions/{id}/analyses",
-            get(analyses::session_analyses),
+            get(analyses::session_analyses).layer(middleware::map_response(private_response)),
         );
     Router::new()
         .route("/health", get(health))
@@ -381,15 +402,7 @@ pub fn router(state: Arc<Archive>) -> Router {
         .merge(
             session_admin
                 .merge(session_entry)
-                .layer(middleware::map_response(
-                    |mut response: Response| async move {
-                        response.headers_mut().insert(
-                            CACHE_CONTROL,
-                            axum::http::HeaderValue::from_static("no-store"),
-                        );
-                        response
-                    },
-                )),
+                .layer(middleware::map_response(private_response)),
         )
         .with_state(state)
 }

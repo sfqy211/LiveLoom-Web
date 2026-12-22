@@ -54,3 +54,16 @@ CREATE TABLE IF NOT EXISTS ll_analysis_reports (
 CREATE INDEX IF NOT EXISTS ll_analysis_reports_session
     ON ll_analysis_reports (session_id, window_start_ms, generated_at_ms);
 CREATE INDEX IF NOT EXISTS ll_analysis_reports_node ON ll_analysis_reports (node_id);
+
+-- 一首歌一个定稿区间，重传仍使用相同的 song_id。
+CREATE TABLE IF NOT EXISTS ll_songs (
+    song_id uuid PRIMARY KEY,
+    session_id uuid NOT NULL REFERENCES ll_sessions ON DELETE CASCADE,
+    node_id uuid REFERENCES ll_nodes (id),
+    digest bytea NOT NULL,
+    start_ms bigint NOT NULL,
+    end_ms bigint NOT NULL,
+    singing_ms bigint NOT NULL CHECK (singing_ms > 0 AND singing_ms <= end_ms-start_ms),
+    needs_review boolean NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ll_songs_session ON ll_songs(session_id,start_ms,end_ms);

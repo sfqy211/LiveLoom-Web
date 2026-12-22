@@ -24,7 +24,7 @@ import { ReadingStats, SessionFilters } from "./SessionFilters"
 import { SessionHeat, type TimeRange } from "./SessionHeat"
 import { OnlineCard } from "./OnlineCard"
 import { RoomChangesCard } from "./RoomChangesCard"
-import { SessionHeader } from "./SessionHeader"
+import { SessionCover, SessionHeader } from "./SessionHeader"
 import { SessionNotFound } from "./SessionNotFound"
 import { SessionStats } from "./SessionStats"
 import {
@@ -37,6 +37,7 @@ import {
   type CategoryFilter,
   type SessionErrorCopy,
 } from "./session-format"
+import { ReadingTimeline } from "./ReadingTimeline"
 import { SessionTranscript } from "./SessionTranscript"
 import { TimelineSection } from "./TimelineSection"
 
@@ -138,7 +139,7 @@ function SessionOverview({ session }: { session: SessionDetail }) {
         error={roomChanges.error}
         onRetry={() => void roomChanges.refetch()}
       />
-      <SessionTranscript session={session} interval={interval} />
+      {(!session.recognition_version || !session.subtitle_batches) && <SessionTranscript session={session} interval={interval} />}
     </div>
   )
 }
@@ -159,6 +160,7 @@ function SessionReader({
 }: SessionContentProps & { embedded?: boolean }) {
   const [search, setSearch] = useState<EventSearch>({})
   const [range, setRange] = useState<TimeRange>()
+  const [sourceSongs, setSourceSongs] = useState<SessionDetail["songs"]>()
   const [position, setPosition] = useState<{ atMs?: number; revision: number; category: CategoryFilter }>({
     revision: 0, category,
   })
@@ -190,11 +192,15 @@ function SessionReader({
   const Wrapper = contained ? MaterialCard : "div"
   const tabs = <CategoryTabs session={summary ?? session} category={category} onCategoryChange={onCategoryChange} />
 
+  const linked = session.recognition_version && (session.subtitle_batches || session.songs?.length)
+  const Reader = linked ? ReadingTimeline : TimelineSection
+
   const panel = (
     <Wrapper className={`flex min-w-0 flex-col gap-3 ${embedded ? "" : "mt-3"}`}>
       {embedded && (
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
+          <SessionCover key={session.session_id + session.cover_url} session={session} />
+          <div className="min-w-0 flex-1">
             <h2 className="break-all text-title-3 font-semibold text-label">{session.title.trim() || "未填写标题的直播"}</h2>
             <p className="mt-1 text-caption tabular-nums text-label-secondary">
               {times.range} · <span className="whitespace-nowrap">{formatDuration(times.durationMs)}</span>
@@ -218,8 +224,29 @@ function SessionReader({
         </p>
       )}
       {scope && (
-        <SessionHeat key={category} session={scope} category={category} atMs={atMs} range={range}
-          onSeek={seek} onRange={changeRange} />
+        <SessionHeat key={category} session={sourceSongs ? { ...scope, songs: sourceSongs } : scope} category={category} atMs={atMs} range={range}
+          onSeek={time => { if (time !== undefined && range && (time < range.fromMs || time >= range.toMs)) setRange(undefined); seek(time) }} onRange={changeRange} />
+      )}
+      {!linked && session.songs && session.songs.length > 0 && (
+        <details className="text-subhead">
+          <summary className="cursor-pointer py-1 font-medium">演唱片段 · {session.songs.length} 段</summary>
+          <ol aria-label="演唱时间轴" className="mt-2 grid max-h-64 gap-1 overflow-y-auto sm:grid-cols-2">
+            {session.songs.map((song, index) => (
+              <li key={index}>
+                <button
+                  type="button"
+                  className="flex w-full flex-wrap items-center gap-x-2 rounded-lg px-2 py-2 text-left tabular-nums hover:bg-fill-tertiary"
+                  title="定位到开唱时的弹幕"
+                  onClick={() => { setRange(undefined); seek(song.start_ms) }}
+                >
+                  <span className="text-tint">{formatTime(song.start_ms, true)} – {formatTime(song.end_ms, true)}</span>
+                  <span className="text-caption text-label-secondary">{formatDuration(song.end_ms - song.start_ms)}</span>
+                  {song.needs_review && <span className="text-caption text-label-secondary">待确认</span>}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
       <SessionFilters
         key={JSON.stringify(search)}
@@ -239,8 +266,14 @@ function SessionReader({
           )}
         </div>
       )}
-      <TimelineSection
-        key={`${category}-${position.revision}`}
+      <Reader
+        key={linked ? sessionId : [category, position.revision].join("-")}
+        session={session}
+        interval={refetchInterval}
+        onSongSource={setSourceSongs}
+        range={range}
+        revision={position.revision}
+        seek={(time: number) => { setRange(undefined); seek(time) }}
         contained={contained}
         atMs={atMs}
         filtered={filtered}
@@ -269,7 +302,11 @@ function SessionReader({
       <TopBar leading={<BackButton />} controls={tabs} />
       <PageContainer>
         <SessionHeader session={session} />
-        <SessionOverview session={session} />
+        {linked ? (
+          <details className="mt-3"><summary className="cursor-pointer text-subhead text-label-secondary">场次概览与统计</summary>
+            <SessionOverview session={session} />
+          </details>
+        ) : <SessionOverview session={session} />}
         {panel}
       </PageContainer>
     </>

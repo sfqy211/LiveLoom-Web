@@ -10,6 +10,8 @@ import {
   invitationSchema,
   deviceListSchema,
   defaultRoomsSchema,
+  sourcesSchema,
+  type Sources,
   subtitlesSchema,
   analysesSchema,
   type DefaultRoom,
@@ -47,7 +49,7 @@ import {
   type StreamerTaxonomy,
   type StreamerSummary,
 } from "./schemas"
-import type { z } from "zod"
+import { z } from "zod"
 
 export type ApiErrorKind = "missing" | "invalid" | "http" | "network" | "parse"
 
@@ -211,8 +213,11 @@ export interface ApiClient {
   fetchSessionDetail(sessionId: string, signal?: AbortSignal, search?: EventSearch): Promise<SessionDetail>
   fetchEventPage(sessionId: string, params: EventPageParams, signal?: AbortSignal): Promise<EventPage>
   fetchOnline(sessionId: string, signal?: AbortSignal): Promise<OnlineSample[]>
-  fetchSubtitles(sessionId: string, signal?: AbortSignal): Promise<Subtitles>
-  fetchAnalyses(sessionId: string, signal?: AbortSignal): Promise<Analyses>
+  vote(sessionId: string, body: unknown): Promise<{ windows:number; reviewers:number; preferences?:number[] }>
+  fetchSources(sessionId: string, signal?: AbortSignal): Promise<Sources>
+  sourceAction(sessionId: string, runId: string, action: string, reason: string): Promise<unknown>
+  fetchSubtitles(sessionId: string, signal?: AbortSignal, query?: QueryParams): Promise<Subtitles>
+  fetchAnalyses(sessionId: string, signal?: AbortSignal, query?: QueryParams): Promise<Analyses>
   fetchRoomChanges(sessionId: string, signal?: AbortSignal): Promise<RoomChange[]>
 }
 
@@ -364,7 +369,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     schema: z.ZodType<T>,
     query?: QueryParams,
     signal?: AbortSignal,
-    init: { method?: string; body?: unknown } = {},
+    init: { method?: string; body?: unknown; cache?: RequestCache } = {},
   ): Promise<T> {
     const { status, body } = await exchange(path, init, query, signal)
     return parseBody(status, body, schema)
@@ -580,12 +585,24 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       )
     },
 
-    fetchSubtitles(sessionId, signal) {
-      return request(`${sessionPath(sessionId)}/subtitles`, subtitlesSchema, undefined, signal)
+    vote(sessionId, body) {
+      return request(sessionPath(sessionId) + "/votes", z.object({
+        windows: z.int(), reviewers: z.int(), preferences: z.array(z.int()).optional(),
+      }), undefined, undefined, { method: "PUT", body })
+    },
+    fetchSources(sessionId, signal) {
+      return request(sessionPath(sessionId) + "/sources", sourcesSchema, undefined, signal, { cache: "no-store" })
+    },
+    sourceAction(sessionId, runId, action, reason) {
+      return request(sessionPath(sessionId) + "/sources/" + runId, z.object({ ok: z.boolean() }),
+        undefined, undefined, { method: "PUT", body: { action, reason } })
+    },
+    fetchSubtitles(sessionId, signal, query) {
+      return request(`${sessionPath(sessionId)}/subtitles`, subtitlesSchema, query, signal, { cache: "no-store" })
     },
 
-    fetchAnalyses(sessionId, signal) {
-      return request(`${sessionPath(sessionId)}/analyses`, analysesSchema, undefined, signal)
+    fetchAnalyses(sessionId, signal, query) {
+      return request(`${sessionPath(sessionId)}/analyses`, analysesSchema, query, signal, { cache: "no-store" })
     },
 
     fetchRoomChanges(sessionId, signal) {

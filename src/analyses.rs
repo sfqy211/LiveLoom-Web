@@ -1,9 +1,4 @@
-//! AI 分析报告：字幕 + 弹幕联合解析产物的接收、入库与公开查询。
-//!
-//! 载荷与 Recorder 的 `AiAnalysisReport` 同形（时间一律 Unix 毫秒）。报告本身没有
-//! 批次号，按 `(session_id, generated_at_ms)` 幂等去重：同一时刻重复提交完全相同的
-//! 载荷视为重试（duplicate），内容不同则 409 冲突，避免静默覆盖。
-
+//! 同一运行内按生成时刻去重，来源和模型不同的报告各自归档。
 use crate::{
     nodes, session_lock,
     subtitles::{bounded_text, ensure_session, reject_credentials, valid_decimal_id},
@@ -177,21 +172,6 @@ pub(crate) async fn ingest(
     {
         return Err(ApiError::gone("session withdrawn"));
     }
-    if let Some(row) = tx
-        .query_opt(
-            "SELECT digest FROM ll_analysis_reports WHERE session_id=$1 AND generated_at_ms=$2",
-            &[&id, &report.generated_at_ms],
-        )
-        .await?
-    {
-        if row.get::<_, Vec<u8>>(0) != digest {
-            return Err(ApiError::conflict(
-                "analysis report conflicts with an existing report for the same generated_at_ms",
-            ));
-        }
-        tx.commit().await?;
-        return Ok(Json(json!({"session_id": id, "duplicate": true})).into_response());
-    }
     ensure_session(
         &tx,
         id,
@@ -203,12 +183,28 @@ pub(crate) async fn ingest(
         false,
     )
     .await?;
+    let run = crate::recognition::register(&tx, id, node_id, "analysis", &value).await?;
+    if let Some(row) = tx
+        .query_opt(
+            "SELECT digest FROM ll_analysis_reports WHERE run_id=$1 AND generated_at_ms=$2",
+            &[&run, &report.generated_at_ms],
+        )
+        .await?
+    {
+        if row.get::<_, Vec<u8>>(0) != digest {
+            return Err(ApiError::conflict(
+                "analysis report conflicts with an existing report for the same generated_at_ms",
+            ));
+        }
+        tx.commit().await?;
+        return Ok(Json(json!({"session_id": id, "duplicate": true})).into_response());
+    }
     tx.execute(
         "INSERT INTO ll_analysis_reports
             (id, session_id, node_id, digest, room_id, window_start_ms, window_end_ms,
              provider, model, generated_at_ms, summary, highlights, topics, keywords,
-             danmaku_context_included, chat_tokens_used)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
+             danmaku_context_included, chat_tokens_used,run_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
         &[
             &Uuid::new_v4(),
             &id,
@@ -226,6 +222,7 @@ pub(crate) async fn ingest(
             &serde_json::to_value(&report.keywords)?,
             &report.danmaku_context_included,
             &(report.chat_tokens_used as i64),
+            &run,
         ],
     )
     .await?;
@@ -237,8 +234,13 @@ pub(crate) async fn ingest(
 pub(crate) async fn session_analyses(
     State(state): State<Arc<Archive>>,
     Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Query(selection): axum::extract::Query<crate::recognition::Selection>,
 ) -> Result<Json<Value>, ApiError> {
     let session_id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found("unknown session"))?;
+    let run = selection
+        .select(&state, &headers, session_id, "analysis")
+        .await?;
     let db = state.connect().await?;
     let visible = db
         .query_opt(
@@ -254,11 +256,14 @@ pub(crate) async fn session_analyses(
         .query(
             "SELECT a.room_id, s.streamer_uid, s.live_start_ms, a.window_start_ms, a.window_end_ms,
                     a.provider, a.model, a.generated_at_ms, a.summary, a.highlights, a.topics,
-                    a.keywords, a.danmaku_context_included, a.chat_tokens_used
+                    a.keywords, a.danmaku_context_included, a.chat_tokens_used,a.id
              FROM ll_analysis_reports a JOIN ll_sessions s USING (session_id)
-             WHERE a.session_id=$1
+             JOIN ll_recognition_runs r ON r.id=a.run_id
+             WHERE a.session_id=$1 AND a.run_id=$2 AND NOT r.withdrawn
+               AND s.withdrawn_at_ms IS NULL AND NOT s.merge_empty
+               AND a.window_end_ms>coalesce($3::bigint,0) AND a.window_start_ms<coalesce($4::bigint,9223372036854775807)
              ORDER BY a.window_start_ms, a.generated_at_ms, a.id",
-            &[&session_id],
+            &[&session_id,&run,&selection.from_ms,&selection.to_ms],
         )
         .await?;
     let reports: Vec<Value> = rows
@@ -278,6 +283,7 @@ pub(crate) async fn session_analyses(
                 "topics": row.get::<_, Value>(10),
                 "keywords": row.get::<_, Value>(11),
                 "danmaku_context_included": row.get::<_, bool>(12),
+                "report_id":row.get::<_,Uuid>(14),
                 "chat_tokens_used": row.get::<_, i64>(13),
             })
         })
@@ -285,5 +291,6 @@ pub(crate) async fn session_analyses(
     Ok(Json(json!({
         "session_id": session_id,
         "reports": reports,
+        "run_id":run,
     })))
 }

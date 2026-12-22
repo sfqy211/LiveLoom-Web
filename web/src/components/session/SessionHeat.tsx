@@ -29,7 +29,7 @@ function buildTrack(session: SessionDetail, category: CategoryFilter) {
   const heat = session.heat ?? []
   const first = Math.min(session.live_start_ms, heat[0]?.first_ms ?? session.live_start_ms)
   const start = Math.floor(first / MINUTE) * MINUTE
-  const end = Math.max(session.live_end_ms ?? session.observed_until_ms, heat.at(-1)?.first_ms ?? start)
+  const end = Math.max(session.live_end_ms ?? session.observed_until_ms, heat.at(-1)?.first_ms ?? start, ...(session.songs ?? []).map(s => s.end_ms))
   const minutes = Math.max(1, Math.floor((end - start) / MINUTE) + 1)
   const step = Math.ceil(minutes / MAX_BARS) * MINUTE
   const bars = Array.from({ length: Math.ceil(minutes * MINUTE / step) }, (): Bar => ({ count: 0 }))
@@ -48,7 +48,7 @@ export function SessionHeat({ session, category, atMs, range, onSeek, onRange }:
   const [hover, setHover] = useState<number>()
   const drag = useRef<{ index: number; x: number } | null>(null)
   const [dragStart, setDragStart] = useState<number>()
-  if (!peak) return null
+  if (!peak && !session.songs?.length) return null
 
   const label = { all: "事件", chat: "弹幕", gift: "礼物", activity: "动态" }[metric]
   const selected = atMs === undefined ? -1 : Math.floor((atMs - start) / step)
@@ -174,6 +174,20 @@ export function SessionHeat({ session, category, atMs, range, onSeek, onRange }:
           </span>
         ))}
       </div>
+      {session.songs && session.songs.length > 0 && (
+        <div className="relative mt-1 h-3 rounded bg-fill" aria-label="演唱区间">
+          {session.songs.map((song, i) => {
+            const left = Math.max(0, (song.start_ms - start) / (step * bars.length))
+            const width = Math.min(1 - left, (song.end_ms - song.start_ms) / (step * bars.length))
+            const name = song.title_guess || "演唱片段"
+            return <button key={i} type="button" onClick={() => onSeek(song.start_ms)}
+              className="absolute inset-y-0 cursor-pointer rounded-sm bg-tint/60 hover:bg-tint focus-visible:outline-tint"
+              style={{ left: String(left * 100) + "%", width: String(width * 100) + "%", minWidth: 2 }}
+              title={[name, formatTime(song.start_ms, true), formatTime(song.end_ms, true)].join(" · ")}
+              aria-label={name + " " + formatTime(song.start_ms, true)} />
+          })}
+        </div>
+      )}
       <div className="mt-1 flex justify-between" aria-hidden="true">
         {Array.from({ length: ticks }, (_, i) => <span key={i}>{format(Math.round(i * bars.length / (ticks - 1)))}</span>)}
       </div>

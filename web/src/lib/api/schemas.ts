@@ -366,6 +366,16 @@ export const sessionDetailSchema = sessionSummarySchema.extend({
   })).optional(),
   subtitle_batches: z.int().optional(),
   analysis_reports: z.int().optional(),
+  recognition_version: z.int().optional(),
+  songs: z.array(z.object({
+    title_guess: z.string().nullish(),
+    performance_type: z.string().optional(),
+    source_count: z.int().optional(),
+    start_ms: z.int(),
+    end_ms: z.int(),
+    singing_ms: z.int(),
+    needs_review: z.boolean(),
+  })).optional(),
 })
 
 export type SessionDetail = z.output<typeof sessionDetailSchema>
@@ -395,10 +405,32 @@ export const onlineSamplesResponseSchema = z.object({
   samples: z.array(onlineSampleSchema),
 })
 
+export const sourcesSchema = z.object({
+  can_choose: z.boolean(),
+  viewer: uuidSchema.optional(),
+  moderator: z.boolean().optional(),
+  recommended: uuidSchema.nullish(),
+  ratings: z.array(z.object({
+    run_id: uuidSchema, windows: z.int(), reviewers: z.int(), preferences: z.int(), decisive: z.int(),
+  })).optional(),
+  runs: z.array(z.object({
+    run_id: uuidSchema, contributor_id: uuidSchema, kind: z.enum(["subtitle", "analysis", "song"]),
+    model: z.string(), model_version: z.string().nullish(), recorder_version: z.string().nullish(),
+    revision: z.int(), start_ms: z.int(), end_ms: z.int(), count: z.int(),
+    input_run_id: uuidSchema.nullish(), pinned: z.boolean(), own: z.boolean(),
+    intervals: sessionDetailSchema.shape.songs.nullish(),
+    coverage_ms: z.int().nullish(), gaps: z.int().nullish(),
+  })),
+})
+export type Sources = z.output<typeof sourcesSchema>
+export type Source = Sources["runs"][number]
+
 export const subtitlesSchema = z.object({
+  run_id: uuidSchema.nullish(),
   session_id: uuidSchema,
   batch_count: z.int(),
   segments: z.array(z.object({
+    segment_id: z.string().optional(),
     start_ms: z.int(),
     end_ms: z.int(),
     text: z.string(),
@@ -412,6 +444,7 @@ export const subtitlesSchema = z.object({
 export const analysesSchema = z.object({
   session_id: uuidSchema,
   reports: z.array(z.object({
+    report_id: uuidSchema.optional(),
     window_start_ms: z.int(),
     window_end_ms: z.int(),
     generated_at_ms: z.int(),

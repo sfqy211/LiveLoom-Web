@@ -256,6 +256,8 @@ pub struct SessionDetailResponse {
     pub heat: Vec<HeatPoint>,
     pub subtitle_batches: i64,
     pub analysis_reports: i64,
+    pub songs: Value,
+    pub recognition_version: u8,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -1284,19 +1286,17 @@ pub async fn session_detail(
         .ok_or_else(|| ApiError::not_found("unknown session"))?;
     let (event_counts, heat) = fetch_event_heat(&db, session_id, &search).await?;
     summary.event_count = event_counts.chat + event_counts.gift + event_counts.activity;
-    let counts = db
-        .query_one(
-            "SELECT (SELECT count(*) FROM ll_subtitle_batches WHERE session_id=$1),
-                    (SELECT count(*) FROM ll_analysis_reports WHERE session_id=$1)",
-            &[&session_id],
-        )
-        .await?;
+    let versions=crate::recognition::list(&*db,session_id).await?;
+    let count=|kind:&str|versions.iter().filter(|r|r.kind==kind).map(|r|r.count).sum();
+    let songs=crate::songs::consensus(&*db,session_id,None).await?;
     Ok(Json(SessionDetailResponse {
         summary,
         event_counts,
         heat,
-        subtitle_batches: counts.get(0),
-        analysis_reports: counts.get(1),
+        subtitle_batches: count("subtitle"),
+        analysis_reports: count("analysis"),
+        songs: Value::Array(songs),
+        recognition_version: 1,
     }))
 }
 
