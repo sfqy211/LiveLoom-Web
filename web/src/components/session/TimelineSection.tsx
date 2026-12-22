@@ -10,7 +10,13 @@ const LOADING_ROWS = 12
 
 export interface TimelineSectionProps {
   contained?: boolean
-  highlightFirst?: boolean
+  atMs?: number
+  filtered: boolean
+  onAuthor: (author: string) => void
+  hasPreviousPage: boolean
+  isFetchingPreviousPage: boolean
+  isFetchPreviousPageError: boolean
+  fetchPreviousPage: () => void
   category: CategoryFilter
   events: DanmakuMessage[]
   /** 当前栏目在服务端的总数。 */
@@ -32,7 +38,13 @@ export interface TimelineSectionProps {
  */
 export function TimelineSection({
   contained,
-  highlightFirst,
+  atMs,
+  filtered,
+  onAuthor,
+  hasPreviousPage,
+  isFetchingPreviousPage,
+  isFetchPreviousPageError,
+  fetchPreviousPage,
   category,
   events,
   total,
@@ -69,6 +81,11 @@ export function TimelineSection({
   }
 
   if (events.length === 0) {
+    if (filtered) {
+      return (
+        <StateView state="empty" title="没有匹配的记录" description="可以更换分类、调整时间范围或清除搜索条件。" />
+      )
+    }
     return (
       <StateView
         state="empty"
@@ -91,7 +108,8 @@ export function TimelineSection({
 
   // 重试期间错误状态还在（查询状态要等这次请求结束才变），这时该显示「加载中」而不是继续报错。
   const loadMoreError =
-    isError && error && !isFetchingNextPage ? { message: error.message, onRetry: fetchNextPage } : null
+    isError && error && !isFetchPreviousPageError && !isFetchingNextPage
+      ? { message: error.message, onRetry: fetchNextPage } : null
 
   const Section = contained ? "section" : MaterialCard
   return (
@@ -102,9 +120,15 @@ export function TimelineSection({
         </h2>
         <p className="text-caption tabular-nums text-label-tertiary">{describeTimelineCount(events.length, total)}</p>
       </div>
+      {isFetchPreviousPageError && (
+        <ChromeButton onClick={fetchPreviousPage}>重新加载更早的记录</ChromeButton>
+      )}
       <EventTimeline
         contained={contained}
-        highlightFirst={highlightFirst}
+        atMs={atMs}
+        onAuthor={onAuthor}
+        onStartReached={hasPreviousPage && !isFetchingPreviousPage && !isFetchPreviousPageError && !isFetchingNextPage
+          ? fetchPreviousPage : undefined}
         className={contained ? "relative h-[clamp(20rem,55svh,42rem)] overflow-y-auto pr-1" : undefined}
         events={events}
         onEndReached={fetchNextPage}

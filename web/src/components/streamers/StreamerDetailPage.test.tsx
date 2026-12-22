@@ -254,7 +254,9 @@ describe("StreamerDetailPage · normal", () => {
     const track = await screen.findByRole("slider", { name: "按弹幕热度定位记录" })
     fireEvent.keyDown(track, { key: "End" })
     await waitFor(() => {
-      expect(requestsTo(mock.requests, "/events").at(-1)?.searchParams.get("from_ms")).toBe(String(target))
+      const params = requestsTo(mock.requests, "/events").at(-1)?.searchParams
+      expect(params?.get("at_ms")).toBe(String(target))
+      expect(params?.has("from_ms")).toBe(false)
     })
     await user.click(screen.getByRole("button", { name: /上一场歌回/ }))
     await screen.findByRole("heading", { name: second.title })
@@ -264,6 +266,7 @@ describe("StreamerDetailPage · normal", () => {
       const requests = requestsTo(mock.requests, `/${second.session_id}/events`)
       expect(requests.at(-1)?.searchParams.get("category")).toBe("chat")
       expect(requests.at(-1)?.searchParams.has("from_ms")).toBe(false)
+      expect(requests.at(-1)?.searchParams.has("at_ms")).toBe(false)
     })
   })
 

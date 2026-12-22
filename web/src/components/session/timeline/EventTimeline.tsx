@@ -2,7 +2,7 @@ import { ArchiveMessage, type OpenUrlHandler } from "@/components/danmaku"
 import type { DanmakuMessage } from "@danmaku-kit/ui/types"
 import { useVirtualizer, useWindowVirtualizer, type VirtualItem } from "@tanstack/react-virtual"
 import { formatTime } from "@/lib/format"
-import { LoaderCircle } from "lucide-react"
+import { LoaderCircle, UserRoundSearch } from "lucide-react"
 import {
   useEffect,
   useEffectEvent,
@@ -29,7 +29,9 @@ const SENTINEL_MARGIN_PX = 800
 
 export interface EventTimelineProps {
   contained?: boolean
-  highlightFirst?: boolean
+  atMs?: number
+  onStartReached?: () => void
+  onAuthor?: (author: string) => void
   events: DanmakuMessage[]
   /** 哨兵进入视口时请求下一页。 */
   onEndReached?: () => void
@@ -109,7 +111,9 @@ function initialViewport(): { width: number; height: number } {
  */
 export function EventTimeline({
   contained = false,
-  highlightFirst = false,
+  atMs,
+  onStartReached,
+  onAuthor,
   events,
   onEndReached,
   isFetchingNextPage = false,
@@ -132,6 +136,11 @@ export function EventTimeline({
   const lastRequestedRef = useRef<DanmakuMessage[] | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  const target = useMemo(() => {
+    if (atMs === undefined || !rows.length) return -1
+    const index = rows.findIndex((row) => row.kind === "event" && row.event.timestamp * 1000 >= atMs)
+    return index < 0 ? rows.length - 1 : index
+  }, [atMs, rows])
   const options = {
     count: rows.length,
     estimateSize: (index: number) => (rows[index]?.kind === "day" ? ESTIMATED_DAY_ROW_PX : ESTIMATED_EVENT_ROW_PX),
@@ -143,9 +152,35 @@ export function EventTimeline({
   const panelRows = useVirtualizer<HTMLDivElement, HTMLElement>({
     ...options,
     enabled: contained,
+    initialOffset: Math.max(0, target) * ESTIMATED_EVENT_ROW_PX,
+    anchorTo: atMs === undefined ? "start" : "end",
     getScrollElement: () => scrollRef.current,
   })
   const rowVirtualizer = contained ? panelRows : windowRows
+
+  // 定位时只滚动一次；向上补页后按稳定的行键保持当前阅读位置。
+  const aligned = useRef(false)
+  const lastTop = useRef(0)
+  const firstKey = useRef(rows[1]?.key)
+  useLayoutEffect(() => {
+    if (!contained || target < 0) return
+    const previous = firstKey.current
+    firstKey.current = rows[1]?.key
+    if (aligned.current) {
+      // 拉到最顶端时，虚拟器锚定的是日期标题。同一天的上文插入后标题仍在第 0 行，
+      // 此时改用原来的第一条消息作为锚点，避免一次触顶就跳过刚加载的整页。
+      if (previous !== firstKey.current && scrollRef.current && scrollRef.current.scrollTop < ESTIMATED_DAY_ROW_PX) {
+        const index = rows.findIndex((row) => row.key === previous)
+        if (index > 1) panelRows.scrollToIndex(index, { align: "start" })
+      }
+      return
+    }
+    const frame = requestAnimationFrame(() => {
+      aligned.current = true
+      panelRows.scrollToIndex(target, { align: "start" })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [contained, target, panelRows, rows])
 
   // 列表到文档顶部的距离。虚拟器靠它把窗口滚动位置换算成行号，而上方内容一变高它就变了，
   // 所以每次提交后都同步一次，并用 ResizeObserver 盯住整条祖先链（父级以上变高也会推动列表）。
@@ -211,6 +246,7 @@ export function EventTimeline({
       )
     }
     const marker = systemMarkerLabel(row.event.type)
+    const author = row.event.uid ? String(row.event.uid) : row.event.username
     return (
       <div
         key={item.key}
@@ -220,18 +256,29 @@ export function EventTimeline({
         aria-posinset={ordinals[item.index]}
         // 还有下一页没加载时总数未知，按 ARIA 的约定写 -1。
         aria-setsize={hasNextPage ? -1 : eventTotal}
-        className={highlightFirst && ordinals[item.index] === 1 ? "flow-root rounded-lg bg-tint/15" : "flow-root"}
+        className={target === item.index ? "flow-root rounded-lg bg-tint/15" : "flow-root"}
       >
         {marker ? (
           <SystemMarker event={row.event} label={marker} detail={systemMarkerDetail(row.event)} />
         ) : (
-          <div className={contained ? "flex items-start gap-2" : undefined}>
+          <div className={contained ? "group/message flex items-start gap-2" : undefined}>
             {contained && (
               <time className="shrink-0 pt-1.5 text-caption tabular-nums text-label-secondary">
                 {formatTime(row.event.timestamp * 1000, true)}
               </time>
             )}
             <ArchiveMessage event={row.event} onOpenUrl={onOpenUrl} className="min-w-0 flex-1" />
+            {contained && onAuthor && author && (
+              <button
+                type="button"
+                className="shrink-0 cursor-pointer rounded-md p-1.5 text-label-secondary hover:bg-fill hover:text-tint [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100"
+                aria-label={`只看 ${row.event.username || row.event.uid} 的记录`}
+                title="只看该用户"
+                onClick={() => onAuthor(author)}
+              >
+                <UserRoundSearch className="size-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -239,16 +286,28 @@ export function EventTimeline({
   }
 
   const groups = groupRows(rowVirtualizer.getVirtualItems(), rows)
+  const height = rowVirtualizer.getTotalSize()
+  // 场尾不足一屏时，在列表内部预留刚好能把定位行滚到顶部的空间。
+  const targetStart = contained && target >= 0 ? panelRows.measurementsCache[target]?.start : undefined
+  const endHeight = targetStart !== undefined && !hasNextPage ? `calc(100% - ${height - targetStart}px)` : undefined
 
   return (
-    <div ref={scrollRef} className={className}>
+    <div
+      ref={scrollRef}
+      className={className}
+      onScroll={(event) => {
+        const top = event.currentTarget.scrollTop
+        if (aligned.current && top < lastTop.current && top < SENTINEL_MARGIN_PX) onStartReached?.()
+        lastTop.current = top
+      }}
+    >
       <div
         ref={listRef}
         role="feed"
         aria-label={ariaLabel}
         aria-busy={isFetchingNextPage ? true : undefined}
         className="relative"
-        style={{ height: rowVirtualizer.getTotalSize() }}
+        style={{ height }}
       >
         {groups.map((group) => (
           <div
@@ -267,7 +326,7 @@ export function EventTimeline({
       <p role="status" className="sr-only">
         {isFetchingNextPage ? "正在加载更多记录" : ""}
       </p>
-      <div className="px-2 py-3 text-footnote">
+      <div className="px-2 py-3 text-footnote" style={{ minHeight: endHeight }}>
         {loadMoreError ? (
           <InlineError
             message={<>后面的记录没能加载（{loadMoreError.message}）。</>}

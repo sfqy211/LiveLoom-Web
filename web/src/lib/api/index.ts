@@ -48,6 +48,9 @@ export {
   streamersSearchSchema,
 } from "./search"
 export type {
+  EventSearch,
+} from "./client"
+export type {
   StreamerDetailSearch,
   StreamersSearch,
 } from "./search"

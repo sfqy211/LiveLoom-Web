@@ -5,6 +5,7 @@ import {
   useSessionOnline,
   useSessionRoomChanges,
   type SessionDetail,
+  type EventSearch,
 } from "@/lib/api"
 import { useEffect, useState, type ReactElement, type ReactNode } from "react"
 import {
@@ -19,7 +20,8 @@ import {
 import { Link } from "@tanstack/react-router"
 import { ArrowUpRight, RotateCcw } from "lucide-react"
 import { formatCount, formatDuration, formatTime } from "@/lib/format"
-import { SessionHeat } from "./SessionHeat"
+import { ReadingStats, SessionFilters } from "./SessionFilters"
+import { SessionHeat, type TimeRange } from "./SessionHeat"
 import { OnlineCard } from "./OnlineCard"
 import { RoomChangesCard } from "./RoomChangesCard"
 import { SessionHeader } from "./SessionHeader"
@@ -141,22 +143,54 @@ function SessionOverview({ session }: { session: SessionDetail }) {
   )
 }
 
+// 时间选区与分钟桶对齐，统计和分类数量始终覆盖完整结果。
+function selectionSummary(session: SessionDetail, range?: TimeRange): SessionDetail {
+  if (!session.heat) return session
+  const heat = range
+    ? session.heat.filter((point) => point.first_ms >= range.fromMs && point.first_ms < range.toMs)
+    : session.heat
+  const counts = { chat: 0, gift: 0, activity: 0 }
+  for (const point of heat) counts[point.category] += point.count
+  return { ...session, heat, event_counts: counts, event_count: counts.chat + counts.gift + counts.activity }
+}
+
 function SessionReader({
   session, sessionId, category, onCategoryChange, embedded = false,
 }: SessionContentProps & { embedded?: boolean }) {
-  const [position, setPosition] = useState<{ fromMs?: number; revision: number }>({ revision: 0 })
-  const { fromMs } = position
+  const [search, setSearch] = useState<EventSearch>({})
+  const [range, setRange] = useState<TimeRange>()
+  const [position, setPosition] = useState<{ atMs?: number; revision: number; category: CategoryFilter }>({
+    revision: 0, category,
+  })
+  const atMs = position.category === category ? position.atMs : undefined
+  const searching = Boolean(search.author || search.keyword)
+  const filtered = searching || Boolean(range)
+  const refetchInterval = session.ended ? false : LIVE_POLL_MS
+  const results = useSessionDetail(sessionId, { search, enabled: searching, refetchInterval })
+  const scope = searching ? results.data : session
+  const summary = filtered && scope ? selectionSummary(scope, range) : scope
   const events = useSessionEvents(sessionId, {
     category: toSearchCategory(category),
-    fromMs,
-    refetchInterval: session.ended ? false : LIVE_POLL_MS,
+    ...search,
+    ...range,
+    atMs,
+    refetchInterval,
   })
   const contained = embedded || Boolean(session.heat?.length)
-  const seek = (time?: number) => setPosition((prev) => ({ fromMs: time, revision: prev.revision + 1 }))
+  const seek = (time?: number) => setPosition((prev) => ({ atMs: time, category, revision: prev.revision + 1 }))
+  const changeSearch = (next: EventSearch) => {
+    setSearch(next)
+    seek()
+  }
+  const changeRange = (next?: TimeRange) => {
+    setRange(next)
+    seek()
+  }
   const times = describeSessionTimes(session)
   const Wrapper = contained ? MaterialCard : "div"
+  const tabs = <CategoryTabs session={summary ?? session} category={category} onCategoryChange={onCategoryChange} />
 
-  return (
+  const panel = (
     <Wrapper className={`flex min-w-0 flex-col gap-3 ${embedded ? "" : "mt-3"}`}>
       {embedded && (
         <div className="flex items-start justify-between gap-2">
@@ -165,7 +199,6 @@ function SessionReader({
             <p className="mt-1 text-caption tabular-nums text-label-secondary">
               {times.range} · <span className="whitespace-nowrap">{formatDuration(times.durationMs)}</span>
               {session.watched != null && ` · 观看 ${formatCount(session.watched)}`}
-              {session.likes != null && ` · 点赞 ${formatCount(session.likes)}`}
             </p>
           </div>
           <Link
@@ -178,22 +211,29 @@ function SessionReader({
           </Link>
         </div>
       )}
-      <SessionHeat key={category} session={session} category={category} fromMs={fromMs} onSeek={seek} />
-      {(embedded || fromMs !== undefined) && (
+      {summary && <ReadingStats session={summary} filtered={filtered} />}
+      {searching && results.isError && (
+        <p role="alert" className="text-footnote text-danger">热度和统计加载失败
+          <ChromeButton size="sm" onClick={() => void results.refetch()}>重新加载统计</ChromeButton>
+        </p>
+      )}
+      {scope && (
+        <SessionHeat key={category} session={scope} category={category} atMs={atMs} range={range}
+          onSeek={seek} onRange={changeRange} />
+      )}
+      <SessionFilters
+        key={JSON.stringify(search)}
+        search={search}
+        range={range}
+        onSearch={changeSearch}
+        onClearTime={() => changeRange()}
+      />
+      {(embedded || atMs !== undefined) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {embedded && (
-            <CategoryTabs
-              session={session}
-              category={category}
-              onCategoryChange={(next) => {
-                seek()
-                onCategoryChange(next)
-              }}
-            />
-          )}
-          {fromMs !== undefined && (
+          {embedded && tabs}
+          {atMs !== undefined && (
             <div className="flex items-center gap-2 text-caption tabular-nums text-label-secondary">
-              <span role="status">从 {formatTime(fromMs, true)} 起</span>
+              <span role="status">定位至 {formatTime(atMs, true)}</span>
               <ChromeButton size="sm" icon={<RotateCcw />} onClick={() => seek()}>从头查看</ChromeButton>
             </div>
           )}
@@ -202,7 +242,13 @@ function SessionReader({
       <TimelineSection
         key={`${category}-${position.revision}`}
         contained={contained}
-        highlightFirst={fromMs !== undefined}
+        atMs={atMs}
+        filtered={filtered}
+        onAuthor={(author) => changeSearch({ author })}
+        hasPreviousPage={events.hasPreviousPage}
+        isFetchingPreviousPage={events.isFetchingPreviousPage}
+        isFetchPreviousPageError={events.isFetchPreviousPageError}
+        fetchPreviousPage={events.fetchPreviousPage}
         category={category}
         events={events.events}
         total={events.total}
@@ -216,6 +262,17 @@ function SessionReader({
         onViewAll={() => onCategoryChange("all")}
       />
     </Wrapper>
+  )
+  if (embedded) return panel
+  return (
+    <>
+      <TopBar leading={<BackButton />} controls={tabs} />
+      <PageContainer>
+        <SessionHeader session={session} />
+        <SessionOverview session={session} />
+        {panel}
+      </PageContainer>
+    </>
   )
 }
 
@@ -282,17 +339,7 @@ export function SessionDetailPage({ sessionId, category, onCategoryChange }: Ses
     if (title) document.title = title
   }, [title])
 
-  const topBar = (
-    <TopBar
-      leading={<BackButton />}
-      // 分类控件带着各栏目的数量，所以要等场次的计数回来才出现
-      controls={
-        data ? (
-          <CategoryTabs session={data} category={category} onCategoryChange={onCategoryChange} />
-        ) : undefined
-      }
-    />
-  )
+  const topBar = <TopBar leading={<BackButton />} />
 
   if (session.isPending) return <LoadingPage topBar={topBar} />
 
@@ -308,19 +355,12 @@ export function SessionDetailPage({ sessionId, category, onCategoryChange }: Ses
   if (!data) return <SessionNotFound />
 
   return (
-    <>
-      {topBar}
-      <PageContainer>
-        <SessionHeader session={data} />
-        <SessionOverview key={sessionId} session={data} />
-        <SessionReader
-          key={`${sessionId}-${category}`}
-          sessionId={sessionId}
-          session={data}
-          category={category}
-          onCategoryChange={onCategoryChange}
-        />
-      </PageContainer>
-    </>
+    <SessionReader
+      key={sessionId}
+      sessionId={sessionId}
+      session={data}
+      category={category}
+      onCategoryChange={onCategoryChange}
+    />
   )
 }

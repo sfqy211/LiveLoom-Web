@@ -37,6 +37,8 @@ import {
   setStreamerProfile,
   withdrawSession,
   type AdminSessionListParams,
+  type EventPageParams,
+  type EventSearch,
   type LoginInput,
   type SessionPage,
   type StreamerListParams,
@@ -48,7 +50,6 @@ import type {
   Subtitles,
   OverviewRange,
   AdminSessionListResponse,
-  Category,
   EventPage,
   OnlineSample,
   Overview,
@@ -102,15 +103,15 @@ export const sessionKeys = {
       params.offset ?? 0,
     ] as const,
   detail: (sessionId: string) => ["sessions", sessionId] as const,
-  events: (sessionId: string, category: Category | undefined, fromMs?: number) =>
-    ["sessions", sessionId, "events", category ?? "all", fromMs] as const,
+  events: (sessionId: string, params: EventPageParams) =>
+    ["sessions", sessionId, "events", params] as const,
   online: (sessionId: string) => ["sessions", sessionId, "online"] as const,
   subtitles: (sessionId: string) => ["sessions", sessionId, "subtitles"] as const,
   analyses: (sessionId: string) => ["sessions", sessionId, "analyses"] as const,
   roomChanges: (sessionId: string) => ["sessions", sessionId, "room-changes"] as const,
 }
 
-type Cursor = string | null
+type Cursor = { before: string } | { after: string } | null
 
 /**
  * 404 / 422 是永久性错误，重试只会让错误提示晚到。其余错误沿用应用默认的「重试一次」。
@@ -259,11 +260,12 @@ export function useStreamerList(
 
 export function useSessionDetail(
   sessionId: string,
-  options: { refetchInterval?: number | false } = {},
+  options: { refetchInterval?: number | false; search?: EventSearch; enabled?: boolean } = {},
 ): UseQueryResult<SessionDetail, ApiError> {
   return useQuery<SessionDetail, ApiError>({
-    queryKey: sessionKeys.detail(sessionId),
-    queryFn: ({ signal }) => fetchSessionDetail(sessionId, signal),
+    queryKey: options.search ? [...sessionKeys.detail(sessionId), "heat", options.search] : sessionKeys.detail(sessionId),
+    queryFn: ({ signal }) => fetchSessionDetail(sessionId, signal, options.search),
+    enabled: options.enabled,
     refetchInterval: options.refetchInterval,
     retry,
   })
@@ -280,14 +282,18 @@ export interface SessionEventsResult {
   isFetchingNextPage: boolean
   hasNextPage: boolean
   fetchNextPage: () => void
+  fetchPreviousPage: () => void
+  hasPreviousPage: boolean
+  isFetchingPreviousPage: boolean
+  isFetchPreviousPageError: boolean
   refetch: () => void
 }
 
 export function useSessionEvents(
   sessionId: string,
-  options: { category?: Category; fromMs?: number; refetchInterval?: number | false } = {},
+  options: Omit<EventPageParams, "after" | "before" | "limit"> & { refetchInterval?: number | false } = {},
 ): SessionEventsResult {
-  const { category, fromMs } = options
+  const { refetchInterval, atMs, ...filters } = options
   const query = useInfiniteQuery<
     EventPage,
     ApiError,
@@ -296,13 +302,14 @@ export function useSessionEvents(
     Cursor
   >({
     // 栏目不同就是另一份数据，必须进缓存键
-    queryKey: sessionKeys.events(sessionId, category, fromMs),
+    queryKey: sessionKeys.events(sessionId, { ...filters, atMs }),
     queryFn: ({ pageParam, signal }) =>
-      fetchEventPage(sessionId, { category, fromMs, after: pageParam, limit: EVENTS_PAGE_LIMIT }, signal),
+      fetchEventPage(sessionId, { ...filters, ...(pageParam ?? { atMs }), limit: EVENTS_PAGE_LIMIT }, signal),
     initialPageParam: null,
     // 后端只在「本页取满」时才给 next，所以总数刚好是页大小整数倍时会多请求出一页空的，摊平后没有影响
-    getNextPageParam: (lastPage) => lastPage.next ?? undefined,
-    refetchInterval: options.refetchInterval,
+    getNextPageParam: (page) => page.next ? { after: page.next } : undefined,
+    getPreviousPageParam: (page) => page.previous ? { before: page.previous } : undefined,
+    refetchInterval,
     retry,
   })
 
@@ -316,7 +323,11 @@ export function useSessionEvents(
     error: query.error,
     isFetchingNextPage: query.isFetchingNextPage,
     hasNextPage: query.hasNextPage,
-    fetchNextPage: () => void query.fetchNextPage(),
+    fetchNextPage: () => void query.fetchNextPage({ cancelRefetch: false }),
+    fetchPreviousPage: () => void query.fetchPreviousPage({ cancelRefetch: false }),
+    hasPreviousPage: query.hasPreviousPage,
+    isFetchingPreviousPage: query.isFetchingPreviousPage,
+    isFetchPreviousPageError: query.isFetchPreviousPageError,
     refetch: () => void query.refetch(),
   }
 }

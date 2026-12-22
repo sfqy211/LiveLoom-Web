@@ -102,6 +102,37 @@ describe("useSessionEvents", () => {
     expect(result.current.hasNextPage).toBe(true)
   })
 
+  it("从定位点向前、向后翻页时保留搜索和时间范围，定位时间只用于首屏", async () => {
+    const series = wireDanmakuSeries(4)
+    const before = cursorOf(series[1])
+    const after = cursorOf(series[2])
+    mock.reset(http.get(API_PATH.events, ({ request }) => {
+      const params = new URL(request.url).searchParams
+      if (params.has("before")) return responses.ok(eventPageResponse(series.slice(0, 1), before, 4))
+      if (params.has("after")) return responses.ok(eventPageResponse(series.slice(3), null, 4))
+      return responses.ok({ ...eventPageResponse(series.slice(1, 3), after, 4), previous: before })
+    }))
+    const options = { atMs: 2000, fromMs: 1000, toMs: 5000, author: "42", keyword: "100%" }
+    const { result } = renderHook(() => useSessionEvents(sessionId(1), options), { wrapper: createWrapper() })
+    await waitFor(() => expect(result.current.hasPreviousPage).toBe(true))
+    act(() => result.current.fetchPreviousPage())
+    await waitFor(() => expect(result.current.events).toHaveLength(3))
+    act(() => result.current.fetchNextPage())
+    await waitFor(() => expect(result.current.events).toHaveLength(4))
+    expect(result.current.events.map((event) => event.id)).toEqual(series.map((event) => event.id))
+    const queries = requestsTo(mock.requests, "/events").map((url) => url.searchParams)
+    expect(queries[0].get("at_ms")).toBe("2000")
+    expect(queries[1].get("before")).toBe(before)
+    expect(queries[2].get("after")).toBe(after)
+    for (const query of queries.slice(1)) {
+      expect(query.has("at_ms")).toBe(false)
+      expect(query.get("from_ms")).toBe("1000")
+      expect(query.get("to_ms")).toBe("5000")
+      expect(query.get("keyword")).toBe("100%")
+      expect(query.get("author")).toBe("42")
+    }
+  })
+
   it("carries the cursor to the next page, percent-encoded", async () => {
     const series = wireDanmakuSeries(450)
     mock.reset(pagedEvents(paginate(series, 200)))

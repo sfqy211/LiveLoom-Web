@@ -359,6 +359,10 @@ export const sessionDetailSchema = sessionSummarySchema.extend({
     category: categorySchema,
     first_ms: z.int(),
     count: z.int(),
+    chats: z.int().optional(),
+    entries: z.int().optional(),
+    likes: z.int().optional(),
+    spend_milli_yuan: z.int().optional(),
   })).optional(),
   subtitle_batches: z.int().optional(),
   analysis_reports: z.int().optional(),
@@ -369,6 +373,7 @@ export type SessionDetail = z.output<typeof sessionDetailSchema>
 /** GET /api/v1/sessions/{id}/events 的一页。truncated 只反映「总数是否超过 2000」，和分页无关，不进入数据层。 */
 export const eventPageSchema = z.object({
   events: z.array(danmakuMessageSchema),
+  previous: z.string().nullish(),
   /** 下一页游标 `<event_ts_ms>:<message_id>`；null 表示到底。 */
   next: z.nullable(z.string()),
   /** 当前栏目的事件总数，不受分页影响。 */

@@ -139,9 +139,17 @@ export interface StreamerProfileParams {
   days?: number
 }
 
-export interface EventPageParams {
+export interface EventSearch {
+  author?: string
+  keyword?: string
+}
+
+export interface EventPageParams extends EventSearch {
   category?: Category
   fromMs?: number
+  toMs?: number
+  atMs?: number
+  before?: string
   /** 上一页返回的 next 游标。 */
   after?: string | null
   limit?: number
@@ -200,7 +208,7 @@ export interface ApiClient {
   ): Promise<AdminSessionListResponse>
   withdrawSession(sessionId: string): Promise<void>
   restoreSession(sessionId: string): Promise<void>
-  fetchSessionDetail(sessionId: string, signal?: AbortSignal): Promise<SessionDetail>
+  fetchSessionDetail(sessionId: string, signal?: AbortSignal, search?: EventSearch): Promise<SessionDetail>
   fetchEventPage(sessionId: string, params: EventPageParams, signal?: AbortSignal): Promise<EventPage>
   fetchOnline(sessionId: string, signal?: AbortSignal): Promise<OnlineSample[]>
   fetchSubtitles(sessionId: string, signal?: AbortSignal): Promise<Subtitles>
@@ -543,8 +551,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       )
     },
 
-    fetchSessionDetail(sessionId, signal) {
-      return request(sessionPath(sessionId), sessionDetailSchema, undefined, signal)
+    fetchSessionDetail(sessionId, signal, search) {
+      return request(sessionPath(sessionId), sessionDetailSchema, { ...search }, signal)
     },
 
     fetchEventPage(sessionId, params, signal) {
@@ -555,6 +563,11 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
           category: params.category,
           after: params.after ?? undefined,
           from_ms: params.fromMs,
+          to_ms: params.toMs,
+          at_ms: params.atMs,
+          author: params.author,
+          keyword: params.keyword,
+          before: params.before,
           limit: clampLimit(params.limit, EVENTS_PAGE_LIMIT, 2000),
         },
         signal,

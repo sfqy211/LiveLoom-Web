@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react"
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
 import { formatTime } from "@/lib/format"
 import type { SessionDetail } from "@/lib/api"
 import type { CategoryFilter } from "./session-format"
@@ -6,11 +6,18 @@ import type { CategoryFilter } from "./session-format"
 const MINUTE = 60_000
 const MAX_BARS = 144
 
+export interface TimeRange {
+  fromMs: number
+  toMs: number
+}
+
 interface Props {
   session: SessionDetail
   category: CategoryFilter
-  fromMs?: number
-  onSeek: (time?: number) => void
+  atMs?: number
+  range?: TimeRange
+  onSeek: (time: number) => void
+  onRange: (range: TimeRange) => void
 }
 
 interface Bar {
@@ -35,14 +42,25 @@ function buildTrack(session: SessionDetail, category: CategoryFilter) {
   return { start, step, bars, peak: Math.max(...bars.map((bar) => bar.count)) }
 }
 
-export function SessionHeat({ session, category, fromMs, onSeek }: Props) {
+export function SessionHeat({ session, category, atMs, range, onSeek, onRange }: Props) {
   const metric = category === "all" && session.event_counts.chat > 0 ? "chat" : category
   const { bars, start, step, peak } = useMemo(() => buildTrack(session, metric), [session, metric])
   const [hover, setHover] = useState<number>()
+  const drag = useRef<{ index: number; x: number } | null>(null)
+  const [dragStart, setDragStart] = useState<number>()
   if (!peak) return null
 
   const label = { all: "事件", chat: "弹幕", gift: "礼物", activity: "动态" }[metric]
-  const selected = bars.findIndex((bar) => bar.firstMs === fromMs && fromMs !== undefined)
+  const selected = atMs === undefined ? -1 : Math.floor((atMs - start) / step)
+  const timeAt = (index: number) => start + index * step
+  const interval = (a: number, b: number) => ({
+    fromMs: timeAt(Math.min(a, b)),
+    toMs: timeAt(Math.max(a, b) + 1),
+  })
+  const brush = dragStart !== undefined && hover !== undefined ? interval(dragStart, hover) : undefined
+  const visibleRange = brush ?? range
+  const inside = (index: number) => !visibleRange ||
+    (timeAt(index) < visibleRange.toMs && timeAt(index + 1) > visibleRange.fromMs)
   const current = hover ?? selected
   const format = (index: number) => formatTime(start + index * step, false)
   const describe = (index: number) => `${format(index)}–${format(index + 1)} · ${bars[index].count.toLocaleString("zh-CN")} 条`
@@ -53,21 +71,33 @@ export function SessionHeat({ session, category, fromMs, onSeek }: Props) {
   }
 
   function seek(index: number, direction = 1) {
+    if (!inside(index)) return
     // 空白时段优先向后找记录，尾部空白回落到最后一条有记录的柱。
     let target = index
-    while (bars[target] && !bars[target].count) target += direction
-    if (!bars[target]) {
+    while (bars[target] && inside(target) && !bars[target].count) target += direction
+    if (!bars[target] || !inside(target)) {
       target = index
-      while (bars[target] && !bars[target].count) target -= direction
+      while (bars[target] && inside(target) && !bars[target].count) target -= direction
     }
-    if (bars[target]) onSeek(bars[target].firstMs)
+    const time = bars[target]?.firstMs
+    if (time !== undefined && inside(target)) onSeek(time)
   }
 
   function navigate(event: KeyboardEvent) {
-    const index = selected
+    const index = selected < 0 && range ? Math.floor((range.fromMs - start) / step) : selected
+    if (event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault()
+      const base = Math.max(0, index)
+      const left = range ? Math.floor((range.fromMs - start) / step) : base
+      const right = range ? Math.ceil((range.toMs - start) / step) - 1 : base
+      onRange(event.key === "ArrowLeft"
+        ? interval(Math.max(0, left - 1), right)
+        : interval(left, Math.min(bars.length - 1, right + 1)))
+      return
+    }
     switch (event.key) {
-      case "Home": seek(0); break
-      case "End": seek(bars.length - 1, -1); break
+      case "Home": seek(bars.findIndex((_, i) => inside(i))); break
+      case "End": seek(range ? Math.ceil((range.toMs - start) / step) - 1 : bars.length - 1, -1); break
       case "ArrowRight":
       case "ArrowUp": seek(index + 1); break
       case "ArrowLeft":
@@ -84,7 +114,12 @@ export function SessionHeat({ session, category, fromMs, onSeek }: Props) {
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <h3 className="text-footnote font-semibold text-label">{label}热度</h3>
         <span>每 {step / MINUTE} 分钟</span>
-        <span className="ml-auto">{bars[current] ? describe(current) : `峰值 ${peak.toLocaleString("zh-CN")} 条`}</span>
+        <span>点击定位 · 拖动筛选</span>
+        <span className="ml-auto">
+          {brush
+            ? `${formatTime(brush.fromMs, false)}–${formatTime(brush.toMs, false)} · ${bars.reduce((sum, bar, i) => inside(i) ? sum + bar.count : sum, 0)} 条`
+            : bars[current] ? describe(current) : `峰值 ${peak.toLocaleString("zh-CN")} 条`}
+        </span>
       </div>
       <div
         role="slider"
@@ -93,21 +128,43 @@ export function SessionHeat({ session, category, fromMs, onSeek }: Props) {
         aria-valuemin={0}
         aria-valuemax={bars.length - 1}
         aria-valuenow={Math.max(0, selected)}
-        aria-valuetext={selected < 0 ? "从头查看" : describe(selected)}
-        className="grid h-20 cursor-crosshair touch-pan-y auto-cols-fr grid-flow-col items-end border-b border-separator focus-visible:outline-tint"
-        onPointerMove={(event) => setHover(indexAt(event))}
-        onPointerLeave={() => setHover(undefined)}
-        onClick={(event) => {
-          seek(indexAt(event))
+        aria-valuetext={!bars[selected] ? "从头查看" : describe(selected)}
+        className="grid h-20 select-none cursor-crosshair touch-pan-y auto-cols-fr grid-flow-col items-end border-b border-separator focus-visible:outline-tint"
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          drag.current = { index: indexAt(event), x: event.clientX }
+        }}
+        onPointerMove={(event) => {
+          const index = indexAt(event)
+          setHover(index)
+          if (drag.current && Math.abs(event.clientX - drag.current.x) >= 4) {
+            setDragStart(drag.current.index)
+          }
+        }}
+        onPointerUp={(event) => {
+          const origin = drag.current
+          if (!origin || !event.isPrimary) return
+          const index = indexAt(event)
+          if (Math.abs(event.clientX - origin.x) >= 4) onRange(interval(origin.index, index))
+          else seek(index)
+          drag.current = null
+          setDragStart(undefined)
           setHover(undefined)
         }}
+        onLostPointerCapture={() => {
+          drag.current = null
+          setDragStart(undefined)
+          setHover(undefined)
+        }}
+        onPointerLeave={() => setHover(undefined)}
         onKeyDown={navigate}
       >
         {bars.map((bar, index) => (
           <span
             key={index}
             aria-hidden="true"
-            className="relative flex h-full min-w-0 items-end justify-center"
+            className={`relative flex h-full min-w-0 items-end justify-center ${visibleRange ? inside(index) ? "bg-tint/15" : "opacity-30" : ""}`}
           >
             {current === index && <span className="absolute inset-y-0 left-1/2 border-l border-dashed border-label-secondary" />}
             <span
