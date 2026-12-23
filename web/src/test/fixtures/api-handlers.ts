@@ -4,7 +4,7 @@
  * 匹配路径用通配前缀打头（比如 `*.api/v1/sessions` 去掉中间那个点）：vitest 的 jsdom 环境里
  * 页面源是 http://localhost:3000，数据层发的是同源相对路径，通配前缀对任何源都成立。
  */
-import { HttpResponse, type JsonBodyType } from "msw"
+import { http, HttpResponse, type JsonBodyType } from "msw"
 import { setupServer, type SetupServer } from "msw/node"
 import type { AnyHandler } from "msw"
 
@@ -34,7 +34,8 @@ export interface ApiMock {
 }
 
 export function createApiMock(...handlers: Array<AnyHandler>): ApiMock {
-  const server = setupServer(...handlers)
+  const announcements = http.get("*/api/v1/announcements", () => HttpResponse.json([]))
+  const server = setupServer(...handlers, announcements)
   const requests: URL[] = []
   server.events.on("request:start", ({ request }) => {
     requests.push(new URL(request.url))
@@ -48,7 +49,8 @@ export function createApiMock(...handlers: Array<AnyHandler>): ApiMock {
     },
     reset(...next) {
       requests.length = 0
-      server.resetHandlers(...next)
+      if (next.length) server.resetHandlers(...next, announcements)
+      else server.resetHandlers()
     },
     close() {
       server.close()

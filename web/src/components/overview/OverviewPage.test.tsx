@@ -20,15 +20,20 @@ const mock = createApiMock()
 const ping = http.get("*/api/v1/ping", () => new HttpResponse(null, { status: 204 }))
 
 beforeAll(() => mock.listen())
-afterEach(() => mock.reset())
+afterEach(() => {
+  mock.reset()
+  localStorage.removeItem("liveloom:read-announcements")
+})
 afterAll(() => mock.close())
 
 /** 用实际路由验证首页内容和共享顶栏。 */
 async function renderOverview(
   handler = http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
+  notices = http.get("*/api/v1/announcements", () => responses.ok([])),
 ) {
   mock.reset(
     ping,
+    notices,
     handler,
     http.get(API_PATH.streamers, () => responses.ok({ streamers: [] })),
   )
@@ -41,7 +46,7 @@ async function renderOverview(
     stringifySearch,
   })
   await router.load()
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
@@ -119,6 +124,62 @@ describe("OverviewPage · 结构", () => {
     expect(
       await screen.findByRole("heading", { level: 2, name: "采集热度" }),
     ).toBeInTheDocument()
+  })
+
+  it("未读公告显示提醒，打开后记住已读，新公告重新提醒", async () => {
+    const user = userEvent.setup()
+    const old = { id: "73ec76bb-87de-4839-9d89-1bcdf0f13b16", revision: 1, published_at_ms: 1796097600000, title: "公告一", body: "正文一" }
+    const next = { id: "08cfede7-5012-41ec-ad4c-bf5d57b9fa00", revision: 1, published_at_ms: 1796184000000, title: "公告二", body: "正文二" }
+    const list = [old]
+    const renderNotices = () => renderOverview(undefined, http.get("*/api/v1/announcements", () => responses.ok(list)))
+    const button = () => screen.getByRole("button", { name: "公告" })
+    const first = await renderNotices()
+    await waitFor(() => expect(button()).toHaveAccessibleDescription("有未读公告"))
+    await user.click(button())
+    expect(screen.getByRole("dialog", { name: "站点公告" })).toHaveTextContent("正文一")
+    expect(button()).not.toHaveAccessibleDescription("有未读公告")
+    await user.keyboard("{Escape}")
+    expect(button()).toHaveFocus()
+    first.unmount()
+
+    const again = await renderNotices()
+    await screen.findByText(/节点在线/)
+    expect(button()).not.toHaveAccessibleDescription("有未读公告")
+    await user.click(button())
+    expect(await screen.findByText("正文一")).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "关闭公告" }))
+    again.unmount()
+
+    list.unshift(next)
+    await renderNotices()
+    await waitFor(() => expect(button()).toHaveAccessibleDescription("有未读公告"))
+    await user.click(button())
+    expect(screen.getAllByRole("article").map(article => article.querySelector("h3")?.textContent)).toEqual(["公告二", "公告一"])
+  })
+
+  it("公告请求失败可以重试，空列表不显示红点", async () => {
+    const user = userEvent.setup()
+    let failed = true
+    await renderOverview(undefined, http.get("*/api/v1/announcements", () => failed ? responses.badGateway() : responses.ok([])))
+    const trigger = screen.getByRole("button", { name: "公告" })
+    await user.click(trigger)
+    expect(await screen.findByRole("alert")).toHaveTextContent("公告更新失败")
+    failed = false
+    await user.click(screen.getByRole("button", { name: "重试" }))
+    expect(await screen.findByText("暂无公告")).toBeVisible()
+    await user.keyboard("{Escape}")
+    expect(trigger).not.toHaveAccessibleDescription("有未读公告")
+  })
+
+  it("页脚包含品牌和关于入口，关闭后回到原位置", async () => {
+    const user = userEvent.setup()
+    await renderOverview()
+    const about = screen.getByRole("button", { name: "关于" })
+    expect(screen.getByRole("contentinfo")).toContainElement(about)
+    await user.click(about)
+    expect(screen.getByRole("dialog", { name: "关于万象台" })).toHaveTextContent("公开文字归档")
+    await user.keyboard("{Escape}")
+    expect(about).toHaveFocus()
   })
 
   it("首页与主播名录双向切换时复用导航滑块", async () => {

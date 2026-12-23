@@ -2941,3 +2941,83 @@ async fn super_chat_translation_does_not_reject_neighboring_messages() {
     assert_eq!(upload(&client, &server, &token, &changed).await.status(), StatusCode::CONFLICT);
     db.drop_schema().await;
 }
+
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn announcements_are_public_to_read_but_only_super_admins_can_manage_them() {
+    let db = TestDb::new().await;
+    let server = serve(&db.url).await;
+    let client = Client::new();
+    let owner = admin_cookie(&client, &server.base, ADMIN).await;
+    let admin = format!("{}/api/v1/admin", server.base);
+    let manage = format!("{admin}/announcements");
+    let public = format!("{}/api/v1/announcements", server.base);
+    let content = json!({"title":" 开播提醒 ", "body":"第一行\n第二行"});
+    assert_eq!(get_json(&client, &public).await, json!([]));
+    for invalid in [
+        json!({"title":" ", "body":"内容"}),
+        json!({"title":"标题", "body":"  "}),
+        json!({"title":"a".repeat(101), "body":"内容"}),
+        json!({"title":"标题", "body":"文".repeat(5001)}),
+    ] {
+        let response = client.post(&manage).header("cookie", &owner)
+            .json(&invalid).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let created = client.post(&manage).header("cookie", &owner)
+        .json(&content).send().await.unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let feed = get_json(&client, &public).await;
+    assert_eq!(feed[0]["title"], "开播提醒");
+    assert_eq!(feed[0]["body"], content["body"]);
+    assert_eq!(feed[0]["revision"], 1);
+    let id = feed[0]["id"].as_str().unwrap();
+    let url = format!("{manage}/{id}?revision=1");
+
+    for role in ["guest", "admin", "contributor"] {
+        let cookie = if role == "guest" {
+            String::new()
+        } else {
+            let credentials = json!({"username":role,"password":"test-only-password"});
+            let mut account = credentials.clone();
+            account["role"] = json!(role);
+            client.post(format!("{admin}/accounts")).header("cookie", &owner)
+                .json(&account).send().await.unwrap().error_for_status().unwrap();
+            let login = client.post(format!("{admin}/login")).json(&credentials)
+                .send().await.unwrap().error_for_status().unwrap();
+            login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned()
+        };
+        let expected = if role == "guest" { StatusCode::UNAUTHORIZED } else { StatusCode::FORBIDDEN };
+        for request in [
+            client.get(&manage), client.post(&manage).json(&content),
+            client.put(&url).json(&content), client.delete(&url),
+        ] {
+            let response = request.header("cookie", &cookie).send().await.unwrap();
+            assert_eq!(response.status(), expected, "role {role}");
+        }
+    }
+
+    let updated = json!({"title":"更正", "body":"已更新"});
+    client.put(&url).header("cookie", &owner).json(&updated)
+        .send().await.unwrap().error_for_status().unwrap();
+    for stale in [client.put(&url).json(&content), client.delete(&url)] {
+        let response = stale.header("cookie", &owner).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+    let edited = get_json_with_cookie(&client, &manage, &owner).await;
+    assert_eq!(edited[0]["id"], id);
+    assert_eq!(edited[0]["revision"], 2);
+    assert_eq!(edited[0]["body"], updated["body"]);
+    assert_eq!(edited, get_json(&client, &public).await);
+    client.delete(format!("{manage}/{id}?revision=2")).header("cookie", &owner)
+        .send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(get_json(&client, &public).await, json!([]));
+    let log = get_json_with_cookie(&client, &format!("{admin}/audit"), &owner).await;
+    let entries: Vec<_> = log["items"].as_array().unwrap().iter()
+        .filter(|item| item["target"] == id).collect();
+    assert_eq!(entries.len(), 3);
+    for action in ["publish_announcement", "edit_announcement", "delete_announcement"] {
+        assert!(entries.iter().any(|item| item["action"] == action));
+    }
+    db.drop_schema().await;
+}

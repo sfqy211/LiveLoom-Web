@@ -10,6 +10,7 @@ const LOADING_ROWS = 12
 
 export interface TimelineSectionProps {
   contained?: boolean
+  framed?: boolean
   atMs?: number
   onReadingTime?: (time: number) => void
   filtered: boolean
@@ -39,6 +40,7 @@ export interface TimelineSectionProps {
  */
 export function TimelineSection({
   contained,
+  framed = contained,
   atMs,
   onReadingTime,
   filtered,
@@ -113,7 +115,7 @@ export function TimelineSection({
     isError && error && !isFetchPreviousPageError && !isFetchingNextPage
       ? { message: error.message, onRetry: fetchNextPage } : null
 
-  const Section = contained ? "section" : MaterialCard
+  const Section = framed ? "section" : MaterialCard
   return (
     <Section aria-labelledby={headingId}>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -127,6 +129,7 @@ export function TimelineSection({
       )}
       <EventTimeline
         contained={contained}
+        showTimestamp={framed}
         atMs={atMs}
         onReadingTime={onReadingTime}
         onAuthor={onAuthor}

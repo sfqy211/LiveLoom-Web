@@ -1,6 +1,8 @@
 import { ArchiveMessage, type OpenUrlHandler } from "@/components/danmaku"
 import type { DanmakuMessage } from "@danmaku-kit/ui/types"
-import { useVirtualizer, useWindowVirtualizer, type VirtualItem } from "@tanstack/react-virtual"
+import type { VirtualItem } from "@tanstack/react-virtual"
+import { SENTINEL_MARGIN_PX, useTimelineEnd } from "./useTimelineEnd"
+import { useTimelineVirtualizer } from "./useTimelineVirtualizer"
 import { formatTime } from "@/lib/format"
 import { LoaderCircle, UserRoundSearch } from "lucide-react"
 import {
@@ -24,11 +26,10 @@ const ESTIMATED_EVENT_ROW_PX = 36
 const ESTIMATED_DAY_ROW_PX = 36
 /** 视口外多渲染的行数：够覆盖一次快速滚动，又不至于让节点太多。 */
 const OVERSCAN_ROWS = 10
-/** 哨兵提前多远（像素）开始加载下一页。 */
-const SENTINEL_MARGIN_PX = 800
 
 export interface EventTimelineProps {
   contained?: boolean
+  showTimestamp?: boolean
   atMs?: number
   onReadingTime?: (time: number) => void
   onStartReached?: () => void
@@ -112,6 +113,7 @@ function initialViewport(): { width: number; height: number } {
  */
 export function EventTimeline({
   contained = false,
+  showTimestamp = contained,
   atMs,
   onReadingTime,
   onStartReached,
@@ -130,109 +132,64 @@ export function EventTimeline({
   const eventTotal = rows.length > 0 ? ordinals[rows.length - 1] : 0
   const hasRows = rows.length > 0
   const [initialRect] = useState(initialViewport)
-  const [scrollMargin, setScrollMargin] = useState(0)
 
   const listRef = useRef<HTMLDivElement>(null)
-  const sentinelRef = useRef<HTMLDivElement>(null)
-  const inViewRef = useRef(false)
-  const lastRequestedRef = useRef<DanmakuMessage[] | null>(null)
-
   const scrollRef = useRef<HTMLDivElement>(null)
   const target = useMemo(() => {
     if (atMs === undefined || !rows.length) return -1
     const index = rows.findIndex((row) => row.kind === "event" && row.event.timestamp * 1000 >= atMs)
     return index < 0 ? rows.length - 1 : index
   }, [atMs, rows])
-  const options = {
+  const { list: rowVirtualizer, items: visibleItems, firstVisible, ready } = useTimelineVirtualizer({
     count: rows.length,
-    estimateSize: (index: number) => (rows[index]?.kind === "day" ? ESTIMATED_DAY_ROW_PX : ESTIMATED_EVENT_ROW_PX),
+    estimateSize: index => rows[index]?.kind === "day" ? ESTIMATED_DAY_ROW_PX : ESTIMATED_EVENT_ROW_PX,
     overscan: OVERSCAN_ROWS,
-    getItemKey: (index: number) => rows[index]?.key ?? index,
+    getItemKey: index => rows[index]?.key ?? index,
     initialRect,
-  }
-  const windowRows = useWindowVirtualizer<HTMLElement>({ ...options, enabled: !contained, scrollMargin })
-  const panelRows = useVirtualizer<HTMLDivElement, HTMLElement>({
-    ...options,
-    enabled: contained,
     initialOffset: Math.max(0, target) * ESTIMATED_EVENT_ROW_PX,
     anchorTo: atMs === undefined ? "start" : "end",
-    getScrollElement: () => scrollRef.current,
-  })
-  const rowVirtualizer = contained ? panelRows : windowRows
+  }, listRef, contained ? scrollRef : undefined)
 
   // 定位时只滚动一次；向上补页后按稳定的行键保持当前阅读位置。
   const aligned = useRef(false)
   const lastTop = useRef(0)
   const firstKey = useRef(rows[1]?.key)
   useLayoutEffect(() => {
-    if (!contained || target < 0) return
+    if (!ready || target < 0) return
     const previous = firstKey.current
     firstKey.current = rows[1]?.key
     if (aligned.current) {
       // 拉到最顶端时，虚拟器锚定的是日期标题。同一天的上文插入后标题仍在第 0 行，
       // 此时改用原来的第一条消息作为锚点，避免一次触顶就跳过刚加载的整页。
-      if (previous !== firstKey.current && scrollRef.current && scrollRef.current.scrollTop < ESTIMATED_DAY_ROW_PX) {
+      if (previous !== firstKey.current && (rowVirtualizer.scrollOffset ?? 0) < rowVirtualizer.options.scrollMargin + ESTIMATED_DAY_ROW_PX) {
         const index = rows.findIndex((row) => row.key === previous)
-        if (index > 1) panelRows.scrollToIndex(index, { align: "start" })
+        if (index > 1) rowVirtualizer.scrollToIndex(index, { align: "start" })
       }
       return
     }
     const frame = requestAnimationFrame(() => {
       aligned.current = true
-      panelRows.scrollToIndex(target, { align: "start" })
+      rowVirtualizer.scrollToIndex(target, { align: "start" })
     })
     return () => cancelAnimationFrame(frame)
-  }, [contained, target, panelRows, rows])
+  }, [ready, target, rowVirtualizer, rows])
 
-  // 列表到文档顶部的距离。虚拟器靠它把窗口滚动位置换算成行号，而上方内容一变高它就变了，
-  // 所以每次提交后都同步一次，并用 ResizeObserver 盯住整条祖先链（父级以上变高也会推动列表）。
-  useLayoutEffect(() => {
-    const list = listRef.current
-    if (!list || contained) return
-    const sync = () => {
-      const next = list.getBoundingClientRect().top + window.scrollY
-      setScrollMargin((current) => (current === next ? current : next))
-    }
-    sync()
-    if (typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(sync)
-    for (let node = list.parentElement; node; node = node.parentElement) observer.observe(node)
-    return () => observer.disconnect()
-  }, [hasRows, contained])
+  function checkStart(top: number) {
+    if (aligned.current && top < lastTop.current && top < SENTINEL_MARGIN_PX) onStartReached?.()
+    lastTop.current = top
+  }
+  const handleScroll = useEffectEvent(() => checkStart(window.scrollY - rowVirtualizer.options.scrollMargin))
+  useEffect(() => {
+    if (contained || atMs === undefined) return
+    window.addEventListener("scroll", handleScroll, { passive: true })
+    return () => window.removeEventListener("scroll", handleScroll)
+  }, [contained, atMs, rowVirtualizer])
 
-  const requestNextPage = useEffectEvent(() => {
-    if (!inViewRef.current) return
-    if (!hasNextPage || isFetchingNextPage || loadMoreError) return
-    // 同一批事件只请求一次：哨兵一直在视口里时观察器不会再次回调，靠下面的副作用在新数据到达后重新判断；
-    // 而请求失败后事件数组不变，没有这道闸就会无限重试。
-    const alreadyRequested = lastRequestedRef.current === events
-    lastRequestedRef.current = events
-    if (!alreadyRequested) onEndReached?.()
+  const sentinelRef = useTimelineEnd({
+    events, enabled: hasRows, hasNextPage, isFetchingNextPage, onEndReached,
+    loadMoreError: Boolean(loadMoreError), panelRef: contained ? scrollRef : undefined,
   })
 
-  // 事件或加载状态变化后重新判断：新的一页接上来之后哨兵可能还在视口里。
-  // requestNextPage 是 effect event，总是读到最新的 props，不进依赖数组。
-  useEffect(() => {
-    requestNextPage()
-  }, [events, isFetchingNextPage, hasNextPage, loadMoreError])
-
-  // 观察器只在相交状态变化时回调，所以要把「此刻是否在视口里」记下来，供上面的副作用读取。
-  useEffect(() => {
-    const sentinel = sentinelRef.current
-    if (!sentinel || typeof IntersectionObserver === "undefined") return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        inViewRef.current = entries.some((entry) => entry.isIntersecting)
-        requestNextPage()
-      },
-      { root: contained ? scrollRef.current : null, rootMargin: `0px 0px ${SENTINEL_MARGIN_PX}px 0px` },
-    )
-    observer.observe(sentinel)
-    return () => observer.disconnect()
-  }, [hasRows, contained])
-
-  const visibleItems = rowVirtualizer.getVirtualItems()
-  const firstVisible = rowVirtualizer.range?.startIndex
   const first = firstVisible === undefined ? undefined : rows[firstVisible]
   const leadingEvent = first?.kind === "day" ? rows[(firstVisible ?? 0) + 1] : first
   const readingMs = leadingEvent?.kind === "event" ? leadingEvent.event.timestamp * 1000 : undefined
@@ -273,14 +230,14 @@ export function EventTimeline({
         {marker ? (
           <SystemMarker event={row.event} label={marker} detail={systemMarkerDetail(row.event)} />
         ) : (
-          <div className={contained ? "group/message flex items-start gap-2" : undefined}>
-            {contained && (
+          <div className={showTimestamp ? "group/message flex items-start gap-2" : undefined}>
+            {showTimestamp && (
               <time className="shrink-0 pt-1.5 text-caption tabular-nums text-label-secondary">
                 {formatTime(row.event.timestamp * 1000, true)}
               </time>
             )}
             <ArchiveMessage event={row.event} onAuthor={onAuthor} onOpenUrl={onOpenUrl} className="min-w-0 flex-1" />
-            {contained && onAuthor && author && (
+            {showTimestamp && onAuthor && author && (
               <button
                 type="button"
                 className="shrink-0 cursor-pointer rounded-md p-1.5 text-label-secondary hover:bg-fill hover:text-tint [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100"
@@ -300,18 +257,14 @@ export function EventTimeline({
   const groups = groupRows(visibleItems, rows)
   const height = rowVirtualizer.getTotalSize()
   // 场尾不足一屏时，在列表内部预留刚好能把定位行滚到顶部的空间。
-  const targetStart = contained && target >= 0 ? panelRows.measurementsCache[target]?.start : undefined
+  const targetStart = contained && target >= 0 ? rowVirtualizer.measurementsCache[target]?.start : undefined
   const endHeight = targetStart !== undefined && !hasNextPage ? `calc(100% - ${height - targetStart}px)` : undefined
 
   return (
     <div
       ref={scrollRef}
       className={className}
-      onScroll={(event) => {
-        const top = event.currentTarget.scrollTop
-        if (aligned.current && top < lastTop.current && top < SENTINEL_MARGIN_PX) onStartReached?.()
-        lastTop.current = top
-      }}
+      onScroll={contained ? event => checkStart(event.currentTarget.scrollTop) : undefined}
     >
       <div
         ref={listRef}

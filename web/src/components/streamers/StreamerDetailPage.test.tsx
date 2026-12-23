@@ -64,6 +64,7 @@ async function renderDetail(
       return item ? responses.ok(sessionDetail(item)) : responses.notFound()
     }),
     http.get(API_PATH.events, () => responses.ok({ events: [], next: null, total: 0 })),
+    http.get(API_PATH.roomChanges, ({ params }) => responses.ok({ session_id: params.id, changes: [] })),
     http.get(API_PATH.online, ({ params }) => responses.ok({ session_id: params.id, samples: [] })),
   )
   const queryClient = newQueryClient()
@@ -157,9 +158,6 @@ describe("rangeFrom", () => {
     expect(rangeFrom("2026-12-13", "30")).toBe("2026-11-14")
   })
 
-  it("all 不设起点", () => {
-    expect(rangeFrom("2026-12-13", "all")).toBeUndefined()
-  })
 })
 
 describe("StreamerDetailPage · normal", () => {
@@ -174,10 +172,14 @@ describe("StreamerDetailPage · normal", () => {
     expect(screen.getByText("场直播")).toBeInTheDocument()
   })
 
-  it("点阵提供统一的图下提示，悬停时显示日期、场次和事件数", async () => {
+  it("直播活跃度默认收起，展开后悬停显示日期、场次和事件数", async () => {
     const user = userEvent.setup()
     await renderDetail()
-    await screen.findByRole("heading", { level: 1, name: "夜航星" })
+    const toggle = await screen.findByRole("button", { name: "直播活跃度" })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByRole("group", { name: /直播活跃度，每天一格/ })).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
 
     const heatmap = screen.getByRole("group", { name: /直播活跃度，每天一格/ })
     const cells = within(heatmap).getAllByRole("button")
@@ -200,8 +202,10 @@ describe("StreamerDetailPage · normal", () => {
 
   it("点击方格只看当天，方向键预览后可用 Enter 切换，再点选中日恢复时间段", async () => {
     const user = userEvent.setup()
-    const { router } = await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}?range=60&session=${sessions[0].session_id}`)
-    const grid = await screen.findByRole("group", { name: /直播活跃度，每天一格/ })
+    const { router } = await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}?range=7&session=${sessions[0].session_id}`)
+    const toggle = await screen.findByRole("button", { name: "直播活跃度" })
+    await user.click(toggle)
+    const grid = screen.getByRole("group", { name: /直播活跃度，每天一格/ })
     const last = within(grid).getByRole("button", { name: /2026-12-13 周日/ })
     const previous = within(grid).getByRole("button", { name: /2026-12-12 周六/ })
     await user.click(last)
@@ -215,10 +219,17 @@ describe("StreamerDetailPage · normal", () => {
     expect(screen.getByText("2026-12-12 周六 · 1 场，341 条事件")).toBeInTheDocument()
     await user.keyboard("{Enter}")
     await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("date")).toBe("2026-12-12"))
-    await user.click(previous)
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(grid).not.toBeInTheDocument()
+    expect(router.state.location.search.day).toBe("2026-12-12")
+    await user.keyboard("{Enter}")
+    const selected = screen.getByRole("button", { name: /2026-12-12 周六/ })
+    expect(selected).toHaveAttribute("aria-pressed", "true")
+    await user.click(selected)
     await waitFor(() => expect(router.state.location.search.day).toBeUndefined())
-    expect(router.state.location.search.range).toBe("60")
-    expect(previous).toHaveAttribute("aria-pressed", "false")
+    expect(router.state.location.search.range).toBe("7")
+    expect(selected).toHaveAttribute("aria-pressed", "false")
   })
 
   it("默认近 30 天：列表请求带上「最后一场开播日」往前 30 天的范围", async () => {
@@ -235,6 +246,39 @@ describe("StreamerDetailPage · normal", () => {
     expect(url.searchParams.has("offset")).toBe(false)
   })
 
+  it("有识别内容时分类和阅读操作共用一栏，切换分类保留演唱折叠状态", async () => {
+    const user = userEvent.setup()
+    const first = sessions[0]
+    const start = first.live_start_ms
+    await renderDetail(`/streamers/${first.streamer_uid}`, [
+      profileHandler(),
+      sessionHandler([first]),
+      http.get(API_PATH.detail, () => responses.ok({
+        ...sessionDetail(first), recognition_version: 1, subtitle_batches: 1,
+        songs: [{ start_ms: start, end_ms: start + 90000, singing_ms: 80000, needs_review: false }],
+      })),
+      http.get(API_PATH.adminMe, () => responses.ok({ authenticated: false })),
+      http.get(API_PATH.detail + "/subtitles", () => responses.ok({
+        session_id: first.session_id, batch_count: 1, segments: [],
+      })),
+    ])
+    const toolbar = within(await screen.findByRole("group", { name: "场次筛选与阅读操作" }))
+    expect(screen.getByRole("feed")).toHaveClass("overflow-y-auto")
+    expect(toolbar.getByRole("searchbox")).toBeVisible()
+    expect(toolbar.getByRole("tablist", { name: "事件分类" })).toBeVisible()
+    const header = within(screen.getByRole("group", { name: "场次信息与统计" }))
+    expect(header.getByRole("heading", { name: first.title })).toBeVisible()
+    expect(header.getByRole("region", { name: "总数据" })).toBeVisible()
+    expect(header.getByRole("link", { name: "场次详情" })).toBeVisible()
+    expect(screen.getAllByRole("tablist", { name: "事件分类" })).toHaveLength(1)
+    expect(toolbar.getByRole("button", { name: "字幕" })).toBeInTheDocument()
+    expect(toolbar.getByRole("button", { name: "紧凑行距" })).toBeInTheDocument()
+    await user.click(toolbar.getByRole("button", { name: "收起演唱" }))
+    await user.click(toolbar.getByRole("tab", { name: /弹幕/ }))
+    await waitFor(() => expect(toolbar.getByRole("tab", { name: /弹幕/ })).toHaveAttribute("aria-selected", "true"))
+    expect(toolbar.getByRole("button", { name: "展开演唱" })).toBeInTheDocument()
+  })
+
   it("热度定位直接请求对应起点，切场次保留分类并清除旧起点", async () => {
     const user = userEvent.setup()
     const first = sessions[0]
@@ -246,6 +290,7 @@ describe("StreamerDetailPage · normal", () => {
       sessionHandler([first, second]),
       http.get(API_PATH.detail, ({ params }) => responses.ok({
         ...sessionDetail(params.id === first.session_id ? first : second),
+        watched: params.id === first.session_id ? 233 : 567,
         heat: [
           { category: "chat", first_ms: first.live_start_ms, count: 1 },
           { category: "chat", first_ms: target, count: 153 },
@@ -253,6 +298,7 @@ describe("StreamerDetailPage · normal", () => {
       })),
     ])
     const track = await screen.findByRole("slider", { name: "按弹幕热度定位记录" })
+    expect(screen.getByRole("region", { name: "总数据" })).toHaveTextContent("233")
     fireEvent.keyDown(track, { key: "End" })
     await waitFor(() => {
       const params = requestsTo(mock.requests, "/events").at(-1)?.searchParams
@@ -261,6 +307,7 @@ describe("StreamerDetailPage · normal", () => {
     })
     await user.click(screen.getByRole("button", { name: /上一场歌回/ }))
     await screen.findByRole("heading", { name: second.title })
+    expect(screen.getByRole("region", { name: "总数据" })).toHaveTextContent("567")
     expect(router.state.location.pathname).toBe(path)
     expect(router.state.location.search).toMatchObject({ session: second.session_id, category: "chat" })
     await waitFor(() => {
@@ -306,38 +353,82 @@ describe("StreamerDetailPage · 时间段与日期", () => {
   it.each([
     { label: "7 天", range: "7", from: "2026-12-07" },
     { label: "30 天", range: "30", from: "2026-11-14" },
-    { label: "60 天", range: "60", from: "2026-10-15" },
-    { label: "180 天", range: "180", from: "2026-06-17" },
-    { label: "365 天", range: "365", from: "2025-12-14" },
-    { label: "全部", range: "all", from: null },
   ])("切到$label时请求对应的区间", async ({ range, from }) => {
     const user = userEvent.setup()
     const { router } = await renderDetail()
-    await screen.findByRole("heading", { level: 1, name: "夜航星" })
-
-    await user.click(screen.getByRole("button", { name: range === "all" ? "全部" : `${range} 天` }))
-
+    await user.click(await screen.findByRole("button", { name: `${range} 天` }))
     await waitFor(() => expect(router.state.location.search).toMatchObject({ range }))
-    await waitFor(() => {
-      const urls = listRequests()
-      const last = urls[urls.length - 1]
-      if (from === null) expect(last.searchParams.has("from")).toBe(false)
-      else expect(last.searchParams.get("from")).toBe(from)
-    })
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("from")).toBe(from))
+    expect(listRequests().at(-1)?.searchParams.get("to")).toBe("2026-12-13")
   })
 
-  it("选具体日期时只看那一天，范围按钮让位", async () => {
+  it.each(["range=all", "range=60", "range=180", "range=365", "from=2025-01-01", "to=2025-02-01"])(
+    "旧链接或不完整区间 %s 仍然只请求近 30 天", async query => {
+      await renderDetail(`/streamers/433351?${query}`)
+      await waitFor(() => expect(listRequests().length).toBeGreaterThan(0))
+      expect(listRequests()[0].searchParams.get("from")).toBe("2026-11-14")
+      expect(listRequests()[0].searchParams.get("to")).toBe("2026-12-13")
+      const presets = screen.getByRole("group", { name: "按时间段筛选场次" })
+      expect(within(presets).getAllByRole("button").map(b => b.textContent)).toEqual(["7 天", "30 天"])
+    },
+  )
+
+  it("第一下不查询，第二下按日期先后提交闭区间，清除后恢复上次快捷范围", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderDetail(`/streamers/433351?range=7&day=2025-05-01&session=${sessions[0].session_id}`)
+    await user.click(await screen.findByRole("button", { name: /按日期筛选/ }))
+    const dialog = within(screen.getByRole("dialog"))
+    const calls = listRequests().length
+    await user.click(dialog.getByText("18", { selector: "button" }))
+    expect(screen.getByText(/请选择结束日期/)).toBeVisible()
+    expect(listRequests()).toHaveLength(calls)
+    expect(router.state.location.search.day).toBe("2025-05-01")
+    await user.click(dialog.getByText("12", { selector: "button" }))
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2025-05-12"))
+    expect(listRequests().at(-1)?.searchParams.get("to")).toBe("2025-05-18")
+    expect(listRequests().at(-1)?.searchParams.has("date")).toBe(false)
+    expect(router.state.location.search.session).toBeUndefined()
+    expect(router.state.location.search.day).toBeUndefined()
+    await user.click(screen.getByRole("button", { name: /按日期筛选/ }))
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "清除" }))
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2026-12-07"))
+    expect(router.state.location.search.to).toBeUndefined()
+  })
+
+  it("跨月选择保留起点，重新选两次同一格改成单日", async () => {
+    const user = userEvent.setup()
+    await renderDetail("/streamers/433351?day=2025-05-01")
+    const open = () => user.click(screen.getByRole("button", { name: /按日期筛选/ }))
+    const pick = (name: RegExp) => user.click(within(screen.getByRole("dialog")).getByRole("button", { name }))
+    await screen.findByRole("button", { name: /按日期筛选/ })
+    await open()
+    await pick(/2025年5月31日/)
+    await pick(/下个月/)
+    await pick(/2025年6月2日/)
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("to")).toBe("2025-06-02"))
+    expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2025-05-31")
+    await open()
+    await pick(/2025年5月15日/)
+    await pick(/2025年5月15日/)
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("date")).toBe("2025-05-15"))
+    expect(listRequests().at(-1)?.searchParams.has("from")).toBe(false)
+  })
+
+  it("两次选同一天才查询单日，关闭日历丢弃未完成的选择", async () => {
     const user = userEvent.setup()
     await renderDetail()
-    await screen.findByRole("heading", { level: 1, name: "夜航星" })
-
+    await user.click(await screen.findByRole("button", { name: "按日期筛选" }))
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "昨天" }))
+    await user.keyboard("{Escape}")
     await user.click(screen.getByRole("button", { name: "按日期筛选" }))
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "今天" }))
-
+    const today = within(screen.getByRole("dialog")).getByRole("button", { name: "今天" })
+    await user.click(today)
+    expect(today).toBeVisible()
+    await user.click(today)
     await waitFor(() => expect(listRequests().at(-1)?.searchParams.has("date")).toBe(true))
     expect(listRequests().at(-1)?.searchParams.has("from")).toBe(false)
-    // 有「回到时间段」的出口
-    expect(await screen.findByRole("button", { name: "回到时间段" })).toBeInTheDocument()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 
   it("这一天没有直播时说明，并给回时间段的操作", async () => {
@@ -347,8 +438,7 @@ describe("StreamerDetailPage · 时间段与日期", () => {
     ])
 
     await screen.findByRole("heading", { level: 2, name: "这一天没有直播" })
-    // 筛选条和空态各有一个「回到时间段」，都能把日期清掉
-    expect(screen.getAllByRole("button", { name: "回到时间段" }).length).toBeGreaterThan(0)
+    expect(screen.getByRole("button", { name: "回到近 30 天" })).toBeInTheDocument()
   })
 })
 

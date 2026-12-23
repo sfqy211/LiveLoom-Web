@@ -19,7 +19,7 @@ import { Classification } from "./Classification"
 import { StreamerAvatar } from "./StreamerAvatar"
 import { describeClassification } from "./classification-copy"
 import { RangeFilter } from "./RangeFilter"
-import { rangeFrom, type RangeValue } from "./range-values"
+import { rangeFrom, type RangeValue, type SessionDates } from "./range-values"
 import { SessionPreview } from "@/components/session/SessionDetailPage"
 import type { CategoryFilter } from "@/components/session/session-format"
 import { SessionCard } from "./SessionCard"
@@ -34,12 +34,10 @@ export interface StreamerDetailPageProps {
   category: CategoryFilter
   onSessionChange: (sessionId: string) => void
   onCategoryChange: (category: CategoryFilter) => void
-  /** 时间范围：`7` / `30` / … / `all`。 */
   range: RangeValue
-  /** 精确到某一天；有值时忽略 range。 */
-  day: string | undefined
+  dates?: SessionDates
   onRangeChange: (range: RangeValue) => void
-  onDayChange: (day: string | undefined) => void
+  onDatesChange: (dates?: SessionDates) => void
   /** 场次列表的页码，从 0 开始。 */
   page: number
   onPageChange: (page: number) => void
@@ -146,9 +144,9 @@ export function StreamerDetailPage({
   onSessionChange,
   onCategoryChange,
   range,
-  day,
+  dates,
   onRangeChange,
-  onDayChange,
+  onDatesChange,
   page,
   onPageChange,
   nav,
@@ -158,21 +156,18 @@ export function StreamerDetailPage({
   const profile = useStreamerProfile(uid, { days: HEATMAP_DAYS })
   const streamer = profile.data?.streamer
 
-  // 场次的日期范围：选了具体日期就只取那一天；否则以「最后一场开播日」为终点往回数。
-  // 归档停更时，「近 7 天」仍然是主播真实活跃的最后一周。
-  const endDay = profile.data?.end_day
-  const from = day ? undefined : endDay ? rangeFrom(endDay, range) : undefined
+  const day = dates && dates.from === dates.to ? dates.from : undefined
+  const to = dates?.to ?? profile.data?.end_day
+  const from = dates?.from ?? (to ? rangeFrom(to, range) : undefined)
   const offset = page * SESSION_PAGE_SIZE
   const sessions = useSessionPage({
     uid,
-    date: day,
-    from,
-    to: day ?? endDay,
+    ...(day ? { date: day } : { from, to }),
     offset,
     limit: SESSION_PAGE_SIZE,
     // 范围的终点来自详情接口：拿到之前不发请求，否则会先发一次没有区间限制的，
     // 白拿一份「全部场次」再丢掉
-    enabled: profile.data !== undefined,
+    enabled: Boolean(profile.data && from && to),
   })
 
   const browser = useRef<HTMLDivElement>(null)
@@ -222,7 +217,7 @@ export function StreamerDetailPage({
             days={profile.data.days}
             activity={profile.data.activity}
             selectedDay={day}
-            onDayChange={onDayChange}
+            onDayChange={value => onDatesChange(value ? { from: value, to: value } : undefined)}
           />
         </MaterialCard>
 
@@ -239,8 +234,8 @@ export function StreamerDetailPage({
             <RangeFilter
               range={range}
               onRangeChange={onRangeChange}
-              day={day}
-              onDayChange={onDayChange}
+              dates={dates}
+              onDatesChange={onDatesChange}
             />
           </div>
 
@@ -273,14 +268,10 @@ export function StreamerDetailPage({
                 description={
                   day
                     ? `${formatDayLabel(day)}（${day}）没有这位主播的场次。可以换个日期，或者回到时间段查看。`
-                    : "这位主播在这段时间里没有开播。换一个更长的时间段试试，或者看全部场次。"
+                    : "这段时间没有开播记录，可以在日历中选择其他日期。"
                 }
                 action={
-                  day ? (
-                    <ChromeButton onClick={() => onDayChange(undefined)}>回到时间段</ChromeButton>
-                  ) : (
-                    <ChromeButton onClick={() => onRangeChange("all")}>看全部场次</ChromeButton>
-                  )
+                  dates ? <ChromeButton onClick={() => onDatesChange(undefined)}>回到近 {range} 天</ChromeButton> : undefined
                 }
               />
             ) : (
@@ -290,7 +281,7 @@ export function StreamerDetailPage({
               >
                 <MaterialCard as="aside" aria-label="选择直播场次" className="min-w-0 p-1.5 sm:p-2 lg:sticky lg:top-20">
                   <ul
-                    key={`${range}-${day}-${page}`}
+                    key={`${from}-${to}-${page}`}
                     role="list"
                     className="flex snap-x gap-1 overflow-x-auto lg:max-h-[calc(100svh-10rem)] lg:min-h-[min(30rem,60svh)] lg:flex-col lg:overflow-y-auto"
                     aria-busy={sessions.isPlaceholderData || undefined}

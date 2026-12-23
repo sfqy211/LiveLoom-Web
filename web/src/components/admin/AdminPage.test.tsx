@@ -171,6 +171,7 @@ describe("AdminDashboard · 已登录", () => {
     expect(await screen.findByRole("button", { name: "我的提交" })).toHaveAttribute("aria-pressed", "true")
     expect(screen.getByRole("button", { name: "我的设备" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "账号管理" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "公告管理" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "全部场次" })).not.toBeInTheDocument()
     expect(adminSessionRequests()).toHaveLength(0)
   })
@@ -179,7 +180,58 @@ describe("AdminDashboard · 已登录", () => {
     await renderAdmin("/admin", { authenticated: true, role: "admin" })
     expect(await screen.findByRole("button", { name: "提交记录" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "账号管理" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "公告管理" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "操作日志" })).not.toBeInTheDocument()
+  })
+
+  it("超级管理员发布、编辑公告并二次确认删除", async () => {
+    const user = userEvent.setup()
+    await renderAdmin("/admin", { authenticated: true })
+    const path = "*/api/v1/admin/announcements"
+    const id = "73ec76bb-87de-4839-9d89-1bcdf0f13b16"
+    const items: Array<{ id: string; revision: number; published_at_ms: number; title: string; body: string }> = []
+    mock.server.use(
+      http.get(path, () => responses.ok(items)),
+      http.post(path, async ({ request }) => {
+        const content = await request.json() as { title: string; body: string }
+        items.push({ ...content, id, published_at_ms: 1796097600000, revision: 1 })
+        return new HttpResponse(null, { status: 201 })
+      }),
+      http.put(`${path}/${id}`, async ({ request }) => {
+        if (new URL(request.url).searchParams.get("revision") !== "1") return new HttpResponse(null, { status: 409 })
+        Object.assign(items[0], await request.json(), { revision: 2 })
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.delete(`${path}/${id}`, ({ request }) => {
+        if (new URL(request.url).searchParams.get("revision") !== "2") return new HttpResponse(null, { status: 409 })
+        items.pop()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }))
+    await click("公告管理")
+    await click("发布公告")
+    expect(screen.getByRole("button", { name: "确认发布" })).toBeDisabled()
+    await user.type(screen.getByRole("textbox", { name: "标题" }), "  新功能  ")
+    await user.type(screen.getByRole("textbox", { name: "正文" }), "可以查看字幕")
+    await click("确认发布")
+    expect(await screen.findByText("可以查看字幕")).toBeVisible()
+    expect(items[0].title).toBe("新功能")
+    await click("编辑")
+    const input = screen.getByRole("textbox", { name: "正文" })
+    expect(input).toHaveValue("可以查看字幕")
+    await user.clear(input)
+    await user.type(input, "更新后的正文")
+    await click("保存修改")
+    expect(await screen.findByText("更新后的正文")).toBeVisible()
+    await click("删除")
+    expect(screen.getByRole("dialog")).toHaveTextContent("新功能")
+    await click("取消")
+    expect(items).toHaveLength(1)
+    await click("删除")
+    await click("确认删除")
+    expect(await screen.findByText("暂无公告")).toBeVisible()
+    expect(items).toHaveLength(0)
   })
 
   it("默认先选择主播，保留编辑归属入口", async () => {

@@ -143,3 +143,11 @@ ALTER TABLE ll_sessions ADD COLUMN IF NOT EXISTS withdrawn_at_ms bigint;
 CREATE INDEX IF NOT EXISTS ll_sessions_visible
     ON ll_sessions (streamer_uid, live_start_ms DESC)
     WHERE withdrawn_at_ms IS NULL;
+
+CREATE TABLE IF NOT EXISTS ll_announcements (
+    id uuid PRIMARY KEY,
+    title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 100),
+    body text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 5000),
+    published_at_ms bigint NOT NULL DEFAULT ((EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint),
+    revision integer NOT NULL DEFAULT 1 CHECK (revision > 0)
+);

@@ -96,6 +96,14 @@ Compose 默认启动 PostgreSQL 和 Redis。直接运行 API 时，从当前目�
 - 顶栏每 30 秒访问 `/api/v1/ping` 测量 HTTP 往返，接口只返回 204。`/health` 用于检查数据库连通性。
   CDN 可长期缓存 `/assets/` 下的带哈希资源，入口 HTML 需重新验证，`/api/` 应透传至 API。
 
+### 站点公告与页脚
+
+超级管理员登录 `/admin` 后，可在「公告管理」中发布、编辑和删除纯文本公告，操作会写入审计日志。标题最多 100 字，正文最多 5000 字。新公告在站点面板按发布时间倒序显示，访客打开面板后，当前浏览器会记住已读记录。编辑保留原有已读状态。前台每分钟检查一次，打开面板时也会刷新。
+
+公开读取使用 `GET /api/v1/announcements`。管理列表与发布使用 `GET` 和 `POST /api/v1/admin/announcements`，编辑与删除使用 `PUT` 和 `DELETE /api/v1/admin/announcements/{id}?revision={revision}`。版本冲突返回 HTTP 409，需重新获取最新列表。
+
+在前端构建环境中设置 `VITE_ICP_NUMBER` 可在页脚中央显示备案号和查询链接。未配置时该位置留空。
+
 ### 只跑前端（对接本机 API）
 
 ```bash

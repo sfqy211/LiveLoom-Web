@@ -126,6 +126,54 @@ describe("StreamersPage · 分类折叠视图", () => {
     }
   })
 
+  it("只看直播中可切回全部，筛选不额外请求名录", async () => {
+    const user = userEvent.setup()
+    await renderStreamers()
+    await screen.findByRole("link", { name: /夜航星/ })
+    const toggle = screen.getByRole("button", { name: "只看直播中" })
+    const calls = streamerRequests().length
+    expect(toggle).toHaveAttribute("aria-pressed", "false")
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByRole("link", { name: /赛事频道/ })).toBeVisible()
+    expect(screen.queryByRole("link", { name: /夜航星/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: /小梦不睡觉/ })).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(screen.getByRole("link", { name: /夜航星/ })).toBeVisible()
+    expect(streamerRequests()).toHaveLength(calls)
+  })
+
+  it("直播中与收藏取交集，无匹配时可以单独取消直播筛选", async () => {
+    const user = userEvent.setup()
+    localStorage.setItem("liveloom:favorite-streamers", JSON.stringify([STREAMERS[0].streamer_uid]))
+    try {
+      await renderStreamers()
+      await screen.findByRole("link", { name: /夜航星/ })
+      await user.click(screen.getByRole("button", { name: "只看收藏" }))
+      const toggle = screen.getByRole("button", { name: "只看直播中" })
+      await user.click(toggle)
+      expect(screen.getByText("收藏的主播暂时都没开播")).toBeVisible()
+      await user.click(toggle)
+      expect(screen.getByRole("link", { name: /夜航星/ })).toBeVisible()
+      expect(screen.queryByRole("link", { name: /赛事频道/ })).not.toBeInTheDocument()
+    } finally {
+      localStorage.removeItem("liveloom:favorite-streamers")
+    }
+  })
+
+  it("全部列表区分已收藏与未收藏的主播", async () => {
+    localStorage.setItem("liveloom:favorite-streamers", JSON.stringify([STREAMERS[0].streamer_uid]))
+    try {
+      await renderStreamers()
+      const saved = await screen.findByRole("link", { name: /夜航星/ })
+      const other = screen.getByRole("link", { name: /赛事频道/ })
+      expect(within(saved).getByRole("img", { name: "已收藏" })).toBeVisible()
+      expect(within(other).getByRole("img", { name: "未收藏" })).toBeVisible()
+    } finally {
+      localStorage.removeItem("liveloom:favorite-streamers")
+    }
+  })
+
   it("有头像的显示图片，没有的用名字首字兜底", async () => {
     await renderStreamers()
     await screen.findByRole("link", { name: /夜航星/ })

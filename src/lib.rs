@@ -1,5 +1,6 @@
 mod accounts;
 mod analyses;
+mod announcements;
 mod archive;
 mod auth;
 mod cache;
@@ -343,6 +344,14 @@ pub fn router(state: Arc<Archive>) -> Router {
             "/api/v1/admin/default-rooms",
             get(rooms::for_admin).put(rooms::save),
         )
+        .route(
+            "/api/v1/admin/announcements",
+            get(announcements::admin_list).post(announcements::publish),
+        )
+        .route(
+            "/api/v1/admin/announcements/{id}",
+            put(announcements::edit).delete(announcements::remove),
+        )
         .route("/api/v1/admin/invitations", post(accounts::invite))
         .route("/api/v1/admin/audit", get(accounts::log))
         .route(
@@ -370,6 +379,7 @@ pub fn router(state: Arc<Archive>) -> Router {
     let public = Router::new()
         .route("/api/v1/ping", get(ping))
         .route("/api/v1/status", get(query::status))
+        .route("/api/v1/announcements", get(announcements::list))
         .route("/api/v1/overview", get(query::overview))
         .route("/api/v1/streamers", get(query::list_streamers))
         .route("/api/v1/streamers/taxonomy", get(query::streamer_taxonomy))

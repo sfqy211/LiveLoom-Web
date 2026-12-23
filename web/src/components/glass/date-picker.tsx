@@ -11,7 +11,9 @@ import { ChromeButton } from "./chrome-button"
 export interface DatePickerProps {
   /** 选中的归档日期，北京时间 YYYY-MM-DD；没有按日期筛选时为 undefined。 */
   value?: string
-  onChange: (day: string | undefined) => void
+  range?: boolean
+  end?: string
+  onChange: (day: string | undefined, end?: string) => void
   className?: string
 }
 
@@ -34,7 +36,8 @@ let todayCache = formatArchiveDay(Date.now())
  * 按归档日期筛选。日历里的一天就是后端的 date 参数（北京时间），
  * 所以只做日历字段的换算，不涉及时区。
  */
-export function DatePicker({ value, onChange, className }: DatePickerProps) {
+export function DatePicker({ value, range = false, end, onChange, className }: DatePickerProps) {
+  const [pending, setPending] = useState<string>()
   const [open, setOpen] = useState(false)
   const [month, setMonth] = useState<Date | undefined>(() => fromDateInput(value))
   const [today, setToday] = useState(todayCache)
@@ -42,9 +45,39 @@ export function DatePicker({ value, onChange, className }: DatePickerProps) {
   const selected = fromDateInput(value)
   const yesterday = shiftDay(today, -1)
 
-  const pick = (day: string | undefined) => {
-    onChange(day)
+  const label = selected && value && (range && end && end !== value
+    ? `${value} 至 ${end}`
+    : formatDayLabel(value, today))
+  const startDate = pending ? fromDateInput(pending) : selected
+  const endDate = pending ? undefined : fromDateInput(end) ?? selected
+
+  function pick(day?: string) {
+    if (range && day) {
+      if (!pending) {
+        setPending(day)
+        setMonth(fromDateInput(day))
+        return
+      }
+      if (pending <= day) onChange(pending, day)
+      else onChange(day, pending)
+    } else if (selected || day) {
+      onChange(day)
+    }
+    setPending(undefined)
     setOpen(false)
+  }
+
+  const calendarProps = {
+    month,
+    onMonthChange: setMonth,
+    disabled: todayDate ? { after: todayDate } : undefined,
+    endMonth: todayDate,
+    today: todayDate,
+    locale: zhCN,
+    autoFocus: true,
+    className: range
+      ? "bg-transparent p-2 [--cell-size:min(2.25rem,10.8vw)] [&_.rdp-week]:mt-1 [&_.rdp-month]:gap-1"
+      : "bg-transparent p-2 [--cell-size:min(2.75rem,10.8vw)]",
   }
 
   return (
@@ -52,6 +85,7 @@ export function DatePicker({ value, onChange, className }: DatePickerProps) {
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
+        setPending(undefined)
         if (!next) return
         // 每次打开都回到选中的那个月，没选就由日历自己定
         todayCache = formatArchiveDay(Date.now())
@@ -62,12 +96,13 @@ export function DatePicker({ value, onChange, className }: DatePickerProps) {
       <PopoverPrimitive.Trigger asChild>
         <ChromeButton
           variant="glass"
+          size={range ? "sm" : undefined}
           aria-pressed={Boolean(selected)}
           icon={<CalendarDays />}
-          aria-label={selected ? `按日期筛选，当前选中 ${formatDayLabel(value ?? "")}` : "按日期筛选"}
+          aria-label={label ? `按日期筛选，当前选中 ${label}` : "按日期筛选"}
           className={className}
         >
-          {selected ? formatDayLabel(value ?? "") : "日期"}
+          {label ?? (range ? "自定义日期" : "日期")}
         </ChromeButton>
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
@@ -92,25 +127,33 @@ export function DatePicker({ value, onChange, className }: DatePickerProps) {
                 <button
                   type="button"
                   className={quickButton}
-                  disabled={!selected}
+                  disabled={!selected && !pending}
                   onClick={() => pick(undefined)}
                 >
                   清除
                 </button>
               </div>
-              <Calendar
-                mode="single"
-                month={month}
-                onMonthChange={setMonth}
-                selected={selected}
-                onSelect={(date) => pick(date ? toDateInput(date) : undefined)}
-                disabled={todayDate ? { after: todayDate } : undefined}
-                endMonth={todayDate}
-                today={todayDate}
-                locale={zhCN}
-                autoFocus
-                className="bg-transparent p-2 [--cell-size:min(2.75rem,10.8vw)]"
-              />
+              {range ? (
+                <>
+                  <p aria-live="polite" className="px-3 text-footnote tabular-nums text-label-secondary">
+                    {pending ? `已选 ${pending}，请选择结束日期` : "请选择开始日期，同一天点两次可查单日"}
+                  </p>
+                  <Calendar
+                    {...calendarProps}
+                    mode="range"
+                    selected={startDate ? { from: startDate, to: endDate } : undefined}
+                    labels={{ labelPrevious: () => "上个月", labelNext: () => "下个月" }}
+                    onSelect={(_, date) => pick(toDateInput(date))}
+                  />
+                </>
+              ) : (
+                <Calendar
+                  {...calendarProps}
+                  mode="single"
+                  selected={selected}
+                  onSelect={date => pick(date ? toDateInput(date) : undefined)}
+                />
+              )}
             </div>
           </div>
         </PopoverPrimitive.Content>

@@ -24,6 +24,7 @@ import { ChevronLeft, ChevronRight, House, LogOut, RotateCcw, Undo2 } from "luci
 import { useState, type ReactNode } from "react"
 import type { Account } from "@/lib/api/schemas"
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import { AnnouncementsPanel } from "./AnnouncementsPanel"
 import { DefaultRoomsPanel } from "./DefaultRoomsPanel"
 import { AccountsPanel, AuditPanel, DevicesPanel, PasswordPanel, AccountLabel } from "./AccountPanels"
 import { SubmissionList } from "./SubmissionList"
@@ -33,7 +34,7 @@ import { StreamerAvatar } from "@/components/streamers/StreamerAvatar"
 import { ClassificationDialog } from "@/components/streamers/ClassificationDialog"
 import { describeStreamerError, streamerName } from "@/components/streamers/presenters"
 
-type Panel = "archive" | "submissions" | "devices" | "rooms" | "accounts" | "audit" | "password"
+type Panel = "archive" | "submissions" | "devices" | "rooms" | "announcements" | "accounts" | "audit" | "password"
 
 export interface AdminDashboardProps {
   account: Account
@@ -51,6 +52,7 @@ export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDash
     { id: "archive", label: "场次管理", visible: canManage },
     { id: "submissions", label: canManage ? "提交记录" : "我的提交", visible: true },
     { id: "devices", label: isSuper ? "录制设备" : "我的设备", visible: true },
+    { id: "announcements", label: "公告管理", visible: isSuper },
     { id: "rooms", label: "默认房间", visible: isSuper },
     { id: "accounts", label: "账号管理", visible: isSuper },
     { id: "audit", label: "操作日志", visible: isSuper },
@@ -142,6 +144,7 @@ export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDash
           ))}
         {panel === "submissions" && <SubmissionList canManage={canManage} />}
         {panel === "devices" && <DevicesPanel />}
+        {panel === "announcements" && isSuper && <AnnouncementsPanel />}
         {panel === "rooms" && isSuper && <DefaultRoomsPanel />}
         {panel === "accounts" && isSuper && <AccountsPanel account={account} />}
         {panel === "audit" && isSuper && <AuditPanel />}

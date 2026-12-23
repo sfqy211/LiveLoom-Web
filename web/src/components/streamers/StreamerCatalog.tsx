@@ -54,6 +54,7 @@ function Disclosure({
 }
 
 export interface StreamerCatalogProps {
+  favorites: ReadonlySet<string>
   streamers: StreamerSummary[]
   /** 目录本身在取数时标记为忙碌（列表还是上一份）。 */
   busy?: boolean
@@ -68,7 +69,7 @@ export interface StreamerCatalogProps {
  * 只有分区、没有直属主播的社团，会直接列分区；有直属主播的社团，
  * 先列直属主播，再列分区。
  */
-export function StreamerCatalog({ streamers, busy = false }: StreamerCatalogProps) {
+export function StreamerCatalog({ streamers, favorites, busy = false }: StreamerCatalogProps) {
   const groups = useMemo(() => groupStreamers(streamers), [streamers])
   const baseId = useId()
   // 用「一组默认全开」的集合：记录被手动收起的那些，而不是展开的那些，
@@ -121,7 +122,7 @@ export function StreamerCatalog({ streamers, busy = false }: StreamerCatalogProp
                   {/* 社团里没填分区的主播直接排，不加「未分区」小标题：
                       多一层标题只会让树更深，而「这些人没有分区」本身不是重要信息 */}
                   {group.direct.length > 0 ? (
-                    <StreamerTileGrid streamers={group.direct} />
+                    <StreamerTileGrid favorites={favorites} streamers={group.direct} />
                   ) : null}
 
                   {group.divisions.map((division) => {
@@ -133,7 +134,7 @@ export function StreamerCatalog({ streamers, busy = false }: StreamerCatalogProp
                           <p className="px-1.5 text-caption text-label-tertiary">
                             {division.name}
                           </p>
-                          <StreamerTileGrid streamers={division.streamers} />
+                          <StreamerTileGrid favorites={favorites} streamers={division.streamers} />
                         </div>
                       )
                     }
@@ -153,7 +154,7 @@ export function StreamerCatalog({ streamers, busy = false }: StreamerCatalogProp
                         />
                         {divOpen ? (
                           <div id={divPanelId} className="pb-0.5 pl-2 sm:pl-3">
-                            <StreamerTileGrid streamers={division.streamers} />
+                            <StreamerTileGrid favorites={favorites} streamers={division.streamers} />
                           </div>
                         ) : null}
                       </div>

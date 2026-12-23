@@ -64,6 +64,8 @@ services:
     build:
       context: .
       target: site
+      args:
+        VITE_ICP_NUMBER: "${VITE_ICP_NUMBER:-}"
     restart: unless-stopped
     depends_on:
       - api

@@ -10,7 +10,7 @@ import { describeSessionTimes, formatRecordedUntil } from "./session-format"
  */
 function MetaItem({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-flex items-baseline gap-2 whitespace-nowrap">
+    <span className="inline-flex max-w-full items-baseline gap-2 whitespace-nowrap">
       <span aria-hidden="true" className="text-label-tertiary">
         ·
       </span>
@@ -45,7 +45,9 @@ export function SessionHeader({ session }: { session: SessionDetail }): ReactEle
             <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5">
               <StatusBadge ended={session.ended} className="self-center" />
               <MetaItem>
-                <span className="tabular-nums">{times.range}（北京时间）</span>
+                <span className="whitespace-normal text-balance tabular-nums">
+                  {times.range}<span className="inline-block">（北京时间）</span>
+                </span>
               </MetaItem>
               <MetaItem>
                 <span className="tabular-nums">{formatDuration(times.durationMs)}</span>

@@ -15,6 +15,7 @@ WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci
 COPY web .
+ARG VITE_ICP_NUMBER=""
 RUN npm run build
 
 FROM nginx:stable-alpine AS site

@@ -10,19 +10,47 @@ import {
   StateView,
   TopBar,
 } from "@/components/glass"
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Toaster } from "@/components/ui/sonner"
 import { Wallpaper } from "@/components/wallpaper"
 import { SITE_NAV } from "@/lib/nav"
 
+const icpNumber = import.meta.env.VITE_ICP_NUMBER?.trim()
+
 function SiteFooter() {
   return (
-    <footer className="mx-auto w-full max-w-[1600px] px-3 pb-8 pt-4 sm:px-5">
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-footnote text-label-tertiary">
+    <footer className="mx-auto grid w-full max-w-[1600px] grid-cols-[1fr_auto] items-center gap-x-3 px-3 pb-6 pt-4 text-footnote text-label-secondary sm:px-5 md:grid-cols-[1fr_auto_1fr]">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <BrandMark className="size-4" />
         <span>万象台</span>
-        <span aria-hidden="true">·</span>
-        <span>B 站直播的公开文字归档</span>
+        <span aria-hidden="true" className="hidden sm:inline">·</span>
+        <span className="hidden sm:inline">B 站直播的公开文字归档</span>
       </p>
+      {icpNumber && (
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer"
+          className="col-span-2 row-start-2 justify-self-center hover:text-tint md:col-span-1 md:col-start-2 md:row-start-1">
+          {icpNumber}
+        </a>
+      )}
+      <Dialog>
+        <DialogTrigger className="col-start-2 row-start-1 min-h-11 justify-self-end hover:text-tint md:col-start-3">
+          关于
+        </DialogTrigger>
+        <DialogContent className="rounded-2xl">
+          <DialogTitle className="flex items-center gap-2">
+            <BrandMark className="size-5 text-tint" />
+            关于万象台
+          </DialogTitle>
+          <DialogDescription className="text-subhead leading-relaxed text-label-secondary">
+            万象台是 B 站直播的公开文字归档。你可以按主播和日期查找场次，沿着时间线回看弹幕、礼物和字幕。
+          </DialogDescription>
+          <p className="text-footnote leading-relaxed text-label-secondary">
+            归档范围取决于录制时间。自动生成的字幕、演唱片段和 AI 总结可能有误，供回看时参考。
+          </p>
+          <a className="w-fit text-footnote text-tint hover:underline" href="https://github.com/sfqy211/LiveLoom-Web"
+            target="_blank" rel="noopener noreferrer">查看项目源码</a>
+        </DialogContent>
+      </Dialog>
     </footer>
   )
 }

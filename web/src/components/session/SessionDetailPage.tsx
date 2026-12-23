@@ -104,8 +104,9 @@ interface SessionContentProps {
   onCategoryChange: (next: CategoryFilter) => void
 }
 
-function CategoryTabs({ counts, category, onCategoryChange }: Pick<SessionContentProps, "category" | "onCategoryChange"> & {
+function CategoryTabs({ counts, category, onCategoryChange, compact }: Pick<SessionContentProps, "category" | "onCategoryChange"> & {
   counts?: SessionDetail
+  compact?: boolean
 }) {
   return (
     <SegmentedControl<CategoryFilter>
@@ -116,17 +117,17 @@ function CategoryTabs({ counts, category, onCategoryChange }: Pick<SessionConten
       value={category}
       onChange={onCategoryChange}
       aria-label="事件分类"
+      size={compact ? "sm" : "md"}
       className="w-full sm:w-auto session-categories"
     />
   )
 }
 
-function SessionOverview({ session }: { session: SessionDetail }) {
+function SessionExtras({ session }: { session: SessionDetail }) {
   const interval = session.ended ? false : LIVE_POLL_MS
   const roomChanges = useSessionRoomChanges(session.session_id, { refetchInterval: interval })
   return (
-    <div className="flex flex-col gap-3">
-      <SessionStats session={session} />
+    <>
       <RoomChangesCard
         changes={roomChanges.data}
         isPending={roomChanges.isPending}
@@ -134,6 +135,15 @@ function SessionOverview({ session }: { session: SessionDetail }) {
         onRetry={() => void roomChanges.refetch()}
       />
       {!session.recognition_version && <SessionTranscript session={session} interval={interval} />}
+    </>
+  )
+}
+
+function SessionOverview({ session }: { session: SessionDetail }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <SessionStats session={session} />
+      <SessionExtras session={session} />
     </div>
   )
 }
@@ -180,7 +190,7 @@ function SessionReader({
     refetchInterval,
   })
   const readingMs = cursor?.revision === position.revision && cursor.category === category ? cursor.time : atMs
-  const contained = embedded || Boolean(session.heat?.length)
+  const framed = embedded || Boolean(session.heat?.length)
   const seek = (time?: number) => setPosition((prev) => ({ atMs: time, category, revision: prev.revision + 1 }))
   const changeSearch = (next: EventSearch) => {
     setSearch(next)
@@ -191,33 +201,64 @@ function SessionReader({
     seek()
   }
   const times = describeSessionTimes(session)
-  const Wrapper = contained ? MaterialCard : "div"
+  const Wrapper = framed ? MaterialCard : "div"
   const tabCounts = hasInteractionStats(session) ? undefined : summary
-  const tabs = <CategoryTabs counts={tabCounts} category={category} onCategoryChange={onCategoryChange} />
+  const tabs = <CategoryTabs compact={embedded} counts={embedded ? undefined : tabCounts} category={category} onCategoryChange={onCategoryChange} />
 
   const linked = session.recognition_version && (session.subtitle_batches || session.songs?.length || session.analysis_reports)
   const Reader = linked ? ReadingTimeline : TimelineSection
 
+  function renderToolbar(actions?: ReactNode) {
+    return (
+      <SessionFilters
+        value={searchInput}
+        onChange={setSearchInput}
+        search={search}
+        range={range}
+        onSearch={changeSearch}
+        onClearTime={() => changeRange()}
+        categoryTabs={embedded ? tabs : undefined}
+        actions={actions}
+      />
+    )
+  }
+
   const panel = (
     <Wrapper className={`flex min-w-0 flex-col gap-3 ${embedded ? "" : "mt-3"}`}>
       {embedded && (
-        <div className="flex items-start justify-between gap-2">
-          <SessionCover key={session.session_id + session.cover_url} session={session} />
-          <div className="min-w-0 flex-1">
-            <h2 className="break-all text-title-3 font-semibold text-label">{session.title.trim() || "未填写标题的直播"}</h2>
-            <p className="mt-1 text-caption tabular-nums text-label-secondary">
-              {times.range} · <span className="whitespace-nowrap">{formatDuration(times.durationMs)}</span>
-            </p>
+        <>
+          <div className="@container">
+            <div className="session-preview-header" role="group" aria-label="场次信息与统计">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <SessionCover key={session.session_id + session.cover_url} session={session} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <h2 className="truncate text-title-3 font-semibold text-label" title={session.title}>
+                      {session.title.trim() || "未填写标题的直播"}
+                    </h2>
+                    <Link
+                      className="flex shrink-0 items-center gap-0.5 py-1 text-caption text-tint"
+                      aria-label="场次详情"
+                      title="场次详情"
+                      to="/sessions/$sessionId"
+                      params={{ sessionId }}
+                      search={{ category: toSearchCategory(category) }}
+                    >
+                      <span className="hidden @[46rem]:inline">场次详情</span>
+                      <ArrowUpRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  </div>
+                  <p className="flex flex-wrap gap-x-1.5 text-caption tabular-nums text-label-secondary">
+                    <span>{times.range}</span>
+                    <span className="whitespace-nowrap">· {formatDuration(times.durationMs)}</span>
+                  </p>
+                </div>
+              </div>
+              <SessionStats session={session} embedded />
+            </div>
           </div>
-          <Link
-            className="flex shrink-0 items-center gap-1 py-1 text-footnote text-tint"
-            to="/sessions/$sessionId"
-            params={{ sessionId }}
-            search={{ category: toSearchCategory(category) }}
-          >
-            场次详情 <ArrowUpRight className="size-4" aria-hidden="true" />
-          </Link>
-        </div>
+          <SessionExtras session={session} />
+        </>
       )}
       {filtered && !search.q && summary && <FilteredStats session={summary} />}
       {searching && results.isError && (
@@ -259,27 +300,16 @@ function SessionReader({
           </ol>
         </details>
       )}
-      <SessionFilters
-        value={searchInput}
-        onChange={setSearchInput}
-        search={search}
-        range={range}
-        onSearch={changeSearch}
-        onClearTime={() => changeRange()}
-      />
-      {(embedded || atMs !== undefined) && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {embedded && tabs}
-          {atMs !== undefined && (
-            <div className="flex items-center gap-2 text-caption tabular-nums text-label-secondary">
-              <span role="status">定位起点 {formatTime(atMs, true)}</span>
-              <ChromeButton size="sm" icon={<RotateCcw />} onClick={() => seek()}>从头查看</ChromeButton>
-            </div>
-          )}
+      {atMs !== undefined && (
+        <div className="flex items-center gap-2 text-caption tabular-nums text-label-secondary">
+          <span role="status">定位起点 {formatTime(atMs, true)}</span>
+          <ChromeButton size="sm" icon={<RotateCcw />} onClick={() => seek()}>从头查看</ChromeButton>
         </div>
       )}
+      {!linked && renderToolbar()}
       <Reader
         key={linked ? sessionId : [category, position.revision].join("-")}
+        renderToolbar={renderToolbar}
         session={session}
         interval={refetchInterval}
         onReadingTime={time => setCursor({ time, revision: position.revision, category })}
@@ -288,7 +318,8 @@ function SessionReader({
         range={range}
         revision={position.revision}
         seek={(time: number) => { setRange(undefined); seek(time) }}
-        contained={contained}
+        contained={embedded}
+        framed={framed}
         atMs={atMs}
         filtered={filtered}
         onAuthor={author => {
@@ -331,7 +362,6 @@ function SessionReader({
 }
 
 export function SessionPreview(props: SessionDetailPageProps) {
-  const [expanded, setExpanded] = useState(false)
   const query = useLiveDetail(props.sessionId)
   if (query.isPending) return <StateView state="loading" rows={10} />
   if (!query.data || query.error?.kind === "missing") {
@@ -345,15 +375,7 @@ export function SessionPreview(props: SessionDetailPageProps) {
       />
     )
   }
-  return (
-    <div className="min-w-0">
-      <SessionReader {...props} session={query.data} embedded />
-      <details className="mt-3" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-        <summary className="cursor-pointer py-2 text-footnote text-label-secondary">场次概览与更多记录</summary>
-        {expanded && <SessionOverview session={query.data} />}
-      </details>
-    </div>
-  )
+  return <SessionReader {...props} session={query.data} embedded />
 }
 function useLiveDetail(sessionId: string) {
   const session = useSessionDetail(sessionId)

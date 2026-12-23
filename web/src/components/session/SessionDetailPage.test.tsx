@@ -175,18 +175,20 @@ describe("场次详情页 · 正常", () => {
     await openSession("/sessions/" + summary.session_id)
     const track = await screen.findByRole("slider", { name: "按弹幕热度定位记录" })
     const feed = await screen.findByRole("feed")
-    const scroller = linked ? feed : feed.parentElement!
+    expect(linked ? feed : feed.parentElement).not.toHaveClass("overflow-y-auto")
     await waitFor(() => expect(track).toHaveAttribute("aria-valuetext", expect.stringContaining("在线 500")))
     expect(track.querySelectorAll("svg path")).toHaveLength(1)
     const marker = track.querySelector<HTMLElement>("span[style*='left:']")
     const initialPosition = marker?.style.left
     const calls = requestsToPath("/events").length
-    fireEvent.scroll(scroller, { target: { scrollTop: 360 } })
+    vi.stubGlobal("scrollY", 360)
+    fireEvent.scroll(window)
     await waitFor(() => expect(Number(track.getAttribute("aria-valuenow"))).toBeGreaterThan(0))
     expect(marker?.style.left).not.toEqual(initialPosition)
     const index = Number(track.getAttribute("aria-valuenow"))
     expect(track.getAttribute("aria-valuetext")).toContain("在线 " + (500 + index))
-    fireEvent.scroll(scroller, { target: { scrollTop: 0 } })
+    vi.stubGlobal("scrollY", 0)
+    fireEvent.scroll(window)
     await waitFor(() => expect(track).toHaveAttribute("aria-valuenow", "0"))
     expect(requestsToPath("/events")).toHaveLength(calls)
     expect(requestsToPath("/online")).toHaveLength(1)
@@ -386,7 +388,12 @@ describe("场次详情页 · 正常", () => {
     )
     await openSession("/sessions/" + id)
     expect(await screen.findByText("测试歌词")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "收起演唱" }))
+    const toolbar = within(screen.getByRole("group", { name: "场次筛选与阅读操作" }))
+    expect(toolbar.getByRole("searchbox")).toBeVisible()
+    expect(toolbar.getByRole("button", { name: "字幕" })).toBeVisible()
+    expect(toolbar.getByRole("button", { name: "紧凑行距" })).toBeVisible()
+    expect(toolbar.queryByRole("tablist")).not.toBeInTheDocument()
+    fireEvent.click(toolbar.getByRole("button", { name: "收起演唱" }))
     expect(screen.queryByText("测试歌词")).not.toBeInTheDocument()
     expect(screen.getByText("演唱结束")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "AI 总结" }))
@@ -688,17 +695,24 @@ describe("场次详情页 · 找不到与错误", () => {
 })
 
 describe("场次详情页 · 时间线分页", () => {
-  it("哨兵进入视口时请求下一页，新事件接在后面", async () => {
-    const first = wireDanmakuSeries(3)
+  it.each([false, true])("页面滚动到列表末尾时追加下一页（同步阅读 %s）", async linked => {
+    const start = sessions[0].live_start_ms
+    const first = wireDanmakuSeries(3, start / 1000)
     // 第二页的 id 必须和第一页不同：数据层会按 id 去掉跨页重叠
-    const second = wireDanmakuSeries(2, 1_797_159_100).map((event, index) => ({
+    const second = wireDanmakuSeries(2, start / 1000 + 10).map((event, index) => ({
       ...event,
       content: `第 ${index + 4} 条`,
       id: `dm-page2-${index}`,
     }))
     let page = 0
     mock.reset(
-      http.get(API_PATH.detail, () => responses.ok(sessionDetail(sessions[0]))),
+      http.get(API_PATH.detail, () => responses.ok({
+        ...sessionDetail(sessions[0]), recognition_version: 1, subtitle_batches: linked ? 1 : 0,
+      })),
+      http.get(API_PATH.adminMe, () => responses.ok({ authenticated: false })),
+      http.get(API_PATH.detail + "/subtitles", () => responses.ok({
+        session_id: sessions[0].session_id, batch_count: 1, segments: [],
+      })),
       http.get(API_PATH.events, () => {
         page += 1
         const last = first.at(-1)!
@@ -718,8 +732,11 @@ describe("场次详情页 · 时间线分页", () => {
     expect(requestsToPath("/events")).toHaveLength(1)
 
     // jsdom 没有布局，哨兵永远不可见；驱动观察器的回调，模拟它进入视口
-    const sentinel = fakeObservers.filter((observer) => observer.rootMargin.includes("800px")).at(-1)
-    expect(sentinel).toBeDefined()
+    const sentinel = await waitFor(() => {
+      const observer = fakeObservers.filter(item => item.rootMargin.includes("800px")).at(-1)
+      expect(observer).toBeDefined()
+      return observer
+    })
     await act(async () => sentinel?.trigger(true))
 
     expect(await screen.findByText("第 4 条")).toBeInTheDocument()
@@ -728,7 +745,7 @@ describe("场次详情页 · 时间线分页", () => {
     expect(requestsToPath("/events")[1].searchParams.get("after")).toBe(
       `${first.at(-1)!.timestamp * 1000}:${first.at(-1)!.id}`,
     )
-    // 到底之后给收尾提示
-    expect(await screen.findByText("已经到最后了")).toBeInTheDocument()
+    if (linked) expect(screen.queryByRole("button", { name: "加载后续记录" })).not.toBeInTheDocument()
+    else expect(await screen.findByText("已经到最后了")).toBeInTheDocument()
   })
 })

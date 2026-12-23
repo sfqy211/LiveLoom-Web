@@ -1,6 +1,6 @@
 import type { StreamerDay } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { CalendarDays, Check } from "lucide-react"
+import { CalendarDays, Check, ChevronDown } from "lucide-react"
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 import { buildHeatmap, describeActivity, describeDay } from "./heatmap"
 
@@ -166,8 +166,39 @@ const ActivityGrid = memo(function ActivityGrid({
 })
 
 export function ActivityHeatmap(props: ActivityHeatmapProps) {
-  const { startDay, endDay, days, activity, selectedDay } = props
   const headingId = useId()
+  const panelId = useId()
+  const [expanded, setExpanded] = useState(false)
+
+  return (
+    <section aria-labelledby={headingId}>
+      <h2>
+        <button
+          type="button"
+          aria-labelledby={headingId}
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onClick={() => setExpanded(open => !open)}
+          className="group flex w-full cursor-pointer items-center gap-3 rounded-md text-left focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <span className="flex flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <span id={headingId} className="text-title-3 text-label">直播活跃度</span>
+            <span className={cn("text-footnote tabular-nums text-label-secondary", !expanded && "hidden sm:inline")}>
+              {props.startDay} 至 {props.endDay}
+            </span>
+          </span>
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-label-secondary group-hover:text-tint group-aria-expanded:rotate-180 motion-safe:transition-transform" />
+        </button>
+      </h2>
+      <div id={panelId} hidden={!expanded}>
+        {expanded && <ActivityDetails {...props} />}
+      </div>
+    </section>
+  )
+}
+
+function ActivityDetails(props: ActivityHeatmapProps) {
+  const { startDay, endDay, days, activity, selectedDay } = props
   const [preview, setPreview] = useState<string | null>(null)
   const selected = activity.find((entry) => entry.day === selectedDay)
   const selection = selectedDay && selectedDay >= startDay && selectedDay <= endDay
@@ -175,11 +206,7 @@ export function ActivityHeatmap(props: ActivityHeatmapProps) {
     : null
 
   return (
-    <section aria-labelledby={headingId}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id={headingId} className="text-title-3 text-label">直播活跃度</h2>
-        <p className="text-footnote tabular-nums text-label-secondary">{startDay} 至 {endDay}</p>
-      </div>
+    <>
       <p className="mt-1 text-footnote text-label-secondary">{describeActivity(activity, days)}</p>
       <ActivityGrid {...props} onPreview={setPreview} />
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
@@ -199,6 +226,6 @@ export function ActivityHeatmap(props: ActivityHeatmapProps) {
           ))}
         </div>
       </div>
-    </section>
+    </>
   )
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { cn } from "@/lib/utils"
+import { Announcements } from "./announcements"
 import { BrandMark } from "./brand"
 import { ChromeLink } from "./glass-link"
 import { NodeStatus } from "./node-status"
@@ -39,10 +40,13 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
           )}
         </div>
         {nav && <div className="flex min-w-0 justify-center">{nav}</div>}
-        <div className="flex min-w-0 items-center justify-end gap-1.5 sm:gap-3">
-          {status ? <NodeStatus className="hidden sm:flex" /> : null}
+        <div className={cn("flex min-w-0 items-center justify-end gap-1.5 sm:gap-3", status && "sm:min-w-max")}>
           {nav && controls}
-          <ThemeToggle />
+          {status && <NodeStatus className="hidden shrink-0 sm:flex" />}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {status && <Announcements />}
+            <ThemeToggle />
+          </div>
         </div>
         {!nav && controls && (
           <div className="site-bar__controls flex min-w-0 items-center justify-center gap-2">{controls}</div>

@@ -33,6 +33,10 @@ function StreamerDetailRoute() {
     )
   }
 
+  // 兼容旧单日链接。自定义区间必须两端齐全，避免发出无界查询。
+  const { day, from, to } = search
+  const dates = day ? { from: day, to: day } : from && to && from <= to ? { from, to } : undefined
+
   return (
     <StreamerDetailPage
       key={parsed}
@@ -50,14 +54,25 @@ function StreamerDetailRoute() {
         })
       }}
       range={search.range ?? "30"}
-      day={search.day}
+      dates={dates}
       page={(search.page ?? 1) - 1}
       onRangeChange={(range) => {
         // 换时间段是明确的动作，回到第一页。
-        void navigate({ resetScroll: false, search: (prev) => ({ ...prev, range, day: undefined, session: undefined, page: undefined }) })
+        void navigate({ resetScroll: false, search: (prev) => ({ ...prev, range, day: undefined, from: undefined, to: undefined, session: undefined, page: undefined }) })
       }}
-      onDayChange={(day) => {
-        void navigate({ resetScroll: false, search: (prev) => ({ ...prev, day, session: undefined, page: undefined }) })
+      onDatesChange={(next) => {
+        const single = next && next.from === next.to
+        void navigate({
+          resetScroll: false,
+          search: (prev) => ({
+            ...prev,
+            day: single ? next.from : undefined,
+            from: single ? undefined : next?.from,
+            to: single ? undefined : next?.to,
+            session: undefined,
+            page: undefined,
+          }),
+        })
       }}
       onPageChange={(page) => {
         // 页码从 0 开始，URL 上写 1 起，读起来更自然

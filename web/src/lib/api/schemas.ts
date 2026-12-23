@@ -614,6 +614,16 @@ export const adminSessionSchema = z.discriminatedUnion("authenticated", [
 export const accountListSchema = z.object({ accounts: z.array(accountSchema) })
 export const deviceCredentialSchema = z.object({ id: z.uuid(), name: z.string(), token: z.string() })
 export const invitationSchema = z.object({ code: z.string() })
+export const announcementListSchema = z.array(z.object({
+  id: z.uuid(),
+  title: z.string(),
+  body: z.string(),
+  published_at_ms: z.int(),
+  revision: z.int().positive(),
+}))
+export type Announcement = z.output<typeof announcementListSchema>[number]
+export type AnnouncementContent = Pick<Announcement, "title" | "body">
+
 export const defaultRoomsSchema = z.object({
   rooms: z.array(z.object({
     room_id: z.string(),

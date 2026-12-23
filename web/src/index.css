@@ -215,6 +215,84 @@
   -webkit-backdrop-filter: blur(17px) saturate(1.2);
   backdrop-filter: blur(17px) saturate(1.2);
 }
+/* 预览宽度受左栏影响，按卡片的可用空间切换布局。 */
+.session-preview-header {
+  display: grid;
+  grid-template-columns: minmax(15rem, 1fr) minmax(0, max-content);
+  align-items: center;
+  gap: 12px;
+}
+.session-preview-header img {
+  width: clamp(4.5rem, 11cqi, 7rem);
+}
+.session-preview-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px clamp(10px, 1.8cqi, 24px);
+}
+.session-preview-stats dd {
+  font-size: var(--text-subhead);
+  white-space: nowrap;
+}
+.session-preview-stats dt {
+  font-size: var(--text-caption);
+}
+.session-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.session-search {
+  min-width: 0;
+  flex: 1 0 10rem;
+}
+.session-search .chrome-input {
+  height: 36px;
+  padding-inline: 12px 6px;
+}
+.session-search input {
+  text-overflow: ellipsis;
+}
+@container (max-width: 46rem) {
+  .session-preview-stats {
+    column-gap: 8px;
+  }
+  .session-preview-stats dd {
+    font-size: var(--text-footnote);
+  }
+  .session-toolbar .chrome-segmented[data-size="sm"] .chrome-segmented__item,
+  .session-actions .chrome-button[data-size="sm"] {
+    padding-inline: 8px;
+  }
+  .session-actions .chrome-button {
+    gap: 4px;
+  }
+}
+@container (max-width: 37rem) {
+  .session-preview-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .session-preview-stats {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+  }
+  .session-toolbar:has(.session-categories) .session-search {
+    flex-basis: 100%;
+  }
+}
+@container (max-width: 18rem) {
+  .session-preview-stats {
+    grid-template-columns: repeat(3, auto);
+  }
+}
+@container (max-width: 28rem) {
+  .session-search {
+    flex-basis: 100%;
+  }
+}
+
 .session-track {
   top: 3.75rem;
   background: var(--material-fill-raised);

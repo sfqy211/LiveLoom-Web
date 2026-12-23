@@ -10,6 +10,9 @@ import {
   invitationSchema,
   deviceListSchema,
   defaultRoomsSchema,
+  announcementListSchema,
+  type Announcement,
+  type AnnouncementContent,
   sourcesSchema,
   type Sources,
   subtitlesSchema,
@@ -195,6 +198,11 @@ export interface ApiClient {
   changeRole(id: string, role: Account["role"]): Promise<void>
   changePassword(input: { current_password: string; password: string }): Promise<void>
   invite(): Promise<z.output<typeof invitationSchema>>
+  announcements(signal?: AbortSignal): Promise<Announcement[]>
+  adminAnnouncements(signal?: AbortSignal): Promise<Announcement[]>
+  publishAnnouncement(content: AnnouncementContent): Promise<void>
+  editAnnouncement(item: Announcement, content: AnnouncementContent): Promise<void>
+  deleteAnnouncement(item: Announcement): Promise<void>
   defaultRooms(): Promise<z.output<typeof defaultRoomsSchema>>
   saveDefaultRoom(room: DefaultRoom): Promise<void>
   devices(): Promise<z.output<typeof deviceListSchema>>
@@ -387,6 +395,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   }
 
   // 场次 ID 已经被 parseSessionId 校验过是 UUID，编码只是不让它成为路径里的变量
+  const announcementPath = (item: Announcement) =>
+    `/api/v1/admin/announcements/${encodeURIComponent(item.id)}?revision=${item.revision}`
   const sessionPath = (sessionId: string) => `/api/v1/sessions/${encodeURIComponent(sessionId)}`
 
   return {
@@ -486,6 +496,11 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     changeRole: (id, role) => writeRequest(`/api/v1/admin/accounts/${id}/role`, "PUT", { role }, undefined),
     changePassword: (body) => writeRequest("/api/v1/admin/password", "PUT", body, undefined),
     invite: () => request("/api/v1/admin/invitations", invitationSchema, undefined, undefined, { method: "POST" }),
+    announcements: signal => request("/api/v1/announcements", announcementListSchema, undefined, signal, { cache: "no-store" }),
+    adminAnnouncements: signal => request("/api/v1/admin/announcements", announcementListSchema, undefined, signal, { cache: "no-store" }),
+    publishAnnouncement: content => writeRequest("/api/v1/admin/announcements", "POST", content, undefined),
+    editAnnouncement: (item, content) => writeRequest(announcementPath(item), "PUT", content, undefined),
+    deleteAnnouncement: item => writeRequest(announcementPath(item), "DELETE", undefined, undefined),
     defaultRooms: () => request("/api/v1/admin/default-rooms", defaultRoomsSchema),
     saveDefaultRoom: (room) => writeRequest("/api/v1/admin/default-rooms", "PUT", room, undefined),
     devices: () => request("/api/v1/admin/devices", deviceListSchema),

@@ -36,10 +36,10 @@ export const streamersSearchSchema = z
 export type StreamersSearch = z.output<typeof streamersSearchSchema>
 
 /**
- * 主播详情页的条件：时间段、精确日期、页码。
- * 非法值一律降级成默认（近 30 天、不限日期、第 1 页），不把访客挡在报错页外面。
+ * 主播详情页的条件：快捷时间段、自定义起止日、单日和页码。
+ * 非法值一律降级成默认（近 30 天、第 1 页），不把访客挡在报错页外面。
  */
-const RANGE_VALUES = ["7", "30", "60", "180", "365", "all"] as const
+const RANGE_VALUES = ["7", "30"] as const
 
 export const streamerDetailSearchSchema = z
   .object({
@@ -47,6 +47,8 @@ export const streamerDetailSearchSchema = z
     session: uuidSchema.optional().catch(undefined),
     category: categorySchema.optional().catch(undefined),
     day: daySchema.optional().catch(undefined),
+    from: daySchema.optional().catch(undefined),
+    to: daySchema.optional().catch(undefined),
     page: z
       .union([z.string(), z.number()])
       .transform((value) => Number(value))

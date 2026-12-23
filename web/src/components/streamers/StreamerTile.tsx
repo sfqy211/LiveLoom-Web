@@ -1,5 +1,6 @@
 import type { StreamerSummary } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { Star } from "lucide-react"
 import { Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { formatCount, formatDayLabel } from "@/lib/format"
@@ -51,6 +52,7 @@ function clockSpan(ms: number): string {
 
 export interface StreamerTileProps {
   streamer: StreamerSummary
+  saved: boolean
 }
 
 /**
@@ -61,7 +63,7 @@ export interface StreamerTileProps {
  * - 在播显示在线峰值，下播显示最近一次开播日期；
  * - 在播显示已播时长（本地往上走），下播显示距上次开播多久。
  */
-export function StreamerTile({ streamer }: StreamerTileProps) {
+export function StreamerTile({ streamer, saved }: StreamerTileProps) {
   const name = streamerName(streamer)
   const { elapsed, sinceLast } = useTimes(
     streamer.live,
@@ -99,6 +101,11 @@ export function StreamerTile({ streamer }: StreamerTileProps) {
               <span className="min-w-0 flex-1 truncate text-footnote font-semibold leading-tight text-label">
                 {name}
               </span>
+              <Star
+                role="img"
+                aria-label={saved ? "已收藏" : "未收藏"}
+                className={cn("mt-px size-3.5 shrink-0", saved ? "fill-current text-tint" : "text-label-tertiary")}
+              />
               <span
                 className={cn(
                   "mt-px shrink-0 rounded-sm px-1 py-px text-[10px] leading-tight",
@@ -160,11 +167,11 @@ export function StreamerTile({ streamer }: StreamerTileProps) {
  * `auto-fill` + 17rem：宽屏一行 6 个左右，窄屏自动降列。用 auto-fill 而不是
  * 固定列数——分组后每组人数差别很大，固定列会让只有一两个人的组留下整排空槽。
  */
-export function StreamerTileGrid({ streamers }: { streamers: StreamerSummary[] }) {
+export function StreamerTileGrid({ streamers, favorites }: { streamers: StreamerSummary[]; favorites: ReadonlySet<string> }) {
   return (
     <ul role="list" className="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-1.5">
       {streamers.map((streamer) => (
-        <StreamerTile key={streamer.streamer_uid} streamer={streamer} />
+        <StreamerTile key={streamer.streamer_uid} streamer={streamer} saved={favorites.has(streamer.streamer_uid)} />
       ))}
     </ul>
   )

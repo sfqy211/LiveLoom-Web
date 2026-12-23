@@ -49,15 +49,20 @@ export function FilteredStats({ session }: { session: SessionDetail }) {
   )
 }
 
-export function SessionStats({ session }: { session: SessionDetail }): ReactElement {
+export function SessionStats({ session, embedded = false }: { session: SessionDetail; embedded?: boolean }): ReactElement {
   const headingId = useId()
   const totals = hasInteractionStats(session) ? interactionStats(session, false) : null
   const { event_counts } = session
 
+  const Section = embedded ? "section" : MaterialCard
+  const grid = embedded
+    ? "session-preview-stats"
+    : totals ? "grid-cols-2 gap-y-3 sm:gap-x-8 [&_dd]:text-title-3" : undefined
+
   return (
-    <MaterialCard aria-labelledby={headingId}>
-      <h2 id={headingId} className="eyebrow mb-3">总数据</h2>
-      <StatGroup className={totals ? "grid-cols-2 gap-y-3 sm:gap-x-8 [&_dd]:text-title-3" : undefined}>
+    <Section aria-labelledby={headingId} className={embedded ? "min-w-0" : undefined}>
+      <h2 id={headingId} className={embedded ? "sr-only" : "eyebrow mb-3"}>总数据</h2>
+      <StatGroup className={grid}>
         <Stat label="事件" value={formatCount(session.event_count)} />
         <Stat label="观看" value={session.watched == null ? MISSING_VALUE : formatCount(session.watched)} />
         {totals ? (
@@ -70,6 +75,13 @@ export function SessionStats({ session }: { session: SessionDetail }): ReactElem
               <Stat label="其他动态" value={formatCount(event_counts.activity - totals.entries)} />
             )}
           </>
+        ) : embedded ? (
+          <>
+            <Stat label="点赞" value={session.likes == null ? MISSING_VALUE : formatCount(session.likes)} />
+            <Stat label="弹幕" value={formatCount(event_counts.chat)} />
+            <Stat label="礼物" value={formatCount(event_counts.gift)} />
+            <Stat label="动态" value={formatCount(event_counts.activity)} />
+          </>
         ) : (
           <>
             <Stat label="点赞" value={session.likes == null ? MISSING_VALUE : formatCount(session.likes)} />
@@ -79,6 +91,6 @@ export function SessionStats({ session }: { session: SessionDetail }): ReactElem
           </>
         )}
       </StatGroup>
-    </MaterialCard>
+    </Section>
   )
 }
