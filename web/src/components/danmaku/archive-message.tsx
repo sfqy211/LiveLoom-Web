@@ -83,17 +83,33 @@ export interface ArchiveMessageProps {
   fontSize?: number
   /** 接管外链跳转；同样只会收到 https 地址。缺省在新标签页打开且不带 referrer。 */
   onOpenUrl?: OpenUrlHandler
+  /** 点击发言者昵称时按昵称筛选。 */
+  onAuthor?: (author: string) => void
   /** 加在最外层容器上。kit 自己不接受 className。 */
   className?: string
 }
 
 /** 归档里的一条事件。网页端的图片、外链、主题、选择策略都收在这里，调用方只管传事件。 */
-export function ArchiveMessage({ event, fontSize, onOpenUrl, className }: ArchiveMessageProps): ReactElement {
+export function ArchiveMessage({ event, fontSize, onOpenUrl, onAuthor, className }: ArchiveMessageProps): ReactElement {
   // kit 的条目是 memo 的：图片组件、地址解析、外观都取模块级常量，回调也保持稳定，
   // 这样滚动时没有变化的行不会重渲染。
   const handleOpenUrl = useCallback((url: string) => openExternalUrl(url, onOpenUrl), [onOpenUrl])
+  const author = event.username.trim()
+  const canFilter = Boolean(onAuthor && author)
   return (
-    <div className={cn(MESSAGE_FRAME, className)}>
+    <div
+      className={cn(
+        MESSAGE_FRAME,
+        canFilter && "[&_.danmaku-username]:cursor-pointer [&_.danmaku-username:hover]:underline [&_.danmaku-username]:underline-offset-2",
+        className,
+      )}
+      onClick={canFilter ? e => {
+        // kit 将昵称和正文渲染在同一条消息中，只响应昵称上的单击，保留拖选复制。
+        if (!(e.target instanceof Element) || !e.target.closest(".danmaku-username")) return
+        if (window.getSelection()?.isCollapsed === false) return
+        onAuthor?.(author)
+      } : undefined}
+    >
       <DanmakuMessageItem
         item={event}
         fontSize={fontSize ?? defaultArchiveFontSize()}

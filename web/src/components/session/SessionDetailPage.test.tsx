@@ -66,6 +66,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   mock.reset()
+  localStorage.removeItem("liveloom.reader.v1.guest")
   vi.unstubAllGlobals()
 })
 afterAll(() => {
@@ -101,6 +102,10 @@ interface ServeOptions {
   samples?: Array<{ at_ms: number; online: number; high_energy: number }>
   changes?: typeof roomChanges
   recordings?: {
+    heat?: Array<{
+      category: string; first_ms: number; count: number
+      chats?: number; entries?: number; likes?: number; spend_milli_yuan?: number
+    }>
     recognition_version?: number
     subtitle_batches?: number
     analysis_reports?: number
@@ -127,6 +132,240 @@ function serveSession({
 const requestsToPath = (suffix: string) => mock.requests.filter((url) => url.pathname.endsWith(suffix))
 
 describe("场次详情页 · 正常", () => {
+  it("消费、进场、累计点赞和弹幕只在总数据中展示一次", async () => {
+    const summary = { ...sessions[0], likes: 68431 }
+    const heat = [
+      { category: "chat", first_ms: summary.live_start_ms, count: 154, chats: 154, entries: 0, likes: 0, spend_milli_yuan: 0 },
+      { category: "gift", first_ms: summary.live_start_ms, count: 3, chats: 0, entries: 0, likes: 0, spend_milli_yuan: 1519500 },
+      { category: "activity", first_ms: summary.live_start_ms, count: 184, chats: 0, entries: 184, likes: 0, spend_milli_yuan: 0 },
+    ]
+    serveSession({ summary, recordings: { heat } })
+    await openSession("/sessions/" + summary.session_id)
+    const stats = await screen.findByRole("region", { name: "总数据" })
+    for (const value of ["¥1,519.50", "184", "68,431", "154"]) {
+      expect(within(stats).getByText(value)).toBeInTheDocument()
+      expect(screen.getAllByText(value)).toHaveLength(1)
+    }
+    expect(screen.queryByText("全场统计")).not.toBeInTheDocument()
+    expect(screen.queryByText("筛选统计")).not.toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "弹幕" })).toBeInTheDocument()
+    expect(within(stats).queryByText("点赞")).not.toBeInTheDocument()
+    expect(within(stats).getByText("累计点赞")).toBeInTheDocument()
+  })
+
+  it.each([false, true])("滚动驱动合并图游标，不重新定位或拉取事件（同步阅读 %s）", async linked => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(160)
+    const summary = sessions[0]
+    const start = summary.live_start_ms
+    const events = wireDanmakuSeries(40, start / 1000)
+      .map((event, index) => ({ ...event, timestamp: event.timestamp + index * 59 }))
+    const heat = events.map((event, index) => ({ category: "chat", first_ms: event.timestamp * 1000, count: index + 1 }))
+    const samples = heat.map((bar, i) => ({ at_ms: bar.first_ms, online: 500 + i, high_energy: 500 + i }))
+    serveSession({
+      samples, events: eventPageResponse(events, null, events.length),
+      recordings: { heat, recognition_version: 1, subtitle_batches: linked ? 1 : 0, analysis_reports: 0 },
+    })
+    mock.server.use(
+      http.get(API_PATH.adminMe, () => responses.ok({ authenticated: false })),
+      http.get(API_PATH.detail + "/subtitles", () => responses.ok({
+        session_id: summary.session_id, batch_count: 1,
+        segments: [{ start_ms: start, end_ms: start + 1000, text: "开场对白", source: "asr" }],
+      })),
+    )
+    await openSession("/sessions/" + summary.session_id)
+    const track = await screen.findByRole("slider", { name: "按弹幕热度定位记录" })
+    const feed = await screen.findByRole("feed")
+    const scroller = linked ? feed : feed.parentElement!
+    await waitFor(() => expect(track).toHaveAttribute("aria-valuetext", expect.stringContaining("在线 500")))
+    expect(track.querySelectorAll("svg path")).toHaveLength(1)
+    const marker = track.querySelector<HTMLElement>("span[style*='left:']")
+    const initialPosition = marker?.style.left
+    const calls = requestsToPath("/events").length
+    fireEvent.scroll(scroller, { target: { scrollTop: 360 } })
+    await waitFor(() => expect(Number(track.getAttribute("aria-valuenow"))).toBeGreaterThan(0))
+    expect(marker?.style.left).not.toEqual(initialPosition)
+    const index = Number(track.getAttribute("aria-valuenow"))
+    expect(track.getAttribute("aria-valuetext")).toContain("在线 " + (500 + index))
+    fireEvent.scroll(scroller, { target: { scrollTop: 0 } })
+    await waitFor(() => expect(track).toHaveAttribute("aria-valuenow", "0"))
+    expect(requestsToPath("/events")).toHaveLength(calls)
+    expect(requestsToPath("/online")).toHaveLength(1)
+  })
+
+  it("实时筛选只查询最终输入，组字期间等待，清空时取消待发请求并保持焦点", async () => {
+    serveSession()
+    await openSession("/sessions/" + sessionId(1))
+    const input = await screen.findByRole("searchbox")
+    expect(screen.queryByRole("button", { name: "搜索" })).not.toBeInTheDocument()
+    input.focus()
+    const queries = () => requestsToPath("/events").map(url => url.searchParams.get("q")).filter(Boolean)
+    fireEvent.compositionStart(input)
+    fireEvent.change(input, { target: { value: "jiao" } })
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(queries()).toEqual([])
+    fireEvent.change(input, { target: { value: "饺" } })
+    fireEvent.compositionEnd(input)
+    fireEvent.change(input, { target: { value: "饺子" } })
+    await waitFor(() => expect(queries()).toEqual(["饺子"]))
+    expect(input).toHaveFocus()
+    expect(screen.getByRole("searchbox")).toBe(input)
+    fireEvent.change(input, { target: { value: "饺子皮" } })
+    fireEvent.click(screen.getByRole("button", { name: "清除搜索" }))
+    expect(input).toHaveValue("")
+    expect(input).toHaveFocus()
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(queries()).toEqual(["饺子"])
+    expect(requestsToPath("/events").at(-1)?.searchParams.has("q")).toBe(false)
+  })
+
+  it("单框搜索当前版本的字幕和 AI 内容，时间和文字可以分别清除", async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(540)
+    const id = sessionId(1)
+    const start = sessions[0].live_start_ms
+    const heat = [{ category: "chat", first_ms: start, count: 1 }]
+    serveSession({ recordings: { heat, recognition_version: 1, subtitle_batches: 1, analysis_reports: 1 } })
+    mock.server.use(
+      http.get(API_PATH.adminMe, () => responses.ok({ authenticated: false })),
+      http.get(API_PATH.events, () => responses.ok(eventPageResponse([], null, 0))),
+      http.get(API_PATH.detail + "/subtitles", ({ request }) => responses.ok({
+        session_id: id, batch_count: 1,
+        segments: new URL(request.url).searchParams.get("q") === "唱歌" ? [
+          { start_ms: start, end_ms: start + 1000, text: "今天唱歌", source: "asr" },
+        ] : [],
+      })),
+      http.get(API_PATH.detail + "/analyses", ({ request }) => responses.ok({
+        session_id: id,
+        reports: new URL(request.url).searchParams.get("q") === "吉他" ? [{
+          window_start_ms: start, window_end_ms: start + 3000, generated_at_ms: start + 5000,
+          model: "模型", provider: "test", summary: "乐器介绍", topics: ["吉他"], keywords: [],
+          highlights: [], danmaku_context_included: true, chat_tokens_used: 100,
+        }] : [],
+      })),
+    )
+    await openSession("/sessions/" + id)
+    fireEvent.click(await screen.findByRole("button", { name: "字幕" }))
+    const input = () => screen.getByRole("searchbox")
+    fireEvent.change(input(), { target: { value: "  唱歌  " } })
+    expect(await screen.findByText("今天唱歌")).toBeInTheDocument()
+    fireEvent.change(input(), { target: { value: "吉他" } })
+    expect(await screen.findByText("话题 · 吉他")).toBeInTheDocument()
+    expect(screen.queryByText("今天唱歌")).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowRight", shiftKey: true })
+    const chips = within(await screen.findByRole("group", { name: "当前筛选" }))
+    expect(chips.getByRole("button", { name: "取消搜索" })).toBeInTheDocument()
+    await waitFor(() => expect(requestsToPath("/analyses").at(-1)?.searchParams.has("from_ms")).toBe(true))
+    fireEvent.click(chips.getByRole("button", { name: "取消时间筛选" }))
+    expect(input()).toHaveValue("吉他")
+    expect(await screen.findByText("话题 · 吉他")).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowRight", shiftKey: true })
+    fireEvent.click(screen.getByRole("button", { name: "取消搜索" }))
+    expect(screen.getByRole("button", { name: "取消时间筛选" })).toBeInTheDocument()
+    expect(input()).toHaveValue("")
+    expect(screen.getByRole("button", { name: "字幕" })).toHaveAttribute("aria-pressed", "false")
+    await waitFor(() => {
+      const params = requestsToPath("/events").at(-1)?.searchParams
+      expect(params?.has("q")).toBe(false)
+      expect(params?.has("from_ms")).toBe(true)
+    })
+  })
+
+  it("从弹幕选择昵称时向服务器传昵称文本", async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(540)
+    const start = sessions[0].live_start_ms
+    const events = wireDanmakuSeries(1, start / 1000)
+    serveSession({
+      events: eventPageResponse(events, null, 1),
+      recordings: { heat: [{ category: "chat", first_ms: start, count: 1 }] },
+    })
+    await openSession("/sessions/" + sessionId(1))
+    fireEvent.click(await screen.findByRole("button", { name: "只看 观众0 的记录" }))
+    expect(screen.getByRole("searchbox")).toHaveValue("观众0")
+    await waitFor(() => expect(requestsToPath("/events").at(-1)?.searchParams.get("author")).toBe("观众0"))
+  })
+
+  it.each([false, true])("点击发言者昵称立即筛选，点击正文不筛选（含字幕 %s）", async withSubtitles => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(540)
+    const start = sessions[0].live_start_ms
+    const id = sessionId(1)
+    const events = wireDanmakuSeries(1, start / 1000)
+    serveSession({
+      events: eventPageResponse(events, null, 1),
+      recordings: {
+        heat: [{ category: "chat", first_ms: start, count: 1 }],
+        ...(withSubtitles && { recognition_version: 1, subtitle_batches: 1 }),
+      },
+    })
+    if (withSubtitles) {
+      mock.server.use(
+        http.get(API_PATH.adminMe, () => responses.ok({ authenticated: false })),
+        http.get(API_PATH.detail + "/subtitles", () => responses.ok({
+          session_id: id, batch_count: 1,
+          segments: [{ start_ms: start, end_ms: start + 4000, text: "测试字幕", source: "asr" }],
+        })),
+      )
+    }
+    await openSession("/sessions/" + id)
+    if (withSubtitles) await screen.findByText("测试字幕")
+    const input = await screen.findByRole("searchbox")
+    fireEvent.click(await screen.findByText("第 1 条"))
+    expect(input).toHaveValue("")
+    fireEvent.change(input, { target: { value: "尚未生效的搜索" } })
+    fireEvent.click(screen.getByText("观众0"))
+    expect(input).toHaveValue("观众0")
+    await waitFor(() => {
+      const params = requestsToPath("/events").at(-1)?.searchParams
+      expect(params?.get("author")).toBe("观众0")
+      expect(params?.has("q")).toBe(false)
+    })
+    expect(screen.queryByText("测试字幕")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "取消搜索" }))
+    expect(input).toHaveValue("")
+    if (withSubtitles) expect(await screen.findByText("测试字幕")).toBeInTheDocument()
+  })
+
+  it("按实际时间穿插字幕、弹幕和可跳转的 AI 总结", async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(540)
+    const id = sessionId(1)
+    const start = sessions[0].live_start_ms
+    const events = wireDanmakuSeries(3, start / 1000 + 1)
+    serveSession({
+      events: eventPageResponse(events, null, events.length),
+      recordings: { recognition_version: 1, subtitle_batches: 1, analysis_reports: 1 },
+    })
+    mock.server.use(
+      http.get(API_PATH.adminMe, () => responses.ok({ authenticated: false })),
+      http.get(API_PATH.detail + "/subtitles", () => responses.ok({
+        session_id: id, batch_count: 1,
+        segments: [{ start_ms: start + 1500, end_ms: start + 5000, text: "今天唱什么", source: "asr" }],
+      })),
+      http.get(API_PATH.detail + "/analyses", () => responses.ok({
+        session_id: id,
+        reports: [{
+          window_start_ms: start + 2500, window_end_ms: start + 60000, generated_at_ms: start + 61000,
+          model: "测试模型", provider: "test", summary: "正在征集点歌",
+          highlights: [{ at_ms: start + 3000, title: "第一首歌", detail: "准备演唱" }],
+          topics: ["点歌"], keywords: ["音乐"], danmaku_context_included: true, chat_tokens_used: 120,
+        }],
+      })),
+    )
+    await openSession("/sessions/" + id)
+    fireEvent.click(await screen.findByRole("button", { name: "AI 总结" }))
+    const feed = within(screen.getByRole("feed"))
+    expect(await feed.findByText("正在征集点歌")).toBeInTheDocument()
+    const items = feed.getAllByRole("article")
+    expect(items).toHaveLength(5)
+    const expected = ["第 1 条", "今天唱什么", "第 2 条", "正在征集点歌", "第 3 条"]
+    expected.forEach((text, i) => expect(items[i]).toHaveTextContent(text))
+    const summary = feed.getByRole("button", { name: /AI 总结/ })
+    expect(summary).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(summary)
+    expect(feed.getByText(/测试模型/)).toBeInTheDocument()
+    fireEvent.click(feed.getByRole("button", { name: /第一首歌/ }))
+    await waitFor(() => expect(requestsToPath("/events").some(url =>
+      url.searchParams.get("at_ms") === String(start + 3000))).toBe(true))
+  })
+
   it("同步阅读时折叠整首歌，关字幕同时收起总结", async () => {
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(540)
     const start = sessions[0].live_start_ms
@@ -154,7 +393,6 @@ describe("场次详情页 · 正常", () => {
     fireEvent.click(screen.getByRole("button", { name: "字幕" }))
     expect(screen.queryByRole("button", { name: "AI 总结" })).not.toBeInTheDocument()
     expect(screen.getByRole("feed")).toBeInTheDocument()
-    localStorage.clear()
   })
 
   it("点击演唱片段可以定位到开唱时的弹幕", async () => {

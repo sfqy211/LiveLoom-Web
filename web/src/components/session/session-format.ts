@@ -24,6 +24,10 @@ export function toSearchCategory(filter: CategoryFilter): Category | undefined {
   return filter === "all" ? undefined : filter
 }
 
+export function hasInteractionStats(session: SessionDetail) {
+  return session.heat != null && (!session.heat.length || session.heat[0].chats !== undefined)
+}
+
 const COUNT_KEY = { chat: "chat", gift: "gift", activity: "activity" } as const satisfies Record<Category, keyof SessionDetail["event_counts"]>
 
 /** 分段控件的文案。场次数据还没回来时只写栏目名，回来后带上数量。 */

@@ -215,6 +215,15 @@
   -webkit-backdrop-filter: blur(17px) saturate(1.2);
   backdrop-filter: blur(17px) saturate(1.2);
 }
+.session-track {
+  top: 3.75rem;
+  background: var(--material-fill-raised);
+}
+@media (max-width: 51.999rem) {
+  main:has(.site-bar__controls) .session-track {
+    top: 6.5rem;
+  }
+}
 .site-bar__controls {
   grid-column: 1 / -1;
 }

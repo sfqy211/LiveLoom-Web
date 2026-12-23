@@ -14,7 +14,7 @@ export interface ReadingBlock {
   header?: boolean
 }
 
-// Split on song and subtitle boundaries. A message on a boundary belongs to the next block.
+// 同一时刻的内容共用时间戳。保留字幕毫秒精度，避免弹幕跨过开唱或字幕边界。
 export function readingBlocks(from: number, to: number, events: DanmakuMessage[], captions: Caption[],
   reports: Report[], songs: Song[], folded: Set<number>): ReadingBlock[] {
   if (to <= from) return []
@@ -30,7 +30,7 @@ export function readingBlocks(from: number, to: number, events: DanmakuMessage[]
     cut(r.window_start_ms)
     cut(r.window_end_ms)
   }
-  for (const e of events) cut(Math.floor(e.timestamp / 5) * 5000)
+  for (const e of events) cut(e.timestamp * 1000)
   const times = Array.from(cuts).sort((a, b) => a - b)
   const result: ReadingBlock[] = []
   const seen = new Set<Caption | Report>()

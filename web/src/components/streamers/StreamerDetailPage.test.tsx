@@ -64,6 +64,7 @@ async function renderDetail(
       return item ? responses.ok(sessionDetail(item)) : responses.notFound()
     }),
     http.get(API_PATH.events, () => responses.ok({ events: [], next: null, total: 0 })),
+    http.get(API_PATH.online, ({ params }) => responses.ok({ session_id: params.id, samples: [] })),
   )
   const queryClient = newQueryClient()
   const router = createRouter({

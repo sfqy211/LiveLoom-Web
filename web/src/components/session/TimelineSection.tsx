@@ -11,6 +11,7 @@ const LOADING_ROWS = 12
 export interface TimelineSectionProps {
   contained?: boolean
   atMs?: number
+  onReadingTime?: (time: number) => void
   filtered: boolean
   onAuthor: (author: string) => void
   hasPreviousPage: boolean
@@ -39,6 +40,7 @@ export interface TimelineSectionProps {
 export function TimelineSection({
   contained,
   atMs,
+  onReadingTime,
   filtered,
   onAuthor,
   hasPreviousPage,
@@ -126,6 +128,7 @@ export function TimelineSection({
       <EventTimeline
         contained={contained}
         atMs={atMs}
+        onReadingTime={onReadingTime}
         onAuthor={onAuthor}
         onStartReached={hasPreviousPage && !isFetchingPreviousPage && !isFetchPreviousPageError && !isFetchingNextPage
           ? fetchPreviousPage : undefined}

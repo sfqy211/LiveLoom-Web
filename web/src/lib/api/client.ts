@@ -142,6 +142,7 @@ export interface StreamerProfileParams {
 }
 
 export interface EventSearch {
+  q?: string
   author?: string
   keyword?: string
 }
@@ -570,6 +571,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
           from_ms: params.fromMs,
           to_ms: params.toMs,
           at_ms: params.atMs,
+          q: params.q,
           author: params.author,
           keyword: params.keyword,
           before: params.before,

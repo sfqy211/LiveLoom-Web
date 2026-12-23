@@ -30,6 +30,7 @@ const SENTINEL_MARGIN_PX = 800
 export interface EventTimelineProps {
   contained?: boolean
   atMs?: number
+  onReadingTime?: (time: number) => void
   onStartReached?: () => void
   onAuthor?: (author: string) => void
   events: DanmakuMessage[]
@@ -112,6 +113,7 @@ function initialViewport(): { width: number; height: number } {
 export function EventTimeline({
   contained = false,
   atMs,
+  onReadingTime,
   onStartReached,
   onAuthor,
   events,
@@ -229,6 +231,16 @@ export function EventTimeline({
     return () => observer.disconnect()
   }, [hasRows, contained])
 
+  const visibleItems = rowVirtualizer.getVirtualItems()
+  const firstVisible = rowVirtualizer.range?.startIndex
+  const first = firstVisible === undefined ? undefined : rows[firstVisible]
+  const leadingEvent = first?.kind === "day" ? rows[(firstVisible ?? 0) + 1] : first
+  const readingMs = leadingEvent?.kind === "event" ? leadingEvent.event.timestamp * 1000 : undefined
+  const reportTime = useEffectEvent((time: number) => onReadingTime?.(time))
+  useEffect(() => {
+    if (readingMs !== undefined && (atMs === undefined || aligned.current)) reportTime(readingMs)
+  }, [readingMs, atMs])
+
   if (!hasRows) return null
 
   const renderRow = (item: VirtualItem): ReactNode => {
@@ -246,7 +258,7 @@ export function EventTimeline({
       )
     }
     const marker = systemMarkerLabel(row.event.type)
-    const author = row.event.uid ? String(row.event.uid) : row.event.username
+    const author = row.event.username.trim()
     return (
       <div
         key={item.key}
@@ -267,13 +279,13 @@ export function EventTimeline({
                 {formatTime(row.event.timestamp * 1000, true)}
               </time>
             )}
-            <ArchiveMessage event={row.event} onOpenUrl={onOpenUrl} className="min-w-0 flex-1" />
+            <ArchiveMessage event={row.event} onAuthor={onAuthor} onOpenUrl={onOpenUrl} className="min-w-0 flex-1" />
             {contained && onAuthor && author && (
               <button
                 type="button"
                 className="shrink-0 cursor-pointer rounded-md p-1.5 text-label-secondary hover:bg-fill hover:text-tint [@media(hover:hover)]:opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100"
-                aria-label={`只看 ${row.event.username || row.event.uid} 的记录`}
-                title="只看该用户"
+                aria-label={`只看 ${author} 的记录`}
+                title="按昵称筛选"
                 onClick={() => onAuthor(author)}
               >
                 <UserRoundSearch className="size-4" aria-hidden="true" />
@@ -285,7 +297,7 @@ export function EventTimeline({
     )
   }
 
-  const groups = groupRows(rowVirtualizer.getVirtualItems(), rows)
+  const groups = groupRows(visibleItems, rows)
   const height = rowVirtualizer.getTotalSize()
   // 场尾不足一屏时，在列表内部预留刚好能把定位行滚到顶部的空间。
   const targetStart = contained && target >= 0 ? panelRows.measurementsCache[target]?.start : undefined

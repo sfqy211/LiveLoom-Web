@@ -112,7 +112,7 @@ describe("useSessionEvents", () => {
       if (params.has("after")) return responses.ok(eventPageResponse(series.slice(3), null, 4))
       return responses.ok({ ...eventPageResponse(series.slice(1, 3), after, 4), previous: before })
     }))
-    const options = { atMs: 2000, fromMs: 1000, toMs: 5000, author: "42", keyword: "100%" }
+    const options = { atMs: 2000, fromMs: 1000, toMs: 5000, q: "观众100%" }
     const { result } = renderHook(() => useSessionEvents(sessionId(1), options), { wrapper: createWrapper() })
     await waitFor(() => expect(result.current.hasPreviousPage).toBe(true))
     act(() => result.current.fetchPreviousPage())
@@ -128,8 +128,8 @@ describe("useSessionEvents", () => {
       expect(query.has("at_ms")).toBe(false)
       expect(query.get("from_ms")).toBe("1000")
       expect(query.get("to_ms")).toBe("5000")
-      expect(query.get("keyword")).toBe("100%")
-      expect(query.get("author")).toBe("42")
+      expect(query.get("q")).toBe("观众100%")
+      expect(query.has("author")).toBe(false)
     }
   })
 
