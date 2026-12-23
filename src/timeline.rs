@@ -34,6 +34,25 @@ fn valid_guild(value: &str) -> bool {
     !trimmed.is_empty() && trimmed.chars().count() <= 60 && !trimmed.chars().any(char::is_control)
 }
 
+/// B 站可能同时下发醒目留言的原文和翻译帧。只在比较时忽略显示字段，
+/// 原始批次、归档正文、作者、金额和时间仍按原值保留。
+pub(crate) fn comparison_payload(mut payload: serde_json::Value) -> serde_json::Value {
+    if payload["type"] == "superChat" && payload["scId"].as_u64().is_some_and(|id| id > 0) {
+        if let Some(fields) = payload.as_object_mut() {
+            // 翻译帧会省略值为 0 的标记，非零的审核状态仍须一致。
+            for name in ["transMark", "isAudited"] {
+                if fields.get(name).and_then(serde_json::Value::as_u64) == Some(0) {
+                    fields.remove(name);
+                }
+            }
+            for name in ["contentTrans", "messageFontColor", "duration", "token"] {
+                fields.remove(name);
+            }
+        }
+    }
+    payload
+}
+
 pub(crate) fn validate(batch: &Batch) -> Result<(), ApiError> {
     if !decimal_id(&batch.streamer_uid) || !decimal_id(&batch.room_id) {
         return Err(ApiError::invalid("invalid streamer_uid or room_id"));
@@ -69,14 +88,12 @@ pub(crate) fn validate(batch: &Batch) -> Result<(), ApiError> {
         {
             return Err(ApiError::invalid("invalid event"));
         }
-        // 同一 message id 出现不同内容即冲突：共享事件没有实现 PartialEq，
-        // 用规范序列化做逐字节比较。
-        let canonical = serde_json::to_vec(event)?;
-        match by_id.insert(event.id.clone(), canonical.clone()) {
-            Some(previous) if previous != canonical => {
+        if let Some(previous) = by_id.insert(&event.id, event) {
+            if comparison_payload(serde_json::to_value(previous)?)
+                != comparison_payload(serde_json::to_value(event)?)
+            {
                 return Err(ApiError::conflict("message_id has conflicting content"));
             }
-            _ => {}
         }
     }
     Ok(())

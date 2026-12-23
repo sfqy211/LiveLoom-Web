@@ -198,17 +198,19 @@ impl Archive {
             })
             .collect::<Result<Vec<_>, ApiError>>()?;
         let events = Value::Array(events);
-        let conflict = tx
-            .query_opt(
-                "SELECT 1 FROM jsonb_to_recordset($2) AS incoming(message_id text, payload jsonb)
-             JOIN ll_events e ON e.session_id=$1 AND e.message_id=incoming.message_id
-             WHERE e.payload IS DISTINCT FROM incoming.payload
-             LIMIT 1",
+        let differences = tx
+            .query(
+                "SELECT e.payload, incoming.payload
+                 FROM jsonb_to_recordset($2) AS incoming(message_id text, payload jsonb)
+                 JOIN ll_events e ON e.session_id=$1 AND e.message_id=incoming.message_id
+                 WHERE e.payload IS DISTINCT FROM incoming.payload",
                 &[&id, &events],
             )
             .await?;
-        if conflict.is_some() {
-            return Err(ApiError::conflict("message_id has conflicting content"));
+        for row in differences {
+            if timeline::comparison_payload(row.get(0)) != timeline::comparison_payload(row.get(1)) {
+                return Err(ApiError::conflict("message_id has conflicting content"));
+            }
         }
         tx.execute(
             "INSERT INTO ll_events (session_id,message_id,event_type,category,uid,username,event_ts_ms,payload,from_submission)

@@ -2874,3 +2874,35 @@ async fn recognition_versions_are_isolated() {
     assert_eq!(client.get(query).header("cookie",&admin).send().await.unwrap().status(),StatusCode::NOT_FOUND);
     db.drop_schema().await;
 }
+
+#[tokio::test]
+#[ignore = "requires LIVELOOM_TEST_DATABASE_URL pointing to PostgreSQL"]
+async fn super_chat_translation_does_not_reject_neighboring_messages() {
+    let db = TestDb::new().await;
+    let server = serve(&db.url).await;
+    let client = Client::new();
+    let (_, token) = issue_node(&client, &format!("{}/api/v1/nodes", server.base), "SC").await;
+    let mut original = event_at(START, "superChat", "123", 1000, "同一条醒目留言");
+    original["scId"] = json!(123);
+    original["duration"] = json!(5);
+    original["messageFontColor"] = json!("#ffffff");
+    original["transMark"] = json!(0);
+    original["isAudited"] = json!(0);
+    let mut translated = original.clone();
+    translated["duration"] = json!(4);
+    translated["messageFontColor"] = Value::Null;
+    translated["contentTrans"] = json!("translation");
+    translated["token"] = json!("variant");
+    translated.as_object_mut().unwrap().remove("transMark");
+    translated.as_object_mut().unwrap().remove("isAudited");
+    let together = batch(vec![original, translated.clone(), event("chat", 2000, "普通弹幕")]);
+    assert_eq!(upload(&client, &server, &token, &together).await.status(), StatusCode::OK);
+    let later = batch(vec![translated.clone()]);
+    assert_eq!(upload(&client, &server, &token, &later).await.status(), StatusCode::OK);
+    let events = get_events(&client, &server.base, session_id("42", START, 0), &[]).await;
+    assert_eq!(events["total"], 2);
+    translated["content"] = json!("正文变化");
+    let changed = batch(vec![translated]);
+    assert_eq!(upload(&client, &server, &token, &changed).await.status(), StatusCode::CONFLICT);
+    db.drop_schema().await;
+}
