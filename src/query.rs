@@ -116,12 +116,14 @@ pub struct StreamerListQuery {
 
 #[derive(Debug, Deserialize)]
 pub struct EventSearch {
+    /// 搜索框使用 q，保留 author 和 keyword 的独立筛选语义。
+    pub q: Option<String>,
     pub author: Option<String>,
     pub keyword: Option<String>,
 }
 
 impl EventSearch {
-    fn terms(&self) -> Result<(Option<&str>, Option<&str>), ApiError> {
+    fn terms(&self) -> Result<(Option<&str>, Option<&str>, Option<&str>), ApiError> {
         let author = self
             .author
             .as_deref()
@@ -135,15 +137,25 @@ impl EventSearch {
         if author.is_some_and(|s| s.len() > 512) || keyword.is_some_and(|s| s.len() > 1024) {
             return Err(ApiError::invalid("search term too long"));
         }
-        Ok((author, keyword))
+        Ok((author, keyword, search_term(self.q.as_deref())?))
     }
 }
 
-// 热度与列表使用同一匹配条件。数字按 UID 精确匹配，其余按字面量搜索。
+pub(crate) fn search_term(term: Option<&str>) -> Result<Option<&str>, ApiError> {
+    let term = term.map(str::trim).filter(|s| !s.is_empty());
+    if term.is_some_and(|s| s.len() > 1024 || s.contains('\0')) {
+        return Err(ApiError::invalid("invalid search term"));
+    }
+    Ok(term)
+}
+
+// 热度和列表共用字面匹配规则，纯数字也按普通文本处理。
 const EVENT_SEARCH: &str = "session_id=$1
-    AND ($2::text IS NULL OR CASE WHEN $2 ~ '^[0-9]+$' THEN uid::text=$2
-                                  ELSE strpos(lower(username),lower($2))>0 END)
-    AND ($3::text IS NULL OR strpos(lower(payload->>'content'),lower($3))>0)";
+    AND ($2::text IS NULL OR strpos(lower(username),lower($2))>0)
+    AND ($3::text IS NULL OR strpos(lower(payload->>'content'),lower($3))>0)
+    AND ($4::text IS NULL
+         OR strpos(lower(username),lower($4))>0
+         OR strpos(lower(payload->>'content'),lower($4))>0)";
 
 /// 场次事件列表的查询参数。
 #[derive(Debug, Deserialize)]
@@ -549,7 +561,7 @@ async fn fetch_event_heat(
     session_id: Uuid,
     search: &EventSearch,
 ) -> Result<(EventCounts, Vec<HeatPoint>), ApiError> {
-    let (author, keyword) = search.terms()?;
+    let (author, keyword, q) = search.terms()?;
     // 与消息金额胶囊口径一致。礼物和上舰是千分之一元单价，醒目留言直接记元。
     // like 是单次互动数量，likes 是累计快照，不能逐条相加。
     let rows = db
@@ -566,7 +578,7 @@ async fn fetch_event_heat(
                     ELSE 0 END)::bigint
              FROM ll_events WHERE {EVENT_SEARCH}
              GROUP BY category, event_ts_ms / 60000 ORDER BY first_ms"),
-            &[&session_id, &author, &keyword],
+            &[&session_id, &author, &keyword, &q],
         )
         .await?;
     let mut counts = EventCounts::default();
@@ -1413,7 +1425,7 @@ pub async fn session_events(
         .or(query.after.as_deref())
         .map(|raw| parse_cursor(raw).ok_or_else(|| ApiError::invalid("invalid cursor")))
         .transpose()?;
-    let (author, keyword) = query.search.terms()?;
+    let (author, keyword, q) = query.search.terms()?;
     let db = state.connect().await?;
     if fetch_summary(&db, session_id).await?.is_none() {
         return Err(ApiError::not_found("unknown session"));
@@ -1421,14 +1433,15 @@ pub async fn session_events(
 
     let filter = format!(
         "{EVENT_SEARCH}
-        AND ($4::text IS NULL OR category=$4)
-        AND ($5::bigint IS NULL OR event_ts_ms >= $5)
-        AND ($6::bigint IS NULL OR event_ts_ms < $6)"
+        AND ($5::text IS NULL OR category=$5)
+        AND ($6::bigint IS NULL OR event_ts_ms >= $6)
+        AND ($7::bigint IS NULL OR event_ts_ms < $7)"
     );
     let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[
         &session_id,
         &author,
         &keyword,
+        &q,
         &category,
         &query.from_ms,
         &query.to_ms,
@@ -1455,10 +1468,10 @@ pub async fn session_events(
         let mut args = params.to_vec();
         let condition = if let Some((time, id)) = &cursor {
             args.extend_from_slice(&[time, id, &earlier_limit]);
-            "(event_ts_ms, message_id) < ($7, $8) ORDER BY event_ts_ms DESC, message_id DESC LIMIT $9"
+            "(event_ts_ms, message_id) < ($8, $9) ORDER BY event_ts_ms DESC, message_id DESC LIMIT $10"
         } else {
             args.extend_from_slice(&[&query.at_ms, &earlier_limit]);
-            "event_ts_ms < $7 ORDER BY event_ts_ms DESC, message_id DESC LIMIT $8"
+            "event_ts_ms < $8 ORDER BY event_ts_ms DESC, message_id DESC LIMIT $9"
         };
         rows = db
             .query(&format!("{select} AND {condition}"), &args)
@@ -1475,10 +1488,10 @@ pub async fn session_events(
         let mut args = params.to_vec();
         let condition = if let Some((time, id)) = &cursor {
             args.extend_from_slice(&[time, id, &remaining]);
-            "(event_ts_ms, message_id) > ($7, $8) ORDER BY event_ts_ms, message_id LIMIT $9"
+            "(event_ts_ms, message_id) > ($8, $9) ORDER BY event_ts_ms, message_id LIMIT $10"
         } else {
             args.extend_from_slice(&[&query.at_ms, &remaining]);
-            "($7::bigint IS NULL OR event_ts_ms >= $7) ORDER BY event_ts_ms, message_id LIMIT $8"
+            "($8::bigint IS NULL OR event_ts_ms >= $8) ORDER BY event_ts_ms, message_id LIMIT $9"
         };
         rows.extend(
             db.query(&format!("{select} AND {condition}"), &args)

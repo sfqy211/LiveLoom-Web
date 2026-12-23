@@ -198,6 +198,7 @@ pub(crate) async fn list(db: &impl GenericClient, id: Uuid) -> Result<Vec<Source
 
 #[derive(Deserialize, Default)]
 pub(crate) struct Selection {
+    pub q: Option<String>,
     pub run_id: Option<Uuid>,
     pub subtitle_run_id: Option<Uuid>,
     pub from_ms: Option<i64>,

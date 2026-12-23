@@ -654,7 +654,7 @@ async fn seeks_and_filters_events_in_both_directions() {
         &[
             ("from_ms", &from),
             ("to_ms", &at),
-            ("author", "42"),
+            ("author", "观众"),
             ("keyword", "100% off"),
         ],
     )
@@ -663,9 +663,32 @@ async fn seeks_and_filters_events_in_both_directions() {
     assert_eq!(matches["events"][0]["id"], "b");
     let named = get_events(&client, &server.base, id, &[("author", "路")]).await;
     assert_eq!(named["total"], 1);
+    // 只匹配数字昵称或正文，忽略 UID 为 99 的那条记录。同一条事件只计一次。
+    let mut by_name = event("name", 8_000, "99");
+    by_name["username"] = json!("游客99");
+    let by_text = event("text", 9_000, "99% OFF");
+    upload(&client, &server, &token, &batch(vec![by_name, by_text]))
+        .await.error_for_status().unwrap();
+    let numeric_name = get_events(&client, &server.base, id, &[("author", "99")]).await;
+    assert_eq!(numeric_name["total"], 1);
+    assert_eq!(numeric_name["events"][0]["id"], "name");
+    let unified = get_events(&client, &server.base, id, &[("q", "99"), ("limit", "1")]).await;
+    assert_eq!(unified["total"], 2);
+    assert_eq!(unified["events"][0]["id"], "name");
+    let tail = get_events(&client, &server.base, id, &[
+        ("q", "99"), ("after", unified["next"].as_str().unwrap()),
+    ]).await;
+    assert_eq!(tail["events"][0]["id"], "text");
+    let heat = get_json(&client, &format!("{}/api/v1/sessions/{id}?q=99", server.base)).await;
+    assert_eq!(heat["event_count"], 2);
+    assert_eq!(heat["heat"][0]["count"], 2);
+    let literal = get_events(&client, &server.base, id, &[("q", "99% off")]).await;
+    assert_eq!(literal["total"], 1);
+    let scoped = get_events(&client, &server.base, id, &[("q", "99"), ("to_ms", &(START + 9_000).to_string())]).await;
+    assert_eq!(scoped["total"], 1);
     let filtered = get_json(
         &client,
-        &format!("{}/api/v1/sessions/{id}?author=42&keyword=100%25", server.base),
+        &format!("{}/api/v1/sessions/{id}?author=观众&keyword=100%25", server.base),
     )
     .await;
     assert_eq!(filtered["event_count"], 2);
@@ -679,7 +702,7 @@ async fn seeks_and_filters_events_in_both_directions() {
             .map(|point| point[key].as_i64().unwrap())
             .sum::<i64>()
     };
-    assert_eq!(sum("chats"), 5);
+    assert_eq!(sum("chats"), 7);
     assert_eq!(sum("entries"), 1);
     assert_eq!(sum("likes"), 8);
     assert_eq!(sum("spend_milli_yuan"), 7500);
@@ -2696,6 +2719,18 @@ async fn subtitles_and_analysis_reports_ingest_and_query() {
         StatusCode::CONFLICT
     );
 
+    let root = format!("{}/api/v1/sessions/{id}", server.base);
+    let selected = get_json(&client, &format!("{root}/subtitles?q=欢迎")).await;
+    assert_eq!(selected["segments"].as_array().unwrap().len(), 1);
+    assert_eq!(selected["segments"][0]["text"], "欢迎来到直播间");
+    for term in ["打招呼", "问候", "向观众", "杂谈", "开场"] {
+        let found = get_json(&client, &format!("{root}/analyses?q={term}")).await;
+        assert_eq!(found["reports"].as_array().unwrap().len(), 1);
+    }
+    for (path, key) in [("analyses","reports"), ("subtitles","segments")] {
+        let missing = get_json(&client, &format!("{root}/{path}?q=不存在")).await;
+        assert_eq!(missing[key], json!([]));
+    }
     let reports = get_json(
         &client,
         &format!("{}/api/v1/sessions/{id}/analyses", server.base),

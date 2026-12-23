@@ -338,6 +338,7 @@ pub(crate) async fn session_subtitles(
     axum::extract::Query(selection): axum::extract::Query<crate::recognition::Selection>,
 ) -> Result<Json<Value>, ApiError> {
     let session_id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found("unknown session"))?;
+    let q = crate::query::search_term(selection.q.as_deref())?;
     let run = selection
         .select(&state, &headers, session_id, "subtitle")
         .await?;
@@ -361,8 +362,10 @@ pub(crate) async fn session_subtitles(
                  WHERE b.run_id=$2 AND NOT r.withdrawn
              )
              AND end_ms>coalesce($3::bigint,0) AND start_ms<coalesce($4::bigint,9223372036854775807)
+             AND ($5::text IS NULL OR strpos(lower(text),lower($5))>0
+                  OR strpos(lower(speaker),lower($5))>0)
              ORDER BY start_ms, end_ms, batch_id, seq",
-            &[&session_id,&run,&selection.from_ms,&selection.to_ms],
+            &[&session_id, &run, &selection.from_ms, &selection.to_ms, &q],
         )
         .await?;
     let segments: Vec<Value> = rows

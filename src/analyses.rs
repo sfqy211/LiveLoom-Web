@@ -238,6 +238,7 @@ pub(crate) async fn session_analyses(
     axum::extract::Query(selection): axum::extract::Query<crate::recognition::Selection>,
 ) -> Result<Json<Value>, ApiError> {
     let session_id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found("unknown session"))?;
+    let q = crate::query::search_term(selection.q.as_deref())?;
     let run = selection
         .select(&state, &headers, session_id, "analysis")
         .await?;
@@ -262,8 +263,14 @@ pub(crate) async fn session_analyses(
              WHERE a.session_id=$1 AND a.run_id=$2 AND NOT r.withdrawn
                AND s.withdrawn_at_ms IS NULL AND NOT s.merge_empty
                AND a.window_end_ms>coalesce($3::bigint,0) AND a.window_start_ms<coalesce($4::bigint,9223372036854775807)
+               AND ($5::text IS NULL OR strpos(lower(a.summary),lower($5))>0
+                  OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(a.topics || a.keywords) AS tag
+                             WHERE strpos(lower(tag),lower($5))>0)
+                  OR EXISTS (SELECT 1 FROM jsonb_array_elements(a.highlights) AS h
+                             WHERE strpos(lower(h->>'title'),lower($5))>0
+                                OR strpos(lower(h->>'detail'),lower($5))>0))
              ORDER BY a.window_start_ms, a.generated_at_ms, a.id",
-            &[&session_id,&run,&selection.from_ms,&selection.to_ms],
+            &[&session_id, &run, &selection.from_ms, &selection.to_ms, &q],
         )
         .await?;
     let reports: Vec<Value> = rows
