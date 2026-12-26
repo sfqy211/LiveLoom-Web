@@ -15,6 +15,8 @@ import { Route as ShowcaseRouteImport } from './routes/showcase'
 import { Route as StreamersRouteImport } from './routes/streamers'
 import { Route as SessionsSessionIdRouteImport } from './routes/sessions_.$sessionId'
 import { Route as StreamersUidRouteImport } from './routes/streamers_.$uid'
+import { Route as StreamersUidScheduleRouteImport } from './routes/streamers_.$uid_.schedule'
+import { Route as StreamersUidSongsRouteImport } from './routes/streamers_.$uid_.songs'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -46,6 +48,16 @@ const StreamersUidRoute = StreamersUidRouteImport.update({
   path: '/streamers/$uid',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StreamersUidScheduleRoute = StreamersUidScheduleRouteImport.update({
+  id: '/streamers_/$uid_/schedule',
+  path: '/streamers/$uid/schedule',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StreamersUidSongsRoute = StreamersUidSongsRouteImport.update({
+  id: '/streamers_/$uid_/songs',
+  path: '/streamers/$uid/songs',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -54,6 +66,8 @@ export interface FileRoutesByFullPath {
   '/streamers': typeof StreamersRoute
   '/sessions/$sessionId': typeof SessionsSessionIdRoute
   '/streamers/$uid': typeof StreamersUidRoute
+  '/streamers/$uid/schedule': typeof StreamersUidScheduleRoute
+  '/streamers/$uid/songs': typeof StreamersUidSongsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -62,6 +76,8 @@ export interface FileRoutesByTo {
   '/streamers': typeof StreamersRoute
   '/sessions/$sessionId': typeof SessionsSessionIdRoute
   '/streamers/$uid': typeof StreamersUidRoute
+  '/streamers/$uid/schedule': typeof StreamersUidScheduleRoute
+  '/streamers/$uid/songs': typeof StreamersUidSongsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -71,6 +87,8 @@ export interface FileRoutesById {
   '/streamers': typeof StreamersRoute
   '/sessions_/$sessionId': typeof SessionsSessionIdRoute
   '/streamers_/$uid': typeof StreamersUidRoute
+  '/streamers_/$uid_/schedule': typeof StreamersUidScheduleRoute
+  '/streamers_/$uid_/songs': typeof StreamersUidSongsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -81,6 +99,8 @@ export interface FileRouteTypes {
     | '/streamers'
     | '/sessions/$sessionId'
     | '/streamers/$uid'
+    | '/streamers/$uid/schedule'
+    | '/streamers/$uid/songs'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -89,6 +109,8 @@ export interface FileRouteTypes {
     | '/streamers'
     | '/sessions/$sessionId'
     | '/streamers/$uid'
+    | '/streamers/$uid/schedule'
+    | '/streamers/$uid/songs'
   id:
     | '__root__'
     | '/'
@@ -97,6 +119,8 @@ export interface FileRouteTypes {
     | '/streamers'
     | '/sessions_/$sessionId'
     | '/streamers_/$uid'
+    | '/streamers_/$uid_/schedule'
+    | '/streamers_/$uid_/songs'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -106,6 +130,8 @@ export interface RootRouteChildren {
   StreamersRoute: typeof StreamersRoute
   SessionsSessionIdRoute: typeof SessionsSessionIdRoute
   StreamersUidRoute: typeof StreamersUidRoute
+  StreamersUidScheduleRoute: typeof StreamersUidScheduleRoute
+  StreamersUidSongsRoute: typeof StreamersUidSongsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -152,6 +178,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StreamersUidRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/streamers_/$uid_/schedule': {
+      id: '/streamers_/$uid_/schedule'
+      path: '/streamers/$uid/schedule'
+      fullPath: '/streamers/$uid/schedule'
+      preLoaderRoute: typeof StreamersUidScheduleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/streamers_/$uid_/songs': {
+      id: '/streamers_/$uid_/songs'
+      path: '/streamers/$uid/songs'
+      fullPath: '/streamers/$uid/songs'
+      preLoaderRoute: typeof StreamersUidSongsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -162,6 +202,8 @@ const rootRouteChildren: RootRouteChildren = {
   StreamersRoute: StreamersRoute,
   SessionsSessionIdRoute: SessionsSessionIdRoute,
   StreamersUidRoute: StreamersUidRoute,
+  StreamersUidScheduleRoute: StreamersUidScheduleRoute,
+  StreamersUidSongsRoute: StreamersUidSongsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

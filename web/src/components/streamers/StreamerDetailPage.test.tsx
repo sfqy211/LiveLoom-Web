@@ -349,6 +349,67 @@ describe("StreamerDetailPage · normal", () => {
   })
 })
 
+describe("StreamerDetailPage · 页签", () => {
+  it("头部有「场次 / 歌单 / 日程」页签，当前页选中，切换后地址跟着变", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderDetail(undefined, [
+      profileHandler(),
+      sessionHandler(),
+      http.get("*/api/v1/songbook/songs", () => responses.ok({ items: [], next_cursor: null, total: 0 })),
+    ])
+
+    const tabs = await screen.findByRole("tablist", { name: "主播页面" })
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["场次", "歌单", "日程"])
+    expect(within(tabs).getByRole("tab", { name: "场次" })).toHaveAttribute("aria-selected", "true")
+    expect(within(tabs).getByRole("tab", { name: "歌单" })).toHaveAttribute("aria-selected", "false")
+    // 只有选中的那格在 Tab 顺序里
+    expect(within(tabs).getByRole("tab", { name: "歌单" })).toHaveAttribute("tabindex", "-1")
+    expect(within(tabs).getByRole("tab", { name: "场次" })).toHaveAttribute("tabindex", "0")
+
+    await user.click(within(tabs).getByRole("tab", { name: "歌单" }))
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/streamers/${STREAMERS[0].streamer_uid}/songs`))
+
+    const songsTabs = await screen.findByRole("tablist", { name: "主播页面" })
+    expect(within(songsTabs).getByRole("tab", { name: "歌单" })).toHaveAttribute("aria-selected", "true")
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1)
+  })
+
+  it("方向键在页签间切换并跟着移动焦点", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderDetail(undefined, [
+      profileHandler(),
+      sessionHandler(),
+      http.get("*/api/v1/songbook/songs", () => responses.ok({ items: [], next_cursor: null, total: 0 })),
+    ])
+    const tabs = await screen.findByRole("tablist", { name: "主播页面" })
+
+    within(tabs).getByRole("tab", { name: "场次" }).focus()
+    await user.keyboard("{ArrowRight}")
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/streamers/${STREAMERS[0].streamer_uid}/songs`))
+    expect(await screen.findByRole("tab", { name: "歌单" })).toHaveFocus()
+  })
+
+  it("从歌单页切回场次页，头部是同一位主播、同一个 h1", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}/songs?q=夜曲`, [
+      profileHandler(),
+      sessionHandler(),
+      http.get("*/api/v1/songbook/songs", () => responses.ok({ items: [], next_cursor: null, total: 0 })),
+    ])
+    const tabs = await screen.findByRole("tablist", { name: "主播页面" })
+    await user.click(within(tabs).getByRole("tab", { name: "场次" }))
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/streamers/${STREAMERS[0].streamer_uid}`))
+    // 切页签不带过去歌单页的搜索词
+    expect(router.state.location.search).toEqual({})
+    expect(await screen.findByRole("heading", { level: 1, name: "夜航星" })).toBeInTheDocument()
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1)
+  })
+})
+
 describe("StreamerDetailPage · 时间段与日期", () => {
   it.each([
     { label: "7 天", range: "7", from: "2026-12-07" },
