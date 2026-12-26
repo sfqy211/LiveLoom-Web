@@ -11,12 +11,30 @@ import {
 } from "@/test/fixtures/api-events"
 import { onlineSamples, roomChanges, sessionDetail, sessions } from "@/test/fixtures/api-sessions"
 import {
+  IDENTIFICATIONS, librarySongsFixture, lookupFixture, OCCURRENCES, reviewItemsFixture, SONGS,
+  songId, statsFixture,
+} from "@/test/fixtures/api-songbook"
+import {
   danmakuMessageSchema,
   eventPageSchema,
+  identificationSchema,
+  librarySongAdminSchema,
+  lookupResponseSchema,
   onlineSamplesResponseSchema,
+  rescanScopeSchema,
+  reviewItemSchema,
+  reviewListResponseSchema,
+  reviewStatusSchema,
   roomChangesResponseSchema,
   sessionDetailSchema,
   sessionListResponseSchema,
+  songbookCalendarResponseSchema,
+  songbookListResponseSchema,
+  songbookOccurrencesResponseSchema,
+  songbookSessionSongsResponseSchema,
+  songbookSongDetailSchema,
+  songSortSchema,
+  songbookStatsSchema,
 } from "."
 
 function parseEvent(wire: object) {
@@ -247,5 +265,115 @@ describe("envelope schemas", () => {
       roomChangesResponseSchema.parse({ session_id: sessions[0].session_id, changes: roomChanges }).changes,
     ).toEqual(roomChanges)
     expect(onlineSamplesResponseSchema.safeParse({ samples: [{ at_ms: "1", online: 1, high_energy: 1 }] }).success).toBe(false)
+  })
+})
+
+describe("identificationSchema", () => {
+  it("解析六种可信状态，字段保持契约里的可空性", () => {
+    for (const [status, value] of Object.entries(IDENTIFICATIONS)) {
+      expect(identificationSchema.parse(value)).toEqual(value)
+      expect(identificationSchema.parse(value).status).toBe(status)
+    }
+    expect(identificationSchema.parse(IDENTIFICATIONS.pending)).toEqual({
+      status: "pending", library_song_id: null, title: null, artist: null, score: 0,
+    })
+  })
+
+  it("拒绝契约之外的状态、非 UUID 的曲库 ID、缺字段", () => {
+    expect(identificationSchema.safeParse({ ...IDENTIFICATIONS.auto, status: "maybe" }).success).toBe(false)
+    expect(identificationSchema.safeParse({ ...IDENTIFICATIONS.auto, library_song_id: "123" }).success).toBe(false)
+    expect(identificationSchema.safeParse({ ...IDENTIFICATIONS.auto, title: undefined }).success).toBe(false)
+    expect(identificationSchema.safeParse({ ...IDENTIFICATIONS.auto, score: "0.9" }).success).toBe(false)
+  })
+
+  it("既有场次接口的 songs[] 可以带 identification；没有、为 null 或结构不对时当作没有", () => {
+    const base = { start_ms: 1, end_ms: 2, singing_ms: 1, needs_review: false }
+    const withSongs = (songs: object[]) => sessionDetailSchema.parse({ ...sessionDetail(), songs }).songs
+    expect(withSongs([{ ...base, identification: IDENTIFICATIONS.review }])?.[0].identification)
+      .toEqual(IDENTIFICATIONS.review)
+    expect(withSongs([base])?.[0]).not.toHaveProperty("identification")
+    expect(withSongs([{ ...base, identification: null }])?.[0].identification).toBeUndefined()
+    // 后端哪天多出一种状态：整场弹幕照常可读，只是这段演唱不显示识别结果
+    expect(withSongs([{ ...base, identification: { ...IDENTIFICATIONS.auto, status: "future" } }])?.[0].identification)
+      .toBeUndefined()
+  })
+})
+
+describe("songbook schemas", () => {
+  it("解析歌单列表、单曲摘要与「在哪些场唱过」", () => {
+    const list = songbookListResponseSchema.parse({ items: SONGS, next_cursor: "c2", total: 42 })
+    expect(list.items).toHaveLength(3)
+    expect(list.items[2].language).toBeNull()
+    expect(list.next_cursor).toBe("c2")
+    expect(songbookListResponseSchema.parse({ items: [], next_cursor: null, total: 0 })).toEqual({ items: [], next_cursor: null, total: 0 })
+    expect(songbookListResponseSchema.safeParse({ items: [], next_cursor: undefined, total: 0 }).success).toBe(false)
+
+    const { streamers, ...detail } = SONGS[0]
+    expect(songbookSongDetailSchema.parse(detail)).toEqual(detail)
+    expect(songbookSongDetailSchema.safeParse({ ...detail, streamers }).success).toBe(true)
+
+    const occurrences = songbookOccurrencesResponseSchema.parse({ items: OCCURRENCES, next_cursor: null })
+    expect(occurrences.items[0]).toMatchObject({ status: "confirmed", score: 1 })
+    expect(songbookOccurrencesResponseSchema.safeParse({ items: [{ ...OCCURRENCES[0], status: "ok" }], next_cursor: null }).success).toBe(false)
+  })
+
+  it("解析日历、场次演唱清单与统计", () => {
+    expect(songbookCalendarResponseSchema.parse({
+      month: "2026-12", truncated: false,
+      days: [{ date: "2026-12-13", sessions: [{ ...sessions[0], live_end_ms: null, cover_url: null, song_count: 7, identified_count: 5 }] }],
+    }).days[0].sessions[0]).toMatchObject({ song_count: 7, identified_count: 5, live_end_ms: null })
+    // 日历里的场次没有 event_count / observed_until_ms 这些摘要字段
+    expect(songbookCalendarResponseSchema.safeParse({ month: "2026-12", truncated: false, days: [] }).success).toBe(true)
+
+    const detail = songbookSessionSongsResponseSchema.parse({
+      session: { ...sessions[0], live_end_ms: null, cover_url: null },
+      songs: [{
+        start_ms: 2531000, end_ms: 2765000, singing_ms: 2200000, performance_type: "live_cover",
+        needs_review: false, announced_title: null, source_count: 1, identification: IDENTIFICATIONS.auto,
+      }],
+    })
+    expect(detail.songs[0]).toMatchObject({ announced_title: null, identification: { title: "夜曲" } })
+    expect(songbookSessionSongsResponseSchema.safeParse({
+      session: { ...sessions[0], live_end_ms: null, cover_url: null },
+      songs: [{ start_ms: 1, end_ms: 2, singing_ms: 1, performance_type: "live_cover", needs_review: false, announced_title: null, source_count: 1 }],
+    }).success).toBe(false)
+
+    expect(songbookStatsSchema.parse(statsFixture())).toEqual(statsFixture())
+    expect(songbookStatsSchema.safeParse({ ...statsFixture(), worker_enabled: "yes" }).success).toBe(false)
+  })
+
+  it("排序枚举只认 count / recent / title", () => {
+    expect(songSortSchema.options).toEqual(["count", "recent", "title"])
+    expect(songSortSchema.safeParse("popular").success).toBe(false)
+  })
+})
+
+describe("songbook admin schemas", () => {
+  it("解析曲库列表与在线歌词源的候选", () => {
+    const song = librarySongsFixture()[0]
+    expect(librarySongAdminSchema.parse(song)).toEqual(song)
+    expect(librarySongAdminSchema.safeParse({ ...song, source: "netease" }).success).toBe(false)
+    expect(librarySongAdminSchema.safeParse({ ...song, match_counts: { total: 1 } }).success).toBe(false)
+
+    const lookup = lookupResponseSchema.parse(lookupFixture())
+    expect(lookup.candidates).toHaveLength(2)
+    expect(lookup.candidates[0]).toMatchObject({ album: "十一月的萧邦", source_key: "lrclib:8123" })
+    expect(lookupResponseSchema.parse({ provider: "qq", candidates: [{ title: "夜曲", artist: "周杰伦", album: null, language: null, source_key: "k:1", lyrics: "…" }] }).candidates[0].album).toBeNull()
+  })
+
+  it("解析复核列表：候选、字幕与 song_ids", () => {
+    const list = reviewListResponseSchema.parse({ items: reviewItemsFixture(), next_cursor: null })
+    expect(list.items[0]).toMatchObject({ song_id: songId(1), asr_chars: 14 })
+    expect(list.items[0].candidates).toHaveLength(2)
+    expect(reviewItemSchema.safeParse({ ...reviewItemsFixture()[0], candidates: [{ title: "夜曲", artist: "周杰伦", score: 1 }] }).success).toBe(false)
+    expect(reviewStatusSchema.options).toEqual(["review", "none", "pending", "auto", "confirmed", "rejected", "any"])
+  })
+
+  it("重扫范围三选一，字段不能混", () => {
+    expect(rescanScopeSchema.parse({ scope: "all" })).toEqual({ scope: "all" })
+    expect(rescanScopeSchema.parse({ scope: "streamer", streamer_uid: "433351" })).toEqual({ scope: "streamer", streamer_uid: "433351" })
+    expect(rescanScopeSchema.parse({ scope: "session", session_id: sessions[0].session_id })).toMatchObject({ scope: "session" })
+    expect(rescanScopeSchema.safeParse({ scope: "session", streamer_uid: "433351" }).success).toBe(false)
+    expect(rescanScopeSchema.safeParse({ scope: "everything" }).success).toBe(false)
   })
 })

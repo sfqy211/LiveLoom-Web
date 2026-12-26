@@ -352,6 +352,44 @@ export const eventCountsSchema = z.object({
   activity: z.int(),
 })
 
+/** 演唱识别的可信状态。 */
+export const IDENTIFICATION_STATUSES = ["pending", "auto", "confirmed", "review", "none", "rejected"] as const
+
+export type IdentificationStatus = (typeof IDENTIFICATION_STATUSES)[number]
+
+export const identificationStatusSchema = z.enum(IDENTIFICATION_STATUSES)
+
+/**
+ * 一段演唱的识别结果（「定歌名」）。
+ *
+ * - `pending`：尚未处理，没有歌名；
+ * - `auto`：自动识别且可信；
+ * - `confirmed`：人工确认或纠正；
+ * - `review`：有候选但不够可信，title / artist / library_song_id 是得分最高的那个候选（可能全为 null）；
+ * - `none`：没有达到下限的候选；`rejected`：人工判定「都不是」。后两种没有歌名。
+ */
+export const identificationSchema = z.object({
+  status: identificationStatusSchema,
+  library_song_id: uuidSchema.nullable(),
+  title: z.string().nullable(),
+  artist: z.string().nullable(),
+  score: z.number(),
+})
+
+export type Identification = z.output<typeof identificationSchema>
+
+/**
+ * 既有场次接口里的 `identification` 是后加的可选字段：结构对不上就当作没有
+ * （界面退回 title_guess 的显示），绝不让一段演唱的识别结果让整场弹幕都读不了。
+ */
+const optionalIdentification = z
+  .unknown()
+  .transform((value): Identification | undefined => {
+    const parsed = identificationSchema.safeParse(value)
+    return parsed.success ? parsed.data : undefined
+  })
+  .optional()
+
 /** GET /api/v1/sessions/{id}：摘要字段打平，外加各栏目事件数。 */
 export const sessionDetailSchema = sessionSummarySchema.extend({
   event_counts: eventCountsSchema,
@@ -375,6 +413,8 @@ export const sessionDetailSchema = sessionSummarySchema.extend({
     end_ms: z.int(),
     singing_ms: z.int(),
     needs_review: z.boolean(),
+    /** 「定歌名」的结果。老数据没有这个字段。 */
+    identification: optionalIdentification,
   })).optional(),
 })
 
@@ -679,3 +719,298 @@ export const adminSessionListResponseSchema = z.object({
 })
 
 export type AdminSessionListResponse = z.output<typeof adminSessionListResponseSchema>
+
+/* ==========================================================================
+ * 歌单 / 日程（「定歌名」的公开读接口，/api/v1/songbook/…）
+ * 时间戳一律 Unix 毫秒，日期一律北京时间；场次与歌曲的 ID 都是 UUID。
+ * ========================================================================== */
+
+export const SONG_SORTS = ["count", "recent", "title"] as const
+
+export type SongSort = (typeof SONG_SORTS)[number]
+
+export const songSortSchema = z.enum(SONG_SORTS)
+
+/** GET /songbook/songs 里的一首歌：曲库条目加上「谁唱过、唱了几次」。 */
+export const songbookSongSummarySchema = z.object({
+  library_song_id: uuidSchema,
+  title: z.string(),
+  artist: z.string(),
+  /** 语种标签，例如 "zh"。没有归类时为 null。 */
+  language: z.string().nullable(),
+  sing_count: z.int(),
+  session_count: z.int(),
+  first_sung_at_ms: z.int(),
+  last_sung_at_ms: z.int(),
+  streamers: z.array(z.object({
+    streamer_uid: z.string(),
+    streamer_name: z.string(),
+    sing_count: z.int(),
+  })),
+})
+
+export type SongbookSongSummary = z.output<typeof songbookSongSummarySchema>
+
+/** 按游标分页的列表信封。`next_cursor` 为 null 表示到底，不能再请求。 */
+export const songbookListResponseSchema = z.object({
+  items: z.array(songbookSongSummarySchema),
+  next_cursor: z.nullable(z.string()),
+  total: z.int(),
+})
+
+export type SongbookListResponse = z.output<typeof songbookListResponseSchema>
+
+/** GET /songbook/songs/{id}：单曲摘要，不带主播列表。 */
+export const songbookSongDetailSchema = songbookSongSummarySchema.omit({ streamers: true })
+
+export type SongbookSongDetail = z.output<typeof songbookSongDetailSchema>
+
+/** 一段演唱：这首歌在某一场的哪一个时刻唱的。 */
+export const songbookOccurrenceSchema = z.object({
+  session_id: uuidSchema,
+  streamer_uid: z.string(),
+  streamer_name: z.string(),
+  session_title: z.string(),
+  live_start_ms: z.int(),
+  start_ms: z.int(),
+  end_ms: z.int(),
+  status: identificationStatusSchema,
+  score: z.number(),
+})
+
+export type SongbookOccurrence = z.output<typeof songbookOccurrenceSchema>
+
+export const songbookOccurrencesResponseSchema = z.object({
+  items: z.array(songbookOccurrenceSchema),
+  next_cursor: z.nullable(z.string()),
+})
+
+export type SongbookOccurrencesResponse = z.output<typeof songbookOccurrencesResponseSchema>
+
+/** 日历里的一场：场次摘要加演唱计数。 */
+export const songbookCalendarSessionSchema = z.object({
+  session_id: uuidSchema,
+  streamer_uid: z.string(),
+  streamer_name: z.string(),
+  room_id: z.string(),
+  title: z.string(),
+  live_start_ms: z.int(),
+  live_end_ms: z.nullable(z.int()),
+  cover_url: z.nullable(z.string()),
+  song_count: z.int(),
+  identified_count: z.int(),
+})
+
+export type SongbookCalendarSession = z.output<typeof songbookCalendarSessionSchema>
+
+export const songbookDaySchema = z.object({
+  /** 北京时间日期 YYYY-MM-DD。 */
+  date: z.string(),
+  sessions: z.array(songbookCalendarSessionSchema),
+})
+
+export type SongbookDay = z.output<typeof songbookDaySchema>
+
+/** GET /songbook/calendar?month=YYYY-MM。`days` 只含有场次的日期；`truncated` 表示没有列全。 */
+export const songbookCalendarResponseSchema = z.object({
+  month: z.string(),
+  days: z.array(songbookDaySchema),
+  truncated: z.boolean(),
+})
+
+export type SongbookCalendarResponse = z.output<typeof songbookCalendarResponseSchema>
+
+export const songbookSessionSchema = songbookCalendarSessionSchema.omit({
+  song_count: true,
+  identified_count: true,
+})
+
+export type SongbookSession = z.output<typeof songbookSessionSchema>
+
+/** GET /songbook/sessions/{id}/songs 里的一首歌：一段演唱加识别结果。 */
+export const songbookSessionSongSchema = z.object({
+  start_ms: z.int(),
+  end_ms: z.int(),
+  singing_ms: z.int(),
+  performance_type: z.string(),
+  needs_review: z.boolean(),
+  /** 主播报幕时说的歌名；没有报幕为 null。 */
+  announced_title: z.nullable(z.string()),
+  source_count: z.int(),
+  identification: identificationSchema,
+})
+
+export type SongbookSessionSong = z.output<typeof songbookSessionSongSchema>
+
+export const songbookSessionSongsResponseSchema = z.object({
+  session: songbookSessionSchema,
+  songs: z.array(songbookSessionSongSchema),
+})
+
+export type SongbookSessionSongsResponse = z.output<typeof songbookSessionSongsResponseSchema>
+
+/* ==========================================================================
+ * 曲库与演唱识别（管理接口，/api/v1/admin/songbook/…）
+ * ========================================================================== */
+
+export const songbookStatsSchema = z.object({
+  library_count: z.int(),
+  disabled_count: z.int(),
+  pending_count: z.int(),
+  auto_count: z.int(),
+  confirmed_count: z.int(),
+  review_count: z.int(),
+  none_count: z.int(),
+  rejected_count: z.int(),
+  /** 曲库的修订号：每次改动加一，识别 worker 据此决定要不要重扫。 */
+  library_revision: z.int(),
+  worker_enabled: z.boolean(),
+})
+
+export type SongbookStats = z.output<typeof songbookStatsSchema>
+
+/** 曲库条目的来源：手工录入，或从在线歌词源（LRCLIB / QQ 音乐）抓取。 */
+export const LIBRARY_SOURCES = ["manual", "lrclib", "qq"] as const
+
+export type LibrarySource = (typeof LIBRARY_SOURCES)[number]
+
+export const librarySourceSchema = z.enum(LIBRARY_SOURCES)
+
+export const librarySongAdminSchema = z.object({
+  library_song_id: uuidSchema,
+  title: z.string(),
+  artist: z.string(),
+  aliases: z.array(z.string()),
+  language: z.nullable(z.string()),
+  lyrics: z.string(),
+  lyrics_preview: z.string(),
+  source: librarySourceSchema,
+  /** 在来源歌词源里的键；手工录入为 null。 */
+  source_key: z.nullable(z.string()),
+  disabled: z.boolean(),
+  match_counts: z.object({
+    auto: z.int(),
+    confirmed: z.int(),
+    review: z.int(),
+    total: z.int(),
+  }),
+  created_at_ms: z.int(),
+  updated_at_ms: z.int(),
+})
+
+export type LibrarySongAdmin = z.output<typeof librarySongAdminSchema>
+
+export const librarySongListResponseSchema = z.object({
+  items: z.array(librarySongAdminSchema),
+  next_cursor: z.nullable(z.string()),
+})
+
+export type LibrarySongListResponse = z.output<typeof librarySongListResponseSchema>
+
+export const LOOKUP_PROVIDERS = ["lrclib", "qq"] as const
+
+export type LookupProvider = (typeof LOOKUP_PROVIDERS)[number]
+
+export const lookupProviderSchema = z.enum(LOOKUP_PROVIDERS)
+
+export const lookupCandidateSchema = z.object({
+  title: z.string(),
+  artist: z.string(),
+  album: z.nullable(z.string()),
+  language: z.nullable(z.string()),
+  source_key: z.string(),
+  lyrics: z.string(),
+})
+
+export type LookupCandidate = z.output<typeof lookupCandidateSchema>
+
+/** POST /admin/songbook/lookup：在线歌词源的候选，最多 8 个。 */
+export const lookupResponseSchema = z.object({
+  provider: lookupProviderSchema,
+  candidates: z.array(lookupCandidateSchema),
+})
+
+export type LookupResponse = z.output<typeof lookupResponseSchema>
+
+/** 演唱识别复核的筛选：按可信状态；`any` 不过滤。 */
+export const REVIEW_STATUSES = ["review", "none", "pending", "auto", "confirmed", "rejected", "any"] as const
+
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number]
+
+export const reviewStatusSchema = z.enum(REVIEW_STATUSES)
+
+export const reviewCandidateSchema = z.object({
+  library_song_id: uuidSchema,
+  title: z.string(),
+  artist: z.string(),
+  score: z.number(),
+})
+
+export type ReviewCandidate = z.output<typeof reviewCandidateSchema>
+
+export const reviewItemSchema = z.object({
+  /** 操作对象：PUT /admin/songbook/matches/{song_id}。 */
+  song_id: uuidSchema,
+  /** 合并到这一段演唱上的全部 song_id。 */
+  song_ids: z.array(uuidSchema),
+  session_id: uuidSchema,
+  streamer_uid: z.string(),
+  streamer_name: z.string(),
+  session_title: z.string(),
+  live_start_ms: z.int(),
+  start_ms: z.int(),
+  end_ms: z.int(),
+  singing_ms: z.int(),
+  performance_type: z.string(),
+  announced_title: z.nullable(z.string()),
+  needs_review: z.boolean(),
+  source_count: z.int(),
+  identification: identificationSchema,
+  candidates: z.array(reviewCandidateSchema),
+  /** 区间内的字幕按时间拼接，最多 2000 字符。 */
+  asr_text: z.string(),
+  asr_chars: z.int(),
+})
+
+export type ReviewItem = z.output<typeof reviewItemSchema>
+
+export const reviewListResponseSchema = z.object({
+  items: z.array(reviewItemSchema),
+  next_cursor: z.nullable(z.string()),
+})
+
+export type ReviewListResponse = z.output<typeof reviewListResponseSchema>
+
+/** PUT /admin/songbook/matches/{song_id} 的请求体，四选一。 */
+export const matchActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("confirm") }),
+  z.object({ action: z.literal("correct"), library_song_id: uuidSchema }),
+  z.object({ action: z.literal("reject") }),
+  z.object({ action: z.literal("reset") }),
+])
+
+export type MatchAction = z.output<typeof matchActionSchema>
+
+export const matchResultSchema = z.object({
+  affected_song_ids: z.array(uuidSchema),
+  identification: identificationSchema,
+})
+
+export type MatchResult = z.output<typeof matchResultSchema>
+
+/** POST /admin/songbook/rescan 的重扫范围，三选一。 */
+export const rescanScopeSchema = z.discriminatedUnion("scope", [
+  z.object({ scope: z.literal("session"), session_id: uuidSchema }),
+  z.object({ scope: z.literal("streamer"), streamer_uid: z.string() }),
+  z.object({ scope: z.literal("all") }),
+])
+
+export type RescanScope = z.output<typeof rescanScopeSchema>
+
+export const rescanResultSchema = z.object({
+  queued: z.int(),
+  processed: z.int(),
+  remaining: z.int(),
+})
+
+export type RescanResult = z.output<typeof rescanResultSchema>

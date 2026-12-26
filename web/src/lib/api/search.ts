@@ -4,7 +4,7 @@
  */
 import { fromDateInput } from "@/lib/format"
 import { z } from "zod"
-import { categorySchema, uuidSchema } from "./schemas"
+import { categorySchema, songSortSchema, uuidSchema } from "./schemas"
 
 /**
  * 路由默认用 JSON.parse 读 search 值："433351" 会变成 number、"true" 变成 boolean。
@@ -65,14 +65,49 @@ export function parseStreamerUid(value: string): string | null {
   return /^\d{1,20}$/.test(value) ? value : null
 }
 
-/** 场次详情页的栏目筛选。非法分类被丢弃，后端会按「全部栏目」返回。 */
+/** URL 上的毫秒时刻：只认十进制数字，并且是安全整数范围内的非负数。 */
+const atMsSchema = searchScalar
+  .refine((value) => /^\d{1,16}$/.test(value))
+  .transform((value) => Number(value))
+
+/** 场次详情页的条件：栏目筛选与深链定位的时刻。非法值由 schema 丢弃，后端会按「全部栏目」返回。 */
 export const sessionSearchSchema = z
   .object({
     category: categorySchema.optional().catch(undefined),
+    /** 打开即定位到这一刻（Unix 毫秒）。链接里是字符串；负数、小数、非数字一律丢弃。 */
+    at: atMsSchema.optional().catch(undefined),
   })
   .catch({})
 
 export type SessionSearch = z.output<typeof sessionSearchSchema>
+
+/** 北京时间的月份 YYYY-MM。 */
+const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/
+const monthSchema = searchScalar.refine((month) => MONTH_PATTERN.test(month))
+
+/**
+ * 歌单页的条件：`q` 搜索词（最长 100 字符）、`sort` 排序、`song` 选中的曲库条目。
+ * 没有排序就是「演唱最多」，没有 song 就不展开明细。
+ */
+export const songbookSearchSchema = z
+  .object({
+    q: searchScalar.refine((value) => value.length > 0 && value.length <= 100).optional().catch(undefined),
+    sort: songSortSchema.optional().catch(undefined),
+    song: uuidSchema.optional().catch(undefined),
+  })
+  .catch({})
+
+export type SongbookSearch = z.output<typeof songbookSearchSchema>
+
+/** 日程页的条件：`month` 正在看哪个月，`day` 选中的日期。两者都要是合法的日历值。 */
+export const scheduleSearchSchema = z
+  .object({
+    month: monthSchema.optional().catch(undefined),
+    day: daySchema.optional().catch(undefined),
+  })
+  .catch({})
+
+export type ScheduleSearch = z.output<typeof scheduleSearchSchema>
 
 /** 路径里的场次 ID：合法 UUID 返回小写规范形式，其余返回 null（交给路由渲染 404）。 */
 export function parseSessionId(value: string): string | null {

@@ -19,11 +19,14 @@ import {
   sessionId,
   UNKNOWN_SESSION_ID,
 } from "@/test/fixtures/api-sessions"
+import { OCCURRENCES, SONGS } from "@/test/fixtures/api-songbook"
 import {
   useSessionDetail,
   useSessionEvents,
   useSessionOnline,
   useSessionRoomChanges,
+  useSongbookOccurrences,
+  useSongbookSongs,
 } from "."
 
 const mock = createApiMock()
@@ -374,5 +377,114 @@ describe("useSessionDetail / useSessionOnline / useSessionRoomChanges", () => {
 
     await clock.advanceTo(3 * INTERVAL, () => count("/room-changes") >= 3 && count(detailPath) >= 3)
     expect(count("/online")).toBe(1)
+  })
+})
+
+/** 像真后端那样按 cursor 逐页吐数据的歌单接口。 */
+function pagedSongs(pages: Array<{ items: object[]; next_cursor: string | null; total: number }>) {
+  return http.get(API_PATH.songbookSongs, ({ request }) => {
+    const cursor = new URL(request.url).searchParams.get("cursor")
+    const index = cursor === null ? 0 : pages.findIndex((page) => page.next_cursor === cursor) + 1
+    return responses.ok(pages[index] ?? { items: [], next_cursor: null, total: 0 })
+  })
+}
+
+const songListRequests = () => requestsTo(mock.requests, "/api/v1/songbook/songs")
+
+describe("useSongbookSongs", () => {
+  it("首页不带 cursor，带回 total；next_cursor 为 null 就没有下一页，再按也不会多请求", async () => {
+    mock.reset(pagedSongs([{ items: SONGS.slice(0, 2), next_cursor: null, total: 2 }]))
+
+    const { result } = renderHook(() => useSongbookSongs("433351", { sort: "count" }), { wrapper: createWrapper() })
+    expect(result.current.isPending).toBe(true)
+    expect(result.current.items).toEqual([])
+    await waitFor(() => expect(result.current.isPending).toBe(false))
+
+    expect(result.current.items.map((song) => song.title)).toEqual(["夜曲", "晴天"])
+    expect(result.current.total).toBe(2)
+    expect(result.current.hasNextPage).toBe(false)
+    expect(songListRequests()[0].searchParams.get("streamer_uid")).toBe("433351")
+    expect(songListRequests()[0].searchParams.has("cursor")).toBe(false)
+
+    act(() => result.current.fetchNextPage())
+    expect(songListRequests()).toHaveLength(1)
+  })
+
+  it("有 next_cursor 时带上它请求下一页，摊平两页并去掉重叠，到底后停止", async () => {
+    mock.reset(pagedSongs([
+      { items: SONGS.slice(0, 2), next_cursor: "c2", total: 3 },
+      // 第二页开头把第一页的末尾又带了一遍
+      { items: SONGS.slice(1), next_cursor: null, total: 3 },
+    ]))
+
+    const { result } = renderHook(() => useSongbookSongs("433351", { sort: "count" }), { wrapper: createWrapper() })
+    await waitFor(() => expect(result.current.isPending).toBe(false))
+    expect(result.current.hasNextPage).toBe(true)
+
+    act(() => result.current.fetchNextPage())
+    await waitFor(() => expect(result.current.items).toHaveLength(3))
+
+    expect(result.current.items.map((song) => song.title)).toEqual(["夜曲", "晴天", "Lemon"])
+    expect(result.current.hasNextPage).toBe(false)
+    expect(songListRequests()).toHaveLength(2)
+    expect(songListRequests()[1].searchParams.get("cursor")).toBe("c2")
+    expect(result.current.total).toBe(3)
+  })
+
+  it("关键词与排序进缓存键：切回去命中缓存，不再发请求", async () => {
+    mock.reset(pagedSongs([{ items: SONGS, next_cursor: null, total: 3 }]))
+
+    const { result, rerender } = renderHook(
+      ({ q, sort }: { q?: string; sort: "count" | "recent" }) => useSongbookSongs("433351", { q, sort }),
+      { wrapper: createWrapper(), initialProps: { sort: "count" } },
+    )
+    await waitFor(() => expect(result.current.isPending).toBe(false))
+
+    rerender({ q: "夜曲", sort: "recent" })
+    await waitFor(() => expect(songListRequests()).toHaveLength(2))
+    expect(songListRequests()[1].searchParams.get("q")).toBe("夜曲")
+    expect(songListRequests()[1].searchParams.get("sort")).toBe("recent")
+    await waitFor(() => expect(result.current.isPlaceholderData).toBe(false))
+
+    rerender({ sort: "count" })
+    expect(result.current.isPlaceholderData).toBe(false)
+    expect(songListRequests()).toHaveLength(2)
+  })
+
+  it("报错时把错误的种类交出去，不把失败伪装成空列表", async () => {
+    mock.reset(http.get(API_PATH.songbookSongs, () => responses.unavailable()))
+
+    const { result } = renderHook(() => useSongbookSongs("433351", { sort: "count" }), { wrapper: createWrapper() })
+    await waitFor(() => expect(result.current.isError).toBe(true))
+
+    expect(result.current.error?.kind).toBe("http")
+    expect(result.current.total).toBeUndefined()
+    expect(result.current.hasNextPage).toBe(false)
+  })
+})
+
+describe("useSongbookOccurrences", () => {
+  it("没有选中歌曲时不发请求；启用后按游标翻页", async () => {
+    mock.reset(http.get(API_PATH.songbookOccurrences, ({ request }) => responses.ok(
+      new URL(request.url).searchParams.has("cursor") ? { items: [], next_cursor: null } : { items: [{ ...OCCURRENCES[0] }], next_cursor: "next" },
+    )))
+
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useSongbookOccurrences("10000000-0000-4000-8000-000000000001", { enabled }),
+      { wrapper: createWrapper(), initialProps: { enabled: false } },
+    )
+    expect(requestsTo(mock.requests, "/occurrences")).toHaveLength(0)
+
+    rerender({ enabled: true })
+    await waitFor(() => expect(result.current.items).toHaveLength(1))
+    expect(result.current.hasNextPage).toBe(true)
+
+    act(() => result.current.fetchNextPage())
+    await waitFor(() => expect(result.current.hasNextPage).toBe(false))
+    const urls = requestsTo(mock.requests, "/occurrences")
+    expect(urls).toHaveLength(2)
+    expect(urls[0].pathname).toBe("/api/v1/songbook/songs/10000000-0000-4000-8000-000000000001/occurrences")
+    expect(urls[0].searchParams.has("cursor")).toBe(false)
+    expect(urls[1].searchParams.get("cursor")).toBe("next")
   })
 })

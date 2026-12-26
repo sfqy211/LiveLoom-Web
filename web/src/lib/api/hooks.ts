@@ -10,6 +10,7 @@ import {
   useInfiniteQuery,
   useQuery,
   type InfiniteData,
+  type QueryClient,
   type QueryKey,
   type UseQueryResult,
 } from "@tanstack/react-query"
@@ -21,12 +22,26 @@ import {
   adminLogout,
   ApiError,
   EVENTS_PAGE_LIMIT,
+  createLibrarySong,
+  deleteLibrarySong,
   fetchEventPage,
+  fetchLibrarySongs,
   fetchOnline,
   fetchOverview,
   ping,
   fetchRoomChanges,
   fetchSessionDetail,
+  fetchSongbookCalendar,
+  fetchSongbookOccurrences,
+  fetchSongbookReviews,
+  fetchSongbookSessionSongs,
+  fetchSongbookSong,
+  fetchSongbookSongs,
+  fetchSongbookStats,
+  lookupLyrics,
+  patchLibrarySong,
+  rescanSongbook,
+  updateSongMatch,
   fetchAdminSession,
   fetchAdminSessionList,
   fetchSessionList,
@@ -39,11 +54,21 @@ import {
   type AdminSessionListParams,
   type EventPageParams,
   type EventSearch,
+  type LibrarySongInput,
+  type LibrarySongListParams,
+  type LibrarySongPatch,
+  type LookupInput,
   type LoginInput,
+  type ReviewListParams,
   type SessionPage,
   type StreamerListParams,
   type StreamerProfileParams,
 } from "./client"
+import type {
+  MatchAction,
+  RescanScope,
+  SongSort,
+} from "./schemas"
 import type {
   AdminSession,
   Analyses,
@@ -51,10 +76,25 @@ import type {
   OverviewRange,
   AdminSessionListResponse,
   EventPage,
+  LibrarySongAdmin,
+  LibrarySongListResponse,
+  LookupResponse,
+  MatchResult,
   OnlineSample,
   Overview,
+  RescanResult,
+  ReviewItem,
+  ReviewListResponse,
   RoomChange,
   SessionDetail,
+  SongbookCalendarResponse,
+  SongbookOccurrencesResponse,
+  SongbookListResponse,
+  SongbookSessionSongsResponse,
+  SongbookSongDetail,
+  SongbookSongSummary,
+  SongbookOccurrence,
+  SongbookStats,
   StreamerProfileResponse,
   StreamerSummary,
   StreamerTaxonomy,
@@ -109,6 +149,40 @@ export const sessionKeys = {
   subtitles: (sessionId: string) => ["sessions", sessionId, "subtitles"] as const,
   analyses: (sessionId: string) => ["sessions", sessionId, "analyses"] as const,
   roomChanges: (sessionId: string) => ["sessions", sessionId, "room-changes"] as const,
+}
+
+/**
+ * 歌单与日程的缓存键。
+ *
+ * 按主播查的那部分挂在 `["streamers", uid, "songbook", …]` 之下：`useSetStreamerProfile` 和撤回场次
+ * 都是按 `["streamers"]` 前缀失效的，主播资料一变，歌单和日历会一起刷新。
+ * 某一场的歌曲清单挂在 `["sessions", id, …]` 之下，和这一场的详情共用前缀。
+ */
+export const songbookKeys = {
+  songs: (uid: string, params: { q?: string; sort: SongSort }) =>
+    ["streamers", uid, "songbook", "songs", params.q?.trim() || null, params.sort] as const,
+  /** 单曲摘要与「在哪些场唱过」不属于任何一位主播，单独成根。 */
+  song: (librarySongId: string) => ["songbook", "songs", librarySongId] as const,
+  occurrences: (librarySongId: string) =>
+    ["songbook", "songs", librarySongId, "occurrences"] as const,
+  calendar: (uid: string, month: string) => ["streamers", uid, "songbook", "calendar", month] as const,
+  sessionSongs: (sessionId: string) => ["sessions", sessionId, "songbook-songs"] as const,
+}
+
+/** 管理端曲库与演唱识别的缓存键。都在 `["admin", …]` 之下，换账号时随管理端一起清掉。 */
+export const songbookAdminKeys = {
+  stats: ["admin", "songbook", "stats"] as const,
+  library: (params: { q?: string; includeDisabled?: boolean }) =>
+    ["admin", "songbook", "songs", params.q?.trim() || null, params.includeDisabled ?? false] as const,
+  reviews: (params: { status: string; streamerUid?: string; q?: string }) =>
+    [
+      "admin",
+      "songbook",
+      "reviews",
+      params.status,
+      params.streamerUid?.trim() || null,
+      params.q?.trim() || null,
+    ] as const,
 }
 
 type Cursor = { before: string } | { after: string } | null
@@ -485,5 +559,253 @@ export function useSiteStatus(): UseQueryResult<number, ApiError> {
     queryFn: () => ping(),
     refetchInterval: 30_000,
     retry: false,
+  })
+}
+
+/* ---- 歌单 / 日程 ---- */
+
+/** 游标分页的一页：`next_cursor` 为 null 表示到底。 */
+interface CursorPage<T> {
+  items: T[]
+  next_cursor: string | null
+}
+
+/** 歌单、复核这类「加载更多」列表的返回值。 */
+export interface CursorResult<T, P extends CursorPage<T> = CursorPage<T>> {
+  /** 已加载的条目，按先后顺序摊平、去重。 */
+  items: T[]
+  /** 已加载的各页原文；只用第一页的附加字段（比如总数）时从这里取。 */
+  pages: P[]
+  isPending: boolean
+  isError: boolean
+  error: ApiError | null
+  /** 条件变了但新数据还没回来：列表里还是上一份数据。 */
+  isPlaceholderData: boolean
+  isFetchingNextPage: boolean
+  hasNextPage: boolean
+  fetchNextPage: () => void
+  refetch: () => void
+}
+
+/**
+ * 游标分页的基础实现。首页不带 cursor，之后每页带上上一页的 `next_cursor`；
+ * 后端给出 null 就没有下一页，TanStack Query 不会再发请求。
+ */
+function useCursorQuery<T, P extends CursorPage<T>>(
+  queryKey: QueryKey,
+  queryFn: (cursor: string | null, signal: AbortSignal) => Promise<P>,
+  itemKey: (item: T) => string,
+  keepPrevious: boolean,
+  enabled = true,
+): CursorResult<T, P> {
+  const query = useInfiniteQuery<P, ApiError, InfiniteData<P, string | null>, QueryKey, string | null>({
+    queryKey,
+    queryFn: ({ pageParam, signal }) => queryFn(pageParam, signal),
+    enabled,
+    initialPageParam: null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
+    retry,
+  })
+  // 翻页或重取时页与页之间可能重叠，按键去重，免得列表里出现两行同一首歌
+  const pages = query.data?.pages ?? EMPTY_PAGES
+  const items = useMemo(() => {
+    const seen = new Set<string>()
+    const result: T[] = []
+    for (const page of pages) {
+      for (const item of page.items) {
+        if (seen.has(itemKey(item))) continue
+        seen.add(itemKey(item))
+        result.push(item)
+      }
+    }
+    return result
+  }, [pages, itemKey])
+  return {
+    items,
+    pages,
+    isPending: query.isPending,
+    isError: query.isError,
+    error: query.error,
+    isPlaceholderData: query.isPlaceholderData,
+    isFetchingNextPage: query.isFetchingNextPage,
+    hasNextPage: query.hasNextPage,
+    fetchNextPage: () => void query.fetchNextPage({ cancelRefetch: false }),
+    refetch: () => void query.refetch(),
+  }
+}
+
+const EMPTY_PAGES: never[] = []
+
+/** 某位主播唱过的歌。`total` 是第一页带回的总首数，不受分页影响。 */
+export function useSongbookSongs(
+  uid: string,
+  params: { q?: string; sort: SongSort },
+): CursorResult<SongbookSongSummary, SongbookListResponse> & { total: number | undefined } {
+  const result = useCursorQuery<SongbookSongSummary, SongbookListResponse>(
+    songbookKeys.songs(uid, params),
+    (cursor, signal) => fetchSongbookSongs({ streamerUid: uid, q: params.q, sort: params.sort, cursor }, signal),
+    libraryKey,
+    // 换排序、改关键词时先留着上一份列表，不要闪一下骨架
+    true,
+  )
+  const first: SongbookListResponse | undefined = result.pages[0]
+  return { ...result, total: first?.total }
+}
+
+const libraryKey = (song: { library_song_id: string }) => song.library_song_id
+
+/** 单曲摘要。`enabled` 由页面决定：没有选中歌曲时不发请求。 */
+export function useSongbookSong(
+  librarySongId: string,
+  options: { enabled?: boolean } = {},
+): UseQueryResult<SongbookSongDetail, ApiError> {
+  return useQuery<SongbookSongDetail, ApiError>({
+    queryKey: songbookKeys.song(librarySongId),
+    queryFn: ({ signal }) => fetchSongbookSong(librarySongId, signal),
+    enabled: options.enabled ?? true,
+    retry,
+  })
+}
+
+/** 这首歌在哪些场唱过：按直播时间降序，游标分页。 */
+export function useSongbookOccurrences(
+  librarySongId: string,
+  options: { enabled?: boolean } = {},
+): CursorResult<SongbookOccurrence, SongbookOccurrencesResponse> {
+  const enabled = options.enabled ?? true
+  return useCursorQuery<SongbookOccurrence, SongbookOccurrencesResponse>(
+    songbookKeys.occurrences(librarySongId),
+    (cursor, signal) => fetchSongbookOccurrences(librarySongId, { cursor }, signal),
+    occurrenceKey,
+    false,
+    enabled,
+  )
+}
+
+function occurrenceKey(item: SongbookOccurrence): string {
+  return `${item.session_id}:${item.start_ms}`
+}
+
+/** 某位主播某个月的日程。`month` 是北京时间 YYYY-MM。 */
+export function useSongbookCalendar(uid: string, month: string): UseQueryResult<SongbookCalendarResponse, ApiError> {
+  return useQuery<SongbookCalendarResponse, ApiError>({
+    queryKey: songbookKeys.calendar(uid, month),
+    queryFn: ({ signal }) => fetchSongbookCalendar(month, { streamerUid: uid }, signal),
+    placeholderData: keepPreviousData,
+    retry,
+  })
+}
+
+/** 某一场的演唱清单（含识别结果）。 */
+export function useSongbookSessionSongs(sessionId: string): UseQueryResult<SongbookSessionSongsResponse, ApiError> {
+  return useQuery<SongbookSessionSongsResponse, ApiError>({
+    queryKey: songbookKeys.sessionSongs(sessionId),
+    queryFn: ({ signal }) => fetchSongbookSessionSongs(sessionId, signal),
+    retry,
+  })
+}
+
+/* ---- 曲库与演唱识别（管理端） ---- */
+
+/** 曲库与复核的统计。曲库与复核两个面板共用同一份缓存。 */
+export function useSongbookStats(): UseQueryResult<SongbookStats, ApiError> {
+  return useQuery<SongbookStats, ApiError>({
+    queryKey: songbookAdminKeys.stats,
+    queryFn: ({ signal }) => fetchSongbookStats(signal),
+    retry,
+  })
+}
+
+export function useLibrarySongs(params: LibrarySongListParams): CursorResult<LibrarySongAdmin, LibrarySongListResponse> {
+  return useCursorQuery<LibrarySongAdmin, LibrarySongListResponse>(
+    songbookAdminKeys.library(params),
+    (cursor, signal) => fetchLibrarySongs({ ...params, cursor }, signal),
+    libraryKey,
+    true,
+  )
+}
+
+/** 复核队列。`status` 默认 review（待确认）。 */
+export function useSongbookReviews(params: ReviewListParams): CursorResult<ReviewItem, ReviewListResponse> {
+  const status = params.status ?? "review"
+  return useCursorQuery<ReviewItem, ReviewListResponse>(
+    songbookAdminKeys.reviews({ status, streamerUid: params.streamerUid, q: params.q }),
+    (cursor, signal) => fetchSongbookReviews({ ...params, status, cursor }, signal),
+    reviewKey,
+    true,
+  )
+}
+
+const reviewKey = (item: { song_id: string }) => item.song_id
+
+/** 在线歌词源搜索候选。结果不进缓存：每次搜索都是一次新的请求。 */
+export function useLookupLyrics(): UseMutationResult<LookupResponse, ApiError, LookupInput> {
+  return useMutation({ mutationFn: lookupLyrics, gcTime: 0 })
+}
+
+/**
+ * 曲库改动、复核操作之后要刷新的缓存：管理端的曲库与复核列表、统计，
+ * 公开侧的歌单与日历，以及场次详情里的识别结果。
+ */
+function invalidateSongbook(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: ["admin", "songbook"] })
+  void queryClient.invalidateQueries({ queryKey: ["songbook"] })
+  void queryClient.invalidateQueries({ queryKey: ["sessions"] })
+  void queryClient.invalidateQueries({
+    predicate: (query) => query.queryKey[0] === "streamers" && query.queryKey[2] === "songbook",
+  })
+}
+
+export function useCreateLibrarySong(): UseMutationResult<LibrarySongAdmin, ApiError, LibrarySongInput> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: createLibrarySong,
+    onSuccess: () => invalidateSongbook(queryClient),
+  })
+}
+
+export function usePatchLibrarySong(): UseMutationResult<
+  LibrarySongAdmin,
+  ApiError,
+  { librarySongId: string; patch: LibrarySongPatch }
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ librarySongId, patch }) => patchLibrarySong(librarySongId, patch),
+    onSuccess: () => invalidateSongbook(queryClient),
+  })
+}
+
+export function useDeleteLibrarySong(): UseMutationResult<void, ApiError, string> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: deleteLibrarySong,
+    onSuccess: (_result, librarySongId) => {
+      queryClient.removeQueries({ queryKey: songbookKeys.song(librarySongId) })
+      invalidateSongbook(queryClient)
+    },
+  })
+}
+
+/** 复核：确认、纠正、驳回、重置共用一个接口，只是 body 不同。 */
+export function useSongMatch(): UseMutationResult<
+  MatchResult,
+  ApiError,
+  { songId: string; action: MatchAction }
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ songId, action }) => updateSongMatch(songId, action),
+    onSuccess: () => invalidateSongbook(queryClient),
+  })
+}
+
+/** 重新识别：按场次、主播或全站重扫。 */
+export function useSongbookRescan(): UseMutationResult<RescanResult, ApiError, RescanScope> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: rescanSongbook,
+    onSuccess: () => invalidateSongbook(queryClient),
   })
 }

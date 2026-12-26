@@ -37,20 +37,50 @@ import {
   streamerListResponseSchema,
   streamerProfileResponseSchema,
   streamerTaxonomySchema,
+  librarySongAdminSchema,
+  librarySongListResponseSchema,
+  lookupResponseSchema,
+  matchResultSchema,
+  rescanResultSchema,
+  reviewListResponseSchema,
+  songbookCalendarResponseSchema,
+  songbookListResponseSchema,
+  songbookOccurrencesResponseSchema,
+  songbookSessionSongsResponseSchema,
+  songbookSongDetailSchema,
+  songbookStatsSchema,
   type AdminSession,
   type AdminSessionListResponse,
   type OverviewRange,
   type SiteStatus,
   type Category,
   type EventPage,
+  type LibrarySongAdmin,
+  type LibrarySongListResponse,
+  type LibrarySource,
+  type LookupProvider,
+  type LookupResponse,
+  type MatchAction,
+  type MatchResult,
   type OnlineSample,
   type Overview,
+  type RescanResult,
+  type RescanScope,
+  type ReviewListResponse,
+  type ReviewStatus,
   type RoomChange,
   type SessionDetail,
   type SessionSummary,
+  type SongSort,
+  type SongbookCalendarResponse,
+  type SongbookListResponse,
+  type SongbookOccurrencesResponse,
+  type SongbookSessionSongsResponse,
+  type SongbookSongDetail,
+  type SongbookStats,
   type StreamerProfileResponse,
-  type StreamerTaxonomy,
   type StreamerSummary,
+  type StreamerTaxonomy,
 } from "./schemas"
 import { z } from "zod"
 
@@ -60,12 +90,15 @@ export class ApiError extends Error {
   readonly kind: ApiErrorKind
   /** 产生这个错误时的 HTTP 状态码；没有拿到响应（网络错误、超时）时为 0。 */
   readonly status: number
+  /** 后端错误体里的原因（`{"error": "..."}` 的那个值）。提示文案靠它区分 409 是「重复」还是「没有候选」。 */
+  readonly reason: string | undefined
 
-  constructor(kind: ApiErrorKind, message: string, status = 0, options?: ErrorOptions) {
+  constructor(kind: ApiErrorKind, message: string, status = 0, options?: ErrorOptions & { reason?: string }) {
     super(message, options)
     this.name = "ApiError"
     this.kind = kind
     this.status = status
+    this.reason = options?.reason
   }
 }
 
@@ -77,6 +110,9 @@ export const STREAMER_LIST_LIMIT = 500
 export const EVENTS_PAGE_LIMIT = 200
 /** 管理端场次列表每页条数。管理操作是低频的，一屏多看几条更实用。 */
 export const ADMIN_PAGE_SIZE = 50
+/** 歌单列表每页条数。后端单页上限 100，默认 30。 */
+export const SONGBOOK_PAGE_SIZE = 30
+const SONGBOOK_PAGE_LIMIT = 100
 const DEFAULT_TIMEOUT_MS = 15_000
 
 export interface SessionListParams {
@@ -161,6 +197,70 @@ export interface EventPageParams extends EventSearch {
   limit?: number
 }
 
+/** GET /api/v1/songbook/songs 的筛选。 */
+export interface SongbookSongsParams {
+  /** 精确主播 UID：只取这一位的演唱。 */
+  streamerUid: string
+  /** 歌名 / 歌手关键词，最长 100 字符；空白表示不筛选。 */
+  q?: string
+  /** 排序，默认 count（演唱最多）。 */
+  sort?: SongSort
+  /** 1–100，默认 30。 */
+  limit?: number
+  /** 上一页返回的 next_cursor。 */
+  cursor?: string | null
+}
+
+/** 歌单与曲库共用的游标分页参数。 */
+export interface SongbookCursorParams {
+  limit?: number
+  cursor?: string | null
+}
+
+export interface SongbookCalendarParams {
+  /** 精确主播 UID；不传就是全站。 */
+  streamerUid?: string
+}
+
+export interface LibrarySongListParams extends SongbookCursorParams {
+  q?: string
+  /** 是否包含已停用的条目，默认 false。 */
+  includeDisabled?: boolean
+}
+
+/** POST /api/v1/admin/songbook/songs 与 PATCH 共用的字段。 */
+export interface LibrarySongInput {
+  title: string
+  artist: string
+  language?: string
+  aliases?: string[]
+  lyrics: string
+  source?: LibrarySource
+  source_key?: string
+}
+
+/**
+ * PATCH /api/v1/admin/songbook/songs/{id} 的请求体：只带要改的字段。
+ * 省略表示保留原值；`language` / `source_key` 给空串表示清空（后端把 null 当作「没给」）。
+ */
+export interface LibrarySongPatch extends Partial<LibrarySongInput> {
+  disabled?: boolean
+}
+
+export interface LookupInput {
+  provider: LookupProvider
+  title: string
+  artist?: string
+}
+
+/** GET /api/v1/admin/songbook/reviews 的筛选。 */
+export interface ReviewListParams extends SongbookCursorParams {
+  /** 默认 review（待确认）。 */
+  status?: ReviewStatus
+  streamerUid?: string
+  q?: string
+}
+
 export interface ApiClientOptions {
   /**
    * 请求前缀。默认空串，即同源相对路径 /api/v1/...——
@@ -228,9 +328,36 @@ export interface ApiClient {
   fetchSubtitles(sessionId: string, signal?: AbortSignal, query?: QueryParams): Promise<Subtitles>
   fetchAnalyses(sessionId: string, signal?: AbortSignal, query?: QueryParams): Promise<Analyses>
   fetchRoomChanges(sessionId: string, signal?: AbortSignal): Promise<RoomChange[]>
+
+  // ---- 歌单 / 日程（公开）----
+  fetchSongbookSongs(params: SongbookSongsParams, signal?: AbortSignal): Promise<SongbookListResponse>
+  fetchSongbookSong(librarySongId: string, signal?: AbortSignal): Promise<SongbookSongDetail>
+  fetchSongbookOccurrences(
+    librarySongId: string,
+    params?: SongbookCursorParams,
+    signal?: AbortSignal,
+  ): Promise<SongbookOccurrencesResponse>
+  /** `month` 是北京时间的 YYYY-MM。 */
+  fetchSongbookCalendar(
+    month: string,
+    params?: SongbookCalendarParams,
+    signal?: AbortSignal,
+  ): Promise<SongbookCalendarResponse>
+  fetchSongbookSessionSongs(sessionId: string, signal?: AbortSignal): Promise<SongbookSessionSongsResponse>
+
+  // ---- 曲库与演唱识别（管理端）----
+  fetchSongbookStats(signal?: AbortSignal): Promise<SongbookStats>
+  fetchLibrarySongs(params: LibrarySongListParams, signal?: AbortSignal): Promise<LibrarySongListResponse>
+  createLibrarySong(input: LibrarySongInput): Promise<LibrarySongAdmin>
+  patchLibrarySong(librarySongId: string, patch: LibrarySongPatch): Promise<LibrarySongAdmin>
+  deleteLibrarySong(librarySongId: string): Promise<void>
+  lookupLyrics(input: LookupInput): Promise<LookupResponse>
+  fetchSongbookReviews(params: ReviewListParams, signal?: AbortSignal): Promise<ReviewListResponse>
+  updateSongMatch(songId: string, action: MatchAction): Promise<MatchResult>
+  rescanSongbook(scope: RescanScope): Promise<RescanResult>
 }
 
-type QueryParams = Record<string, string | number | undefined>
+type QueryParams = Record<string, string | number | boolean | undefined>
 
 function isAbortError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError"
@@ -272,12 +399,12 @@ function toHttpError(status: number, contentType: string, body: string): ApiErro
   const detail = readErrorDetail(body, contentType)
   const suffix = detail ? `：${detail}` : ""
   if (status === 404 || status === 410) {
-    return new ApiError("missing", `场次不存在或已被撤回（HTTP ${status}）${suffix}`, status)
+    return new ApiError("missing", `内容不存在或已被撤回（HTTP ${status}）${suffix}`, status, { reason: detail })
   }
   if (status === 400 || status === 422) {
-    return new ApiError("invalid", `请求参数无效（HTTP ${status}）${suffix}`, status)
+    return new ApiError("invalid", `请求参数无效（HTTP ${status}）${suffix}`, status, { reason: detail })
   }
-  return new ApiError("http", `归档服务返回了 HTTP ${status}${suffix}`, status)
+  return new ApiError("http", `归档服务返回了 HTTP ${status}${suffix}`, status, { reason: detail })
 }
 
 /** 只有 fetch 自身失败（断网、DNS、CORS、超时）会走到这里；响应到手之后的错误已经是 ApiError。 */
@@ -387,7 +514,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   /** 写接口：只要成功与否。错误照常归类，调用方拿 kind 决定怎么提示。 */
   async function writeRequest(
     path: string,
-    method: "PUT" | "POST" | "DELETE",
+    method: "PUT" | "POST" | "PATCH" | "DELETE",
     payload: unknown,
     signal: AbortSignal | undefined,
   ): Promise<void> {
@@ -398,6 +525,10 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const announcementPath = (item: Announcement) =>
     `/api/v1/admin/announcements/${encodeURIComponent(item.id)}?revision=${item.revision}`
   const sessionPath = (sessionId: string) => `/api/v1/sessions/${encodeURIComponent(sessionId)}`
+  const songbookSongPath = (librarySongId: string) =>
+    `/api/v1/songbook/songs/${encodeURIComponent(librarySongId)}`
+  const librarySongPath = (librarySongId: string) =>
+    `/api/v1/admin/songbook/songs/${encodeURIComponent(librarySongId)}`
 
   return {
     fetchOverview(params = {}, signal) {
@@ -623,9 +754,137 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     },
 
     fetchRoomChanges(sessionId, signal) {
-      return request(`${sessionPath(sessionId)}/room-changes`, roomChangesResponseSchema, undefined, signal).then(
+      return request(sessionPath(sessionId) + "/room-changes", roomChangesResponseSchema, undefined, signal).then(
         (response) => response.changes,
       )
+    },
+
+    fetchSongbookSongs(params, signal) {
+      return request(
+        "/api/v1/songbook/songs",
+        songbookListResponseSchema,
+        {
+          streamer_uid: params.streamerUid,
+          q: params.q?.trim() || undefined,
+          sort: params.sort ?? "count",
+          limit: clampLimit(params.limit, SONGBOOK_PAGE_SIZE, SONGBOOK_PAGE_LIMIT),
+          cursor: params.cursor || undefined,
+        },
+        signal,
+      )
+    },
+
+    fetchSongbookSong(librarySongId, signal) {
+      return request(songbookSongPath(librarySongId), songbookSongDetailSchema, undefined, signal)
+    },
+
+    fetchSongbookOccurrences(librarySongId, params = {}, signal) {
+      return request(
+        songbookSongPath(librarySongId) + "/occurrences",
+        songbookOccurrencesResponseSchema,
+        {
+          limit: clampLimit(params.limit, SONGBOOK_PAGE_SIZE, SONGBOOK_PAGE_LIMIT),
+          cursor: params.cursor || undefined,
+        },
+        signal,
+      )
+    },
+
+    fetchSongbookCalendar(month, params = {}, signal) {
+      return request(
+        "/api/v1/songbook/calendar",
+        songbookCalendarResponseSchema,
+        { month, streamer_uid: params.streamerUid?.trim() || undefined },
+        signal,
+      )
+    },
+
+    fetchSongbookSessionSongs(sessionId, signal) {
+      return request(
+        `/api/v1/songbook/sessions/${encodeURIComponent(sessionId)}/songs`,
+        songbookSessionSongsResponseSchema,
+        undefined,
+        signal,
+      )
+    },
+
+    fetchSongbookStats(signal) {
+      return request("/api/v1/admin/songbook/stats", songbookStatsSchema, undefined, signal)
+    },
+
+    fetchLibrarySongs(params, signal) {
+      return request(
+        "/api/v1/admin/songbook/songs",
+        librarySongListResponseSchema,
+        {
+          q: params.q?.trim() || undefined,
+          limit: clampLimit(params.limit, SONGBOOK_PAGE_SIZE, SONGBOOK_PAGE_LIMIT),
+          cursor: params.cursor || undefined,
+          include_disabled: params.includeDisabled || undefined,
+        },
+        signal,
+      )
+    },
+
+    createLibrarySong(input) {
+      return request("/api/v1/admin/songbook/songs", librarySongAdminSchema, undefined, undefined, {
+        method: "POST",
+        body: input,
+      })
+    },
+
+    patchLibrarySong(librarySongId, patch) {
+      return request(librarySongPath(librarySongId), librarySongAdminSchema, undefined, undefined, {
+        method: "PATCH",
+        body: patch,
+      })
+    },
+
+    deleteLibrarySong(librarySongId) {
+      return writeRequest(librarySongPath(librarySongId), "DELETE", undefined, undefined)
+    },
+
+    lookupLyrics(input) {
+      return request("/api/v1/admin/songbook/lookup", lookupResponseSchema, undefined, undefined, {
+        method: "POST",
+        body: {
+          provider: input.provider,
+          title: input.title.trim(),
+          artist: input.artist?.trim() || undefined,
+        },
+      })
+    },
+
+    fetchSongbookReviews(params, signal) {
+      return request(
+        "/api/v1/admin/songbook/reviews",
+        reviewListResponseSchema,
+        {
+          status: params.status ?? "review",
+          streamer_uid: params.streamerUid?.trim() || undefined,
+          q: params.q?.trim() || undefined,
+          limit: clampLimit(params.limit, SONGBOOK_PAGE_SIZE, SONGBOOK_PAGE_LIMIT),
+          cursor: params.cursor || undefined,
+        },
+        signal,
+      )
+    },
+
+    updateSongMatch(songId, action) {
+      return request(
+        `/api/v1/admin/songbook/matches/${encodeURIComponent(songId)}`,
+        matchResultSchema,
+        undefined,
+        undefined,
+        { method: "PUT", body: action },
+      )
+    },
+
+    rescanSongbook(scope) {
+      return request("/api/v1/admin/songbook/rescan", rescanResultSchema, undefined, undefined, {
+        method: "POST",
+        body: scope,
+      })
     },
   }
 }
@@ -650,3 +909,17 @@ export const fetchSessionDetail = defaultClient.fetchSessionDetail
 export const fetchEventPage = defaultClient.fetchEventPage
 export const fetchOnline = defaultClient.fetchOnline
 export const fetchRoomChanges = defaultClient.fetchRoomChanges
+export const fetchSongbookSongs = defaultClient.fetchSongbookSongs
+export const fetchSongbookSong = defaultClient.fetchSongbookSong
+export const fetchSongbookOccurrences = defaultClient.fetchSongbookOccurrences
+export const fetchSongbookCalendar = defaultClient.fetchSongbookCalendar
+export const fetchSongbookSessionSongs = defaultClient.fetchSongbookSessionSongs
+export const fetchSongbookStats = defaultClient.fetchSongbookStats
+export const fetchLibrarySongs = defaultClient.fetchLibrarySongs
+export const createLibrarySong = defaultClient.createLibrarySong
+export const patchLibrarySong = defaultClient.patchLibrarySong
+export const deleteLibrarySong = defaultClient.deleteLibrarySong
+export const lookupLyrics = defaultClient.lookupLyrics
+export const fetchSongbookReviews = defaultClient.fetchSongbookReviews
+export const updateSongMatch = defaultClient.updateSongMatch
+export const rescanSongbook = defaultClient.rescanSongbook

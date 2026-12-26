@@ -22,6 +22,20 @@ export const API_PATH = {
   events: "*/api/v1/sessions/:id/events",
   online: "*/api/v1/sessions/:id/online",
   roomChanges: "*/api/v1/sessions/:id/room-changes",
+  // 歌单 / 日程（公开）
+  songbookSongs: "*/api/v1/songbook/songs",
+  songbookSong: "*/api/v1/songbook/songs/:id",
+  songbookOccurrences: "*/api/v1/songbook/songs/:id/occurrences",
+  songbookCalendar: "*/api/v1/songbook/calendar",
+  songbookSessionSongs: "*/api/v1/songbook/sessions/:id/songs",
+  // 曲库与演唱识别（管理端）
+  adminSongbookStats: "*/api/v1/admin/songbook/stats",
+  adminSongbookSongs: "*/api/v1/admin/songbook/songs",
+  adminSongbookSong: "*/api/v1/admin/songbook/songs/:id",
+  adminSongbookLookup: "*/api/v1/admin/songbook/lookup",
+  adminSongbookReviews: "*/api/v1/admin/songbook/reviews",
+  adminSongbookMatch: "*/api/v1/admin/songbook/matches/:id",
+  adminSongbookRescan: "*/api/v1/admin/songbook/rescan",
 } as const
 
 export interface ApiMock {

@@ -1,6 +1,7 @@
-import { HttpResponse, delay, http } from "msw"
+import { HttpResponse, delay, http, type JsonBodyType } from "msw"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { signedIn, API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
+import { librarySongId, librarySongsFixture, SONGS } from "@/test/fixtures/api-songbook"
 import {
   cursorOf,
   eventPageResponse,
@@ -25,7 +26,11 @@ import {
   fetchRoomChanges,
   fetchSessionDetail,
   fetchSessionList,
+  fetchSongbookCalendar,
+  fetchSongbookOccurrences,
+  fetchSongbookSongs,
   SESSION_LIST_LIMIT,
+  SONGBOOK_PAGE_SIZE,
 } from "."
 
 const mock = createApiMock()
@@ -394,5 +399,166 @@ describe("管理端凭据", () => {
     ).rejects.toMatchObject({
       kind: "missing",
     })
+  })
+})
+
+describe("歌单 / 日程接口", () => {
+  const emptyList = { items: [], next_cursor: null, total: 0 }
+
+  it("歌单列表：主播 UID 必带，默认排序 count、每页 30，首页不带 cursor", async () => {
+    mock.reset(http.get(API_PATH.songbookSongs, () => responses.ok(emptyList)))
+
+    await fetchSongbookSongs({ streamerUid: "433351", q: "  夜曲 " })
+
+    const [url] = requestsTo(mock.requests, "/api/v1/songbook/songs")
+    expect(url.pathname).toBe("/api/v1/songbook/songs")
+    expect(url.search).toBe(`?streamer_uid=433351&q=%E5%A4%9C%E6%9B%B2&sort=count&limit=${SONGBOOK_PAGE_SIZE}`)
+  })
+
+  it("歌单列表：排序与游标原样带上，limit 夹在 1–100", async () => {
+    mock.reset(http.get(API_PATH.songbookSongs, () => responses.ok(emptyList)))
+
+    await fetchSongbookSongs({ streamerUid: "433351", sort: "recent", cursor: "a:b", limit: 500 })
+    await fetchSongbookSongs({ streamerUid: "433351", limit: 0 })
+
+    const urls = requestsTo(mock.requests, "/api/v1/songbook/songs")
+    expect(urls[0].searchParams.get("sort")).toBe("recent")
+    expect(urls[0].searchParams.get("cursor")).toBe("a:b")
+    expect(urls[0].search).toContain("cursor=a%3Ab")
+    expect(urls[0].searchParams.get("limit")).toBe("100")
+    expect(urls[1].searchParams.get("limit")).toBe("1")
+  })
+
+  it("解析列表、单曲、演唱记录与日历", async () => {
+    mock.reset(
+      http.get(API_PATH.songbookSongs, () => responses.ok({ items: SONGS, next_cursor: null, total: 3 })),
+      http.get(API_PATH.songbookSong, () => responses.ok(SONGS[0])),
+      http.get(API_PATH.songbookOccurrences, () => responses.ok({ items: [], next_cursor: null })),
+      http.get(API_PATH.songbookCalendar, () => responses.ok({ month: "2026-12", days: [], truncated: false })),
+    )
+
+    const list = await fetchSongbookSongs({ streamerUid: "433351" })
+    expect(list.total).toBe(3)
+    expect(list.items[0].title).toBe("夜曲")
+    // 单曲摘要不带 streamers：多出来的键会被丢掉
+    const detail = await createApiClient().fetchSongbookSong(librarySongId(1))
+    expect(detail).toEqual({ ...SONGS[0], streamers: undefined })
+    expect(detail).not.toHaveProperty("streamers")
+    await expect(fetchSongbookOccurrences(librarySongId(1), { cursor: "c1" })).resolves.toEqual({ items: [], next_cursor: null })
+    const calendar = await fetchSongbookCalendar("2026-12", { streamerUid: "433351" })
+    expect(calendar.month).toBe("2026-12")
+
+    expect(requestsTo(mock.requests, "/occurrences")[0].searchParams.get("cursor")).toBe("c1")
+    expect(requestsTo(mock.requests, "/api/v1/songbook/calendar")[0].search).toBe("?month=2026-12&streamer_uid=433351")
+  })
+
+  it.each([
+    { label: "404 unknown song", path: API_PATH.songbookSong, status: 404, kind: "missing", call: () => createApiClient().fetchSongbookSong(librarySongId(9)), reason: "unknown song" },
+    { label: "422 invalid month", path: API_PATH.songbookCalendar, status: 422, kind: "invalid", call: () => fetchSongbookCalendar("2026-13"), reason: "invalid month" },
+    { label: "409 song already exists", path: API_PATH.adminSongbookSongs, status: 409, kind: "http", call: () => createApiClient().createLibrarySong({ title: "夜曲", artist: "周杰伦", lyrics: "歌词" }), reason: "song already exists" },
+    { label: "502 lyric provider unavailable", path: API_PATH.adminSongbookLookup, status: 502, kind: "http", call: () => createApiClient().lookupLyrics({ provider: "lrclib", title: "夜曲" }), reason: "lyric provider unavailable" },
+  ])("$label 归成 $kind，并把后端的原因留在消息里", async ({ path, status, kind, call, reason }) => {
+    mock.reset(http.all(path, () => HttpResponse.json({ error: reason }, { status })))
+
+    const error = await expectApiError(call(), kind, status)
+    expect(error.message).toContain(reason)
+  })
+})
+
+describe("曲库与演唱识别接口", () => {
+  it("新增歌曲是 POST，body 只带填了的字段，响应是曲库条目", async () => {
+    const bodies: unknown[] = []
+    const created = librarySongsFixture()[0]
+    mock.reset(http.post(API_PATH.adminSongbookSongs, async ({ request }) => {
+      bodies.push(await request.json())
+      return HttpResponse.json(created, { status: 201 })
+    }))
+
+    const client = createApiClient()
+    await expect(client.createLibrarySong({
+      title: "夜曲", artist: "周杰伦", language: "zh", aliases: ["夜曲（Live）"], lyrics: "歌词",
+      source: "lrclib", source_key: "lrclib:8123",
+    })).resolves.toEqual(created)
+    await client.createLibrarySong({ title: "夜曲", artist: "", lyrics: "歌词" })
+
+    expect(bodies).toEqual([
+      { title: "夜曲", artist: "周杰伦", language: "zh", aliases: ["夜曲（Live）"], lyrics: "歌词", source: "lrclib", source_key: "lrclib:8123" },
+      { title: "夜曲", artist: "", lyrics: "歌词" },
+    ])
+  })
+
+  it("编辑是 PATCH 且只带子集；删除是 DELETE 且不带 body；列表带上停用开关与游标", async () => {
+    const calls: Array<{ method: string; url: string; body: unknown }> = []
+    const record = (status: number, body?: JsonBodyType) => async ({ request }: { request: Request }) => {
+      calls.push({ method: request.method, url: request.url, body: request.headers.get("content-type") ? await request.json() : null })
+      return body ? responses.ok(body) : new HttpResponse(null, { status })
+    }
+    const updated = { ...librarySongsFixture()[0], disabled: true }
+    mock.reset(
+      http.patch(API_PATH.adminSongbookSong, record(200, updated)),
+      http.delete(API_PATH.adminSongbookSong, record(204)),
+      http.get(API_PATH.adminSongbookSongs, () => responses.ok({ items: [updated], next_cursor: null })),
+    )
+
+    const client = createApiClient()
+    await expect(client.patchLibrarySong(librarySongId(1), { disabled: true })).resolves.toEqual(updated)
+    await client.deleteLibrarySong(librarySongId(1))
+    const list = await client.fetchLibrarySongs({ q: "夜曲", includeDisabled: true, cursor: "c9" })
+
+    expect(calls.map((call) => call.method)).toEqual(["PATCH", "DELETE"])
+    expect(calls[0].url).toContain(`/api/v1/admin/songbook/songs/${librarySongId(1)}`)
+    expect(calls[0].body).toEqual({ disabled: true })
+    expect(calls[1].body).toBeNull()
+    expect(list.items[0].disabled).toBe(true)
+    const url = requestsTo(mock.requests, "/api/v1/admin/songbook/songs")[0]
+    expect(url.searchParams.get("q")).toBe("夜曲")
+    expect(url.searchParams.get("include_disabled")).toBe("true")
+    expect(url.searchParams.get("cursor")).toBe("c9")
+  })
+
+  it("歌词搜索、复核动作与重扫各自带契约里的 body", async () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = []
+    const responder = (body: JsonBodyType) => async ({ request }: { request: Request }) => {
+      calls.push({ method: request.method, path: new URL(request.url).pathname, body: await request.json() })
+      return responses.ok(body)
+    }
+    mock.reset(
+      http.post(API_PATH.adminSongbookLookup, responder({ provider: "qq", candidates: [] })),
+      http.put(API_PATH.adminSongbookMatch, responder({
+        affected_song_ids: [], identification: { status: "confirmed", library_song_id: null, title: "夜曲", artist: null, score: 1 },
+      })),
+      http.post(API_PATH.adminSongbookRescan, responder({ queued: 1, processed: 1, remaining: 0 })),
+    )
+
+    const client = createApiClient()
+    await client.lookupLyrics({ provider: "qq", title: " 夜曲 ", artist: "  " })
+    await client.updateSongMatch(librarySongId(1), { action: "correct", library_song_id: librarySongId(2) })
+    await client.updateSongMatch(librarySongId(1), { action: "reject" })
+    await client.rescanSongbook({ scope: "streamer", streamer_uid: "433351" })
+
+    expect(calls.map((call) => call.method)).toEqual(["POST", "PUT", "PUT", "POST"])
+    expect(calls.map((call) => call.path)).toEqual([
+      "/api/v1/admin/songbook/lookup",
+      `/api/v1/admin/songbook/matches/${librarySongId(1)}`,
+      `/api/v1/admin/songbook/matches/${librarySongId(1)}`,
+      "/api/v1/admin/songbook/rescan",
+    ])
+    expect(calls.map((call) => call.body)).toEqual([
+      { provider: "qq", title: "夜曲" },
+      { action: "correct", library_song_id: librarySongId(2) },
+      { action: "reject" },
+      { scope: "streamer", streamer_uid: "433351" },
+    ])
+  })
+
+  it("复核列表默认 status=review，主播 UID 与关键词去空白后带上", async () => {
+    mock.reset(http.get(API_PATH.adminSongbookReviews, () => responses.ok({ items: [], next_cursor: null })))
+
+    await createApiClient().fetchSongbookReviews({ streamerUid: " 433351 ", q: " 夜曲 " })
+
+    const [url] = requestsTo(mock.requests, "/api/v1/admin/songbook/reviews")
+    expect(url.searchParams.get("status")).toBe("review")
+    expect(url.searchParams.get("streamer_uid")).toBe("433351")
+    expect(url.searchParams.get("q")).toBe("夜曲")
   })
 })
