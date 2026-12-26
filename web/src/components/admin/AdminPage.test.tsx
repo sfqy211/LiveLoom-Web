@@ -223,6 +223,8 @@ describe("AdminDashboard · 已登录", () => {
     await user.clear(input)
     await user.type(input, "更新后的正文")
     await click("保存修改")
+    // 对话框关闭前，textarea 里也是这段文字；等它关掉再断言列表里的那一条
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
     expect(await screen.findByText("更新后的正文")).toBeVisible()
     await click("删除")
     expect(screen.getByRole("dialog")).toHaveTextContent("新功能")

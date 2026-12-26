@@ -28,13 +28,17 @@ import { AnnouncementsPanel } from "./AnnouncementsPanel"
 import { DefaultRoomsPanel } from "./DefaultRoomsPanel"
 import { AccountsPanel, AuditPanel, DevicesPanel, PasswordPanel, AccountLabel } from "./AccountPanels"
 import { SubmissionList } from "./SubmissionList"
+import { SongbookLibraryPanel } from "./SongbookLibraryPanel"
+import { SongReviewPanel } from "./SongReviewPanel"
 import { Classification } from "@/components/streamers/Classification"
 import { StreamerSearch } from "@/components/overview/StreamerSearch"
 import { StreamerAvatar } from "@/components/streamers/StreamerAvatar"
 import { ClassificationDialog } from "@/components/streamers/ClassificationDialog"
 import { describeStreamerError, streamerName } from "@/components/streamers/presenters"
 
-type Panel = "archive" | "submissions" | "devices" | "rooms" | "announcements" | "accounts" | "audit" | "password"
+/** 管理面板的各个页签。曲库与演唱识别只对管理员开放，和「场次管理」同一档权限。 */
+type Panel =
+  | "archive" | "songbook" | "reviews" | "submissions" | "devices" | "rooms" | "announcements" | "accounts" | "audit" | "password"
 
 export interface AdminDashboardProps {
   account: Account
@@ -50,6 +54,8 @@ export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDash
   const [panel, setPanel] = useState<Panel>(canManage ? "archive" : "submissions")
   const tabs: { id: Panel; label: string; visible: boolean }[] = [
     { id: "archive", label: "场次管理", visible: canManage },
+    { id: "songbook", label: "曲库", visible: canManage },
+    { id: "reviews", label: "演唱识别", visible: canManage },
     { id: "submissions", label: canManage ? "提交记录" : "我的提交", visible: true },
     { id: "devices", label: isSuper ? "录制设备" : "我的设备", visible: true },
     { id: "announcements", label: "公告管理", visible: isSuper },
@@ -143,6 +149,8 @@ export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDash
             <SessionAdmin key={scope} uid={uid} onEdit={setEditing} />
           ))}
         {panel === "submissions" && <SubmissionList canManage={canManage} />}
+        {panel === "songbook" && canManage && <SongbookLibraryPanel />}
+        {panel === "reviews" && canManage && <SongReviewPanel />}
         {panel === "devices" && <DevicesPanel />}
         {panel === "announcements" && isSuper && <AnnouncementsPanel />}
         {panel === "rooms" && isSuper && <DefaultRoomsPanel />}
