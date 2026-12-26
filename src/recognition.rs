@@ -147,30 +147,46 @@ pub(crate) struct Source {
     node: Option<Uuid>,
 }
 
-pub(crate) async fn list(db: &impl GenericClient, id: Uuid) -> Result<Vec<Source>, ApiError> {
-    let rows = db.query(
-        "WITH material AS (
-          SELECT run_id,min(window_start_ms) AS a,max(window_end_ms) AS b,count(*) AS n FROM ll_subtitle_batches WHERE session_id=$1 GROUP BY run_id
-          UNION ALL SELECT run_id,min(window_start_ms),max(window_end_ms),count(*) FROM ll_analysis_reports WHERE session_id=$1 GROUP BY run_id
-          UNION ALL SELECT run_id,min(start_ms),max(end_ms),count(*) FROM ll_songs WHERE session_id=$1 GROUP BY run_id
-        )
-        SELECT r.id,r.kind,r.contributor_id,r.meta->>'model',r.meta->>'model_version',r.meta->>'recorder_version',
-          coalesce((r.meta->>'revision')::bigint,0),m.a,m.b,c.duration,c.gaps,m.n,r.pinned,i.id,r.owner_id,r.node_id
-        FROM ll_recognition_runs r JOIN material m ON m.run_id=r.id
+/// 一个场次里各版本的覆盖范围：字幕 / 分析报告 / 演唱区间三路合并。
+/// `{sessions}` 是场次过滤条件，三处相同。
+const MATERIAL: &str = "material AS (
+          SELECT run_id,min(window_start_ms) AS a,max(window_end_ms) AS b,count(*) AS n FROM ll_subtitle_batches WHERE {sessions} GROUP BY run_id
+          UNION ALL SELECT run_id,min(window_start_ms),max(window_end_ms),count(*) FROM ll_analysis_reports WHERE {sessions} GROUP BY run_id
+          UNION ALL SELECT run_id,min(start_ms),max(end_ms),count(*) FROM ll_songs WHERE {sessions} GROUP BY run_id
+        )";
+
+/// 版本列表的公共 JOIN：覆盖范围、场次（取时长）、被引用的输入字幕版本、覆盖区间统计。
+const RUN_JOINS: &str = "FROM ll_recognition_runs r JOIN material m ON m.run_id=r.id
         JOIN ll_sessions s ON r.session_id=s.session_id
         LEFT JOIN ll_recognition_runs i ON i.session_id=r.session_id AND i.kind='subtitle'
           AND i.node_id=r.node_id AND i.client_key=r.meta->>'input_subtitle_run_id'
         LEFT JOIN LATERAL (
           SELECT sum(upper(span)-lower(span))::bigint AS duration,nullif(count(*),0)-1 AS gaps
           FROM unnest((SELECT range_agg(int8range(start_ms,end_ms,'[)')) FROM ll_run_coverage WHERE run_id=r.id)) AS span
-        ) c ON true
+        ) c ON true";
+
+/// 版本排序依据：覆盖接近整场（5% 以内）、间隙少、覆盖长、跨度大、模型偏好、创建时间、id。
+/// `{partition}` 是窗口函数的分区键：单场次按 kind，跨场次批量查询要带上 session_id。
+const RUN_ORDER: &str = "CASE WHEN max(c.duration) OVER (PARTITION BY {partition}) - c.duration
+          <= greatest(s.observed_until_ms-s.live_start_ms,0) * 0.05 THEN 0 ELSE 1 END,
+        c.gaps,c.duration DESC NULLS LAST,m.b-m.a DESC,
+        (r.meta->>'model' LIKE 'Zipformer Small%') DESC,r.created_at,r.id";
+
+/// 被引用的输入字幕版本已撤回时，派生版本也不可见。
+const INPUT_VISIBLE: &str = "(r.meta->>'input_subtitle_run_id' IS NULL OR i.withdrawn=false)";
+
+pub(crate) async fn list(db: &impl GenericClient, id: Uuid) -> Result<Vec<Source>, ApiError> {
+    let sql = format!(
+        "WITH {} SELECT r.id,r.kind,r.contributor_id,r.meta->>'model',r.meta->>'model_version',r.meta->>'recorder_version',
+          coalesce((r.meta->>'revision')::bigint,0),m.a,m.b,c.duration,c.gaps,m.n,r.pinned,i.id,r.owner_id,r.node_id
+        {RUN_JOINS}
         WHERE r.session_id=$1 AND NOT r.withdrawn AND s.withdrawn_at_ms IS NULL AND NOT s.merge_empty
-          AND (r.meta->>'input_subtitle_run_id' IS NULL OR i.withdrawn=false)
-        ORDER BY r.kind,r.pinned DESC,
-          CASE WHEN max(c.duration) OVER (PARTITION BY r.kind) - c.duration
-                  <= greatest(s.observed_until_ms-s.live_start_ms,0) * 0.05 THEN 0 ELSE 1 END,
-          c.gaps,c.duration DESC NULLS LAST,m.b-m.a DESC,
-          (r.meta->>'model' LIKE 'Zipformer Small%') DESC,r.created_at,r.id",&[&id]).await?;
+          AND {INPUT_VISIBLE}
+        ORDER BY r.kind,r.pinned DESC,{}",
+        MATERIAL.replace("{sessions}", "session_id=$1"),
+        RUN_ORDER.replace("{partition}", "r.kind")
+    );
+    let rows = db.query(&sql, &[&id]).await?;
     Ok(rows
         .into_iter()
         .map(|r| Source {
@@ -193,6 +209,30 @@ pub(crate) async fn list(db: &impl GenericClient, id: Uuid) -> Result<Vec<Source
             owner: r.get(14),
             node: r.get(15),
         })
+        .collect())
+}
+
+/// 每个场次的默认字幕版本：与 [`list`] 同一排序下的第一个字幕版本（不按公开可见性过滤，
+/// 后台识别对已撤回场次同样要跑）。
+pub(crate) async fn default_subtitle_runs(
+    db: &impl GenericClient,
+    sessions: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, Uuid>, ApiError> {
+    if sessions.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let sql = format!(
+        "WITH {} SELECT DISTINCT ON (r.session_id) r.session_id,r.id {RUN_JOINS}
+        WHERE r.kind='subtitle' AND r.session_id=ANY($1::uuid[]) AND NOT r.withdrawn AND {INPUT_VISIBLE}
+        ORDER BY r.session_id,r.pinned DESC,{}",
+        MATERIAL.replace("{sessions}", "session_id=ANY($1::uuid[])"),
+        RUN_ORDER.replace("{partition}", "r.session_id,r.kind")
+    );
+    Ok(db
+        .query(&sql, &[&sessions])
+        .await?
+        .into_iter()
+        .map(|row| (row.get(0), row.get(1)))
         .collect())
 }
 
@@ -290,7 +330,8 @@ pub(crate) async fn sources(
     for r in &mut runs {
         r.own = r.owner == Some(account.id);
         if r.kind == "song" {
-            r.intervals = Some(crate::songs::consensus(&*db, id, Some(r.run_id)).await?);
+            let groups = crate::songs::consensus(&*db, id, Some(r.run_id)).await?;
+            r.intervals = Some(crate::songs::with_identification(&*db, &groups).await?);
         }
     }
     Ok(Json(

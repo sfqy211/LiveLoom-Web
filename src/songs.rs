@@ -138,15 +138,41 @@ pub(crate) async fn ingest(
     Ok(Json(json!({"session_id":id,"duplicate":inserted==0})))
 }
 
+/// 一条源行的区间（合并算法的输入）。
 #[derive(Clone)]
-struct Interval {
-    source: Uuid,
-    start: i64,
-    end: i64,
-    sung: i64,
-    review: bool,
-    title: Option<String>,
-    kind: String,
+pub(crate) struct Interval {
+    pub song_id: Uuid,
+    /// 贡献者：同一个人的多个版本不合并。
+    pub source: Uuid,
+    pub start: i64,
+    pub end: i64,
+    pub sung: i64,
+    pub review: bool,
+    pub title: Option<String>,
+    pub kind: String,
+}
+
+impl Interval {
+    pub(crate) fn new(
+        song_id: Uuid,
+        source: Uuid,
+        start: i64,
+        end: i64,
+        sung: i64,
+        title: Option<String>,
+        kind: String,
+    ) -> Self {
+        Self {
+            song_id,
+            source,
+            start,
+            end,
+            sung,
+            review: false,
+            title,
+            kind,
+        }
+    }
 }
 
 impl Interval {
@@ -166,7 +192,36 @@ fn median(mut times: Vec<i64>) -> i64 {
     (times[mid] + times[(times.len() - 1) / 2]) / 2
 }
 
-fn merge(items: Vec<Interval>) -> Vec<Value> {
+/// 合并后的一个演唱区间。合并区间没有稳定 ID：它由组内源行（`song_ids`）共同定义。
+#[derive(Clone)]
+pub(crate) struct Merged {
+    /// 合并进这个区间的全部源行，按贡献者去重后每组至多一条。
+    pub song_ids: Vec<Uuid>,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub singing_ms: i64,
+    pub title_guess: Option<String>,
+    pub performance_type: String,
+    pub source_count: usize,
+    pub needs_review: bool,
+}
+
+impl Merged {
+    /// 对外的区间字段（不含识别结果）。
+    pub fn json(&self) -> Value {
+        json!({
+            "start_ms": self.start_ms,
+            "end_ms": self.end_ms,
+            "singing_ms": self.singing_ms,
+            "title_guess": self.title_guess,
+            "performance_type": self.performance_type,
+            "source_count": self.source_count,
+            "needs_review": self.needs_review
+        })
+    }
+}
+
+pub(crate) fn merge(items: Vec<Interval>) -> Vec<Merged> {
     let mut groups: Vec<Vec<Interval>> = Vec::new();
     for mut item in items {
         let mut matched = None;
@@ -202,47 +257,72 @@ fn merge(items: Vec<Interval>) -> Vec<Value> {
                 x.review || (x.start - start).abs() > 15_000 || (x.end - end).abs() > 15_000
             });
             let singing = median(group.iter().map(|x| x.sung).collect()).min(end - start);
-            json!({
-                "start_ms": start,
-                "end_ms": end,
-                "singing_ms": singing,
-                "title_guess": title,
-                "performance_type": kind,
-                "source_count": group.len(),
-                "needs_review": uncertain
-            })
+            Merged {
+                song_ids: group.iter().map(|x| x.song_id).collect(),
+                start_ms: start,
+                end_ms: end,
+                singing_ms: singing,
+                title_guess: title.map(str::to_string),
+                performance_type: kind.to_string(),
+                source_count: group.len(),
+                needs_review: uncertain,
+            }
         })
         .collect();
-    result.sort_by_key(|row| row["start_ms"].as_i64());
+    result.sort_by_key(|row| row.start_ms);
     result
 }
 
+/// 每个场次、每个贡献者选一个演唱版本（pinned 优先、其次最新；排除 withdrawn），
+/// 不同贡献人重叠 ≥60% 且标题/类型兼容的区间合并成一个。
 pub(crate) async fn consensus(
     db: &impl tokio_postgres::GenericClient,
     id: Uuid,
     run: Option<Uuid>,
-) -> Result<Vec<Value>, ApiError> {
+) -> Result<Vec<Merged>, ApiError> {
     // A contributor's other devices cannot multiply their weight. Keep all raw runs for inspection.
     let rows=db.query("WITH chosen AS (
-        SELECT DISTINCT ON (contributor_id) id,contributor_id FROM ll_recognition_runs
-        WHERE session_id=$1 AND kind='song' AND NOT withdrawn AND ($2::uuid IS NULL OR id=$2)
-        ORDER BY contributor_id,pinned DESC,created_at DESC,id)
-        SELECT contributor_id,start_ms,end_ms,singing_ms,needs_review,title_guess,performance_type
+	SELECT DISTINCT ON (contributor_id) id,contributor_id FROM ll_recognition_runs
+	WHERE session_id=$1 AND kind='song' AND NOT withdrawn AND ($2::uuid IS NULL OR id=$2)
+	ORDER BY contributor_id,pinned DESC,created_at DESC,id)
+        SELECT song_id,contributor_id,start_ms,end_ms,singing_ms,needs_review,title_guess,performance_type
         FROM ll_songs JOIN chosen ON run_id=id WHERE session_id=$1 ORDER BY start_ms,end_ms,song_id",
         &[&id,&run]).await?;
     Ok(merge(
         rows.iter()
             .map(|r| Interval {
-                source: r.get(0),
-                start: r.get(1),
-                end: r.get(2),
-                sung: r.get(3),
-                review: r.get(4),
-                title: r.get(5),
-                kind: r.get(6),
+                song_id: r.get(0),
+                source: r.get(1),
+                start: r.get(2),
+                end: r.get(3),
+                sung: r.get(4),
+                review: r.get(5),
+                title: r.get(6),
+                kind: r.get(7),
             })
             .collect(),
     ))
+}
+
+/// 给一组合并区间附上识别结果（`identification` 字段）。
+pub(crate) async fn with_identification(
+    db: &impl tokio_postgres::GenericClient,
+    groups: &[Merged],
+) -> Result<Vec<Value>, ApiError> {
+    let ids: Vec<Uuid> = groups
+        .iter()
+        .flat_map(|g| g.song_ids.iter().copied())
+        .collect();
+    let matches = crate::songbook::load_matches(db, &ids).await?;
+    Ok(groups
+        .iter()
+        .map(|group| {
+            let mut row = group.json();
+            row["identification"] =
+                crate::songbook::identify_group(&group.song_ids, &matches).json();
+            row
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -251,6 +331,7 @@ mod tests {
     #[test]
     fn consensus_rejects_transitive_joins_and_preserves_disagreements() {
         let make = |start| Interval {
+            song_id: Uuid::new_v4(),
             start,
             end: start + 100_000,
             source: Uuid::new_v4(),
@@ -261,8 +342,11 @@ mod tests {
         };
         let result = merge(vec![make(0), make(20_000), make(40_000)]);
         assert_eq!(result.len(), 2);
-        assert_eq!(result[0]["start_ms"], 10_000);
-        assert_eq!(result[0]["source_count"], 2);
-        assert_eq!(result[1]["needs_review"], true);
+        assert_eq!(result[0].start_ms, 10_000);
+        assert_eq!(result[0].source_count, 2);
+        assert_eq!(result[0].song_ids.len(), 2);
+        assert_eq!(result[0].json()["start_ms"], 10_000);
+        assert_eq!(result[0].json()["source_count"], 2);
+        assert!(result[1].needs_review);
     }
 }

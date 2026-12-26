@@ -208,7 +208,8 @@ impl Archive {
             )
             .await?;
         for row in differences {
-            if timeline::comparison_payload(row.get(0)) != timeline::comparison_payload(row.get(1)) {
+            if timeline::comparison_payload(row.get(0)) != timeline::comparison_payload(row.get(1))
+            {
                 return Err(ApiError::conflict("message_id has conflicting content"));
             }
         }

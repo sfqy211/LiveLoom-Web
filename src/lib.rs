@@ -10,6 +10,10 @@ mod profiles;
 mod query;
 mod recognition;
 mod rooms;
+mod songbook;
+mod songbook_lyrics;
+mod songbook_match;
+mod songbook_worker;
 mod songs;
 mod submissions;
 mod subtitles;
@@ -36,6 +40,8 @@ use subtle::ConstantTimeEq;
 use tokio_postgres::{NoTls, Transaction};
 use uuid::Uuid;
 
+pub use songbook_lyrics::{LookupCandidate, LyricProvider, ProviderError};
+
 pub const LOCAL_REDIS: &str = "redis://127.0.0.1:6379";
 type PgManager = PostgresConnectionManager<NoTls>;
 
@@ -44,16 +50,32 @@ pub struct Settings {
     pub admin_token: String,
     /// 默认连接本机 Redis。显式留空可关闭缓存。
     pub redis_url: Option<String>,
+    /// 是否启动演唱识别的后台 worker（`LIVELOOM_SONGBOOK_WORKER`，`off` / `0` / `false` 关闭）。
+    /// 测试关闭它，由管理接口 `rescan` 同步驱动。
+    pub songbook_worker: bool,
+    /// 启用的歌词来源（`LIVELOOM_LYRIC_PROVIDERS`，逗号分隔的 `lrclib` / `qq`）；留空关闭全部。
+    pub lyric_providers: Vec<String>,
 }
 
 impl Settings {
     pub fn from_env() -> anyhow::Result<Self> {
+        let worker = env::var("LIVELOOM_SONGBOOK_WORKER").unwrap_or_default();
         Ok(Self {
             database_url: env::var("DATABASE_URL").context("DATABASE_URL is required")?,
             admin_token: env::var("LIVELOOM_ADMIN_TOKEN")
                 .context("LIVELOOM_ADMIN_TOKEN is required")?,
             redis_url: Some(env::var("LIVELOOM_REDIS_URL").unwrap_or_else(|_| LOCAL_REDIS.into()))
                 .filter(|url| !url.trim().is_empty()),
+            songbook_worker: !matches!(
+                worker.trim().to_ascii_lowercase().as_str(),
+                "off" | "0" | "false"
+            ),
+            lyric_providers: env::var("LIVELOOM_LYRIC_PROVIDERS")
+                .unwrap_or_else(|_| "lrclib,qq".into())
+                .split(',')
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect(),
         })
     }
 }
@@ -65,6 +87,8 @@ pub struct Archive {
     limits: auth::LoginLimits,
     /// 首页统计缓存与后台刷新通知。
     cache: cache::Cache,
+    /// 演唱识别：曲库索引缓存、worker 互斥与歌词来源。
+    songbook: songbook_worker::Songbook,
 }
 
 pub(crate) struct ApiError(StatusCode, Cow<'static, str>);
@@ -173,6 +197,7 @@ impl Archive {
         tx.batch_execute(include_str!("accounts.sql")).await?;
         tx.batch_execute(include_str!("subtitles.sql")).await?;
         tx.batch_execute(include_str!("recognition.sql")).await?;
+        tx.batch_execute(include_str!("songbook.sql")).await?;
         let namespace: String = tx
             .query_one(
                 "SELECT current_database() || ':' || current_schema() || ':' ||
@@ -185,13 +210,20 @@ impl Archive {
         drop(client);
         let (cache, updates) =
             cache::Cache::connect(settings.redis_url.as_deref(), namespace).await?;
+        let http = songbook_lyrics::http_client().context("HTTP client for lyric providers")?;
+        let songbook = songbook_worker::Songbook::new(
+            settings.songbook_worker,
+            songbook_lyrics::from_config(&settings.lyric_providers, http),
+        );
         let state = Arc::new(Self {
             db,
             admin_token: Sha256::digest(settings.admin_token).into(),
             limits: auth::LoginLimits::default(),
             cache,
+            songbook,
         });
         state.start_overview_refresh(updates);
+        state.start_songbook_worker();
         Ok(state)
     }
 
@@ -326,6 +358,23 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route("/api/v1/admin/sessions/{id}", delete(withdraw))
         .route("/api/v1/admin/sessions/{id}/restore", post(restore_session))
         .route("/api/v1/admin/sessions", get(query::admin_list_sessions))
+        // 演唱识别管理：曲库维护、找词、复核、重算。需要会话 + admin 角色。
+        .route(
+            "/api/v1/admin/songbook/songs",
+            get(songbook::library_list).post(songbook::library_create),
+        )
+        .route(
+            "/api/v1/admin/songbook/songs/{library_song_id}",
+            axum::routing::patch(songbook::library_edit).delete(songbook::library_delete),
+        )
+        .route("/api/v1/admin/songbook/stats", get(songbook::stats))
+        .route("/api/v1/admin/songbook/lookup", post(songbook::lookup))
+        .route("/api/v1/admin/songbook/reviews", get(songbook::reviews))
+        .route("/api/v1/admin/songbook/rescan", post(songbook::rescan))
+        .route(
+            "/api/v1/admin/songbook/matches/{song_id}",
+            put(songbook::decide),
+        )
         .route_layer(middleware::from_fn(auth::require_admin))
         .route("/api/v1/admin/submissions", get(submissions::list))
         .route(
@@ -403,6 +452,21 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route(
             "/api/v1/sessions/{id}/analyses",
             get(analyses::session_analyses).layer(middleware::map_response(private_response)),
+        )
+        // 歌单与日程：只返回识别结果，绝不返回歌词正文。
+        .route("/api/v1/songbook/songs", get(songbook::list_songs))
+        .route(
+            "/api/v1/songbook/songs/{library_song_id}",
+            get(songbook::song_detail),
+        )
+        .route(
+            "/api/v1/songbook/songs/{library_song_id}/occurrences",
+            get(songbook::occurrences),
+        )
+        .route("/api/v1/songbook/calendar", get(songbook::calendar))
+        .route(
+            "/api/v1/songbook/sessions/{session_id}/songs",
+            get(songbook::session_songs),
         );
     Router::new()
         .route("/health", get(health))

@@ -468,14 +468,14 @@ pub struct OrgEntry {
 /// 把 `YYYY-MM-DD` 解析成北京时间当天的毫秒区间 `[start, end)`。
 ///
 /// 不依赖数据库时区：直接按 UTC+8 偏移计算，避免服务器时区配置影响结果。
-fn day_bounds_ms(day: &str) -> Option<(i64, i64)> {
+pub(crate) fn day_bounds_ms(day: &str) -> Option<(i64, i64)> {
     let days = civil_days(day)?;
     let start = days * 86_400_000 - 8 * 3_600_000;
     Some((start, start + 86_400_000))
 }
 
 /// `YYYY-MM-DD` → 距 1970-01-01 的天数（Howard Hinnant 的 days_from_civil）。
-fn civil_days(day: &str) -> Option<i64> {
+pub(crate) fn civil_days(day: &str) -> Option<i64> {
     let mut parts = day.split('-');
     let year: i64 = parts.next()?.parse().ok()?;
     let month: i64 = parts.next()?.parse().ok()?;
@@ -493,7 +493,7 @@ fn civil_days(day: &str) -> Option<i64> {
 }
 
 /// 天数 → `YYYY-MM-DD`（civil_from_days，和 [`civil_days`] 互逆）。
-fn day_from_civil_days(days: i64) -> String {
+pub(crate) fn day_from_civil_days(days: i64) -> String {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -508,14 +508,14 @@ fn day_from_civil_days(days: i64) -> String {
 }
 
 /// 毫秒时间戳 → 北京时间的日期字符串 `YYYY-MM-DD`。
-fn beijing_day(ms: i64) -> String {
+pub(crate) fn beijing_day(ms: i64) -> String {
     // 先把时刻挪到「北京时间的墙上时间」，再按 UTC 日历取日期
     day_from_civil_days((ms + 8 * 3_600_000).div_euclid(86_400_000))
 }
 
 /// 服务器当前时间（Unix 毫秒）。只有「在播多久」这类要跟真实时间赛跑的
 /// 计算才用它——归档时间轴上的判断一律用数据里的事件时间。
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
@@ -534,11 +534,19 @@ fn session_bounds(query: &SessionListQuery) -> Result<Option<(i64, i64)>, ApiErr
     }
     // 上界取「to 那天 24 点」，所以用 end
     let start = match query.from.as_deref() {
-        Some(day) => Some(day_bounds_ms(day).ok_or_else(|| ApiError::invalid("invalid from"))?.0),
+        Some(day) => Some(
+            day_bounds_ms(day)
+                .ok_or_else(|| ApiError::invalid("invalid from"))?
+                .0,
+        ),
         None => None,
     };
     let end = match query.to.as_deref() {
-        Some(day) => Some(day_bounds_ms(day).ok_or_else(|| ApiError::invalid("invalid to"))?.1),
+        Some(day) => Some(
+            day_bounds_ms(day)
+                .ok_or_else(|| ApiError::invalid("invalid to"))?
+                .1,
+        ),
         None => None,
     };
     if start.is_none() && end.is_none() {
@@ -1298,16 +1306,22 @@ pub async fn session_detail(
         .ok_or_else(|| ApiError::not_found("unknown session"))?;
     let (event_counts, heat) = fetch_event_heat(&db, session_id, &search).await?;
     summary.event_count = event_counts.chat + event_counts.gift + event_counts.activity;
-    let versions=crate::recognition::list(&*db,session_id).await?;
-    let count=|kind:&str|versions.iter().filter(|r|r.kind==kind).map(|r|r.count).sum();
-    let songs=crate::songs::consensus(&*db,session_id,None).await?;
+    let versions = crate::recognition::list(&*db, session_id).await?;
+    let count = |kind: &str| {
+        versions
+            .iter()
+            .filter(|r| r.kind == kind)
+            .map(|r| r.count)
+            .sum()
+    };
+    let songs = crate::songs::consensus(&*db, session_id, None).await?;
     Ok(Json(SessionDetailResponse {
         summary,
         event_counts,
         heat,
         subtitle_batches: count("subtitle"),
         analysis_reports: count("analysis"),
-        songs: Value::Array(songs),
+        songs: Value::Array(crate::songs::with_identification(&*db, &songs).await?),
         recognition_version: 1,
     }))
 }
@@ -1630,7 +1644,8 @@ pub async fn admin_list_sessions(
 
     let db = state.connect().await?;
     // 管理端不按 withdrawn 过滤：撤回的场次正是要在这里看见并恢复的东西。
-    const FILTER: &str = "($1::text IS NULL OR s.streamer_uid = $1 OR s.streamer_name ILIKE '%' || $1 || '%')
+    const FILTER: &str =
+        "($1::text IS NULL OR s.streamer_uid = $1 OR s.streamer_name ILIKE '%' || $1 || '%')
                AND ($2::text IS NULL OR s.streamer_uid = $2)
                AND ($3::bigint IS NULL OR s.live_start_ms >= $3)
                AND ($4::bigint IS NULL OR s.live_start_ms < $4)";
@@ -1705,9 +1720,7 @@ pub struct StatusResponse {
     pub streamers: i64,
 }
 
-pub async fn status(
-    State(state): State<Arc<Archive>>,
-) -> Result<Json<StatusResponse>, ApiError> {
+pub async fn status(State(state): State<Arc<Archive>>) -> Result<Json<StatusResponse>, ApiError> {
     let started = std::time::Instant::now();
     let db = state.connect().await?;
     let row = db
