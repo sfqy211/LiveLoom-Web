@@ -26,8 +26,13 @@ bb8 = "0.9"
 bb8-postgres = "0.9"
 dotenvy = "0.15"
 argon2 = "0.5"
+# 歌词来源（lrclib / QQ 音乐）只走 HTTPS；用 rustls 而不是 native-tls，运行镜像不需要 OpenSSL。
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# 文本归一化（NFKC），歌词匹配与曲库唯一键共用。
+unicode-normalization = "0.1"
+# QQ 音乐歌词接口返回 base64；这个版本已在依赖树里（postgres-protocol / danmaku-kit）。
+base64 = "0.22"
 
 [dev-dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
 tempfile = "3"
 
