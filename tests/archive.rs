@@ -1,273 +1,11 @@
+mod common;
+
+use common::*;
 use liveloom_contract::session_id;
-use liveloom_web::{router, Archive, Settings};
 use reqwest::{header::CACHE_CONTROL, Client, Method, StatusCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tokio::{net::TcpListener, task::JoinHandle};
-use tokio_postgres::NoTls;
 use uuid::Uuid;
-
-const START: i64 = 1_750_000_000_000;
-/// 一天对应的毫秒数，用于构造次日开播的场次。
-const DAY_MS: i64 = 86_400_000;
-const ADMIN: &str = "admin";
-
-struct Server {
-    base: String,
-    _tasks: Vec<JoinHandle<()>>,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        for task in &self._tasks {
-            task.abort();
-        }
-    }
-}
-
-async fn serve(url: &str) -> Server {
-    let state = Archive::open(Settings {
-        database_url: url.into(),
-        admin_token: ADMIN.into(),
-        redis_url: None,
-    })
-    .await
-    .unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let http = tokio::spawn(async move {
-        axum::serve(listener, router(state)).await.unwrap();
-    });
-    Server {
-        base,
-        _tasks: vec![http],
-    }
-}
-
-/// 构造一条与共享内核 `DanmakuEvent` 完全同形的归档事件。
-///
-/// `base_ms` 是场次开播锚点，`offset_ms` 是相对开播的偏移。
-/// 事件时间只有秒精度，非整秒的偏移会被截断，调用方要按整秒来表达。
-fn event_at(base_ms: i64, kind: &str, id: &str, offset_ms: i64, text: &str) -> Value {
-    assert_eq!(
-        offset_ms % 1000,
-        0,
-        "共享事件的时间单位是秒，偏移必须是整秒"
-    );
-    json!({
-        "id": id,
-        "roomId": 100,
-        "type": kind,
-        "username": "观众",
-        "content": text,
-        "timestamp": (base_ms + offset_ms) / 1000,
-        "avatar": null,
-        "medal": null,
-        "wealthLevel": null,
-        "uid": 42,
-        "color": 16777215,
-        "guardLevel": 0,
-        "isAdmin": false,
-        "dmType": 0,
-        "price": null,
-        "giftName": null,
-        "count": null,
-        "backgroundColor": null,
-        "backgroundBottomColor": null,
-        "backgroundPriceColor": null,
-        "messageFontColor": null,
-        "backgroundImage": null,
-        "emots": null,
-        "emoticonOptions": null,
-        "replyUid": null,
-        "replyUsername": null,
-    })
-}
-
-/// 默认场次（主播 42、开播锚点 START）里的弹幕事件。
-fn event(id: &str, offset_ms: i64, text: &str) -> Value {
-    event_at(START, "danmaku", id, offset_ms, text)
-}
-
-fn batch_with(
-    streamer_uid: &str,
-    streamer_name: &str,
-    live_start_ms: i64,
-    events: Vec<Value>,
-) -> Value {
-    json!({
-        "batch_id": Uuid::new_v4(),
-        "streamer_uid": streamer_uid,
-        "room_id": "100",
-        "streamer_name": streamer_name,
-        "title": "测试",
-        "live_start_ms": live_start_ms,
-        "events": events
-    })
-}
-
-fn batch(events: Vec<Value>) -> Value {
-    batch_with("42", "主播", START, events)
-}
-
-async fn upload(client: &Client, server: &Server, token: &str, batch: &Value) -> reqwest::Response {
-    client
-        .post(format!("{}/api/v1/batches", server.base))
-        .bearer_auth(token)
-        .json(batch)
-        .send()
-        .await
-        .unwrap()
-}
-
-async fn issue_node(client: &Client, nodes: &str, name: &str) -> (Value, String) {
-    let response = client
-        .post(nodes)
-        .bearer_auth(ADMIN)
-        .json(&json!({"name": name}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::CREATED);
-    assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
-    let mut node = response.json::<Value>().await.unwrap();
-    let token = node
-        .as_object_mut()
-        .unwrap()
-        .remove("token")
-        .unwrap()
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(node["name"], name);
-    assert!(node["created_at_ms"].is_i64());
-    assert!(node["revoked_at_ms"].is_null());
-    (node, token)
-}
-
-async fn list_nodes(client: &Client, nodes: &str) -> Vec<Value> {
-    client
-        .get(nodes)
-        .bearer_auth(ADMIN)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap()["nodes"]
-        .as_array()
-        .unwrap()
-        .clone()
-}
-
-/// 调公开查询接口并解析 JSON；非 2xx 直接失败，便于定位。
-/// 隔离测试库首次创建管理员，返回会话 cookie。
-///
-/// 管理端改成浏览器会话之后，本机测试没有 https，所以 cookie 名是不带
-/// `__Host-` 前缀的那个（见 `auth::cookie_name`）。
-async fn admin_cookie(client: &Client, base: &str, setup_key: &str) -> String {
-    let response = client
-        .post(format!("{base}/api/v1/admin/setup"))
-        .json(&json!({"setup_key": setup_key,"username":"owner","password":"test-password-for-owner"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "admin login should succeed");
-    let raw = response.headers()["set-cookie"].to_str().unwrap();
-    raw.split(';').next().unwrap().to_string()
-}
-
-/// 带会话 cookie 的 GET。
-async fn get_json_with_cookie(client: &Client, url: &str, cookie: &str) -> Value {
-    client
-        .get(url)
-        .header(reqwest::header::COOKIE, cookie)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap()
-}
-
-async fn get_json(client: &Client, url: &str) -> Value {
-    client
-        .get(url)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap()
-}
-
-/// `GET /api/v1/sessions`，`query` 是附加的筛选参数。
-async fn get_sessions(client: &Client, base: &str, query: &[(&str, &str)]) -> Vec<Value> {
-    let mut url = reqwest::Url::parse(&format!("{base}/api/v1/sessions")).unwrap();
-    for (key, value) in query {
-        url.query_pairs_mut().append_pair(key, value);
-    }
-    get_json(client, url.as_str()).await["sessions"]
-        .as_array()
-        .unwrap()
-        .clone()
-}
-
-/// `GET /api/v1/sessions/{id}` 的场次元数据。
-async fn get_detail(client: &Client, base: &str, id: Uuid) -> Value {
-    get_json(client, &format!("{base}/api/v1/sessions/{id}")).await
-}
-
-/// `GET /api/v1/sessions/{id}/events`，`query` 是分类 / 游标 / 条数参数。
-async fn get_events(client: &Client, base: &str, id: Uuid, query: &[(&str, &str)]) -> Value {
-    let mut url = reqwest::Url::parse(&format!("{base}/api/v1/sessions/{id}/events")).unwrap();
-    for (key, value) in query {
-        url.query_pairs_mut().append_pair(key, value);
-    }
-    get_json(client, url.as_str()).await
-}
-
-/// 每个测试独占一个 schema，避免并行测试互相看到对方的数据。
-struct TestDb {
-    db: tokio_postgres::Client,
-    schema: String,
-    url: String,
-}
-
-impl TestDb {
-    async fn new() -> Self {
-        let root_url = std::env::var("LIVELOOM_TEST_DATABASE_URL").expect("Postgres test URL");
-        let (db, connection) = tokio_postgres::connect(&root_url, NoTls).await.unwrap();
-        tokio::spawn(async move {
-            connection.await.unwrap();
-        });
-        let schema = format!("ll_test_{}", Uuid::new_v4().simple());
-        db.batch_execute(&format!("CREATE SCHEMA {schema}"))
-            .await
-            .unwrap();
-        let mut url = reqwest::Url::parse(&root_url).unwrap();
-        url.query_pairs_mut()
-            .append_pair("options", &format!("-csearch_path={schema}"));
-        Self {
-            db,
-            schema,
-            url: url.to_string(),
-        }
-    }
-
-    async fn drop_schema(&self) {
-        self.db
-            .batch_execute(&format!("DROP SCHEMA {} CASCADE", self.schema))
-            .await
-            .unwrap();
-    }
-}
 
 // Uses an isolated schema inside the supplied PostgreSQL database.
 // Run with LIVELOOM_TEST_DATABASE_URL=postgres://... cargo test -p liveloom-web -- --include-ignored.
@@ -668,27 +406,46 @@ async fn seeks_and_filters_events_in_both_directions() {
     by_name["username"] = json!("游客99");
     let by_text = event("text", 9_000, "99% OFF");
     upload(&client, &server, &token, &batch(vec![by_name, by_text]))
-        .await.error_for_status().unwrap();
+        .await
+        .error_for_status()
+        .unwrap();
     let numeric_name = get_events(&client, &server.base, id, &[("author", "99")]).await;
     assert_eq!(numeric_name["total"], 1);
     assert_eq!(numeric_name["events"][0]["id"], "name");
     let unified = get_events(&client, &server.base, id, &[("q", "99"), ("limit", "1")]).await;
     assert_eq!(unified["total"], 2);
     assert_eq!(unified["events"][0]["id"], "name");
-    let tail = get_events(&client, &server.base, id, &[
-        ("q", "99"), ("after", unified["next"].as_str().unwrap()),
-    ]).await;
+    let tail = get_events(
+        &client,
+        &server.base,
+        id,
+        &[("q", "99"), ("after", unified["next"].as_str().unwrap())],
+    )
+    .await;
     assert_eq!(tail["events"][0]["id"], "text");
-    let heat = get_json(&client, &format!("{}/api/v1/sessions/{id}?q=99", server.base)).await;
+    let heat = get_json(
+        &client,
+        &format!("{}/api/v1/sessions/{id}?q=99", server.base),
+    )
+    .await;
     assert_eq!(heat["event_count"], 2);
     assert_eq!(heat["heat"][0]["count"], 2);
     let literal = get_events(&client, &server.base, id, &[("q", "99% off")]).await;
     assert_eq!(literal["total"], 1);
-    let scoped = get_events(&client, &server.base, id, &[("q", "99"), ("to_ms", &(START + 9_000).to_string())]).await;
+    let scoped = get_events(
+        &client,
+        &server.base,
+        id,
+        &[("q", "99"), ("to_ms", &(START + 9_000).to_string())],
+    )
+    .await;
     assert_eq!(scoped["total"], 1);
     let filtered = get_json(
         &client,
-        &format!("{}/api/v1/sessions/{id}?author=观众&keyword=100%25", server.base),
+        &format!(
+            "{}/api/v1/sessions/{id}?author=观众&keyword=100%25",
+            server.base
+        ),
     )
     .await;
     assert_eq!(filtered["event_count"], 2);
@@ -996,7 +753,13 @@ async fn quiet_session_is_not_marked_ended() {
     let nodes = format!("{}/api/v1/nodes", server.base);
     let (_, token) = issue_node(&client, &nodes, "静默节点").await;
 
-    let response = upload(&client, &server, &token, &batch(vec![event("a", 1_000, "直播中")])).await;
+    let response = upload(
+        &client,
+        &server,
+        &token,
+        &batch(vec![event("a", 1_000, "直播中")]),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let id = response.json::<Value>().await.unwrap()["session_id"]
         .as_str()
@@ -1031,14 +794,24 @@ async fn lists_streamers_with_session_counts() {
 
     // 同一主播两场（一场在第一天、一场在第二天），另一位主播一场。
     for source in [
-        batch_with("42", "测试主播甲", START, vec![event_at(START, "danmaku", "a1", 1_000, "甲")]),
+        batch_with(
+            "42",
+            "测试主播甲",
+            START,
+            vec![event_at(START, "danmaku", "a1", 1_000, "甲")],
+        ),
         batch_with(
             "42",
             "测试主播甲",
             START + DAY_MS,
             vec![event_at(START + DAY_MS, "danmaku", "a2", 1_000, "甲")],
         ),
-        batch_with("43", "测试主播乙", START, vec![event_at(START, "danmaku", "b1", 1_000, "乙")]),
+        batch_with(
+            "43",
+            "测试主播乙",
+            START,
+            vec![event_at(START, "danmaku", "b1", 1_000, "乙")],
+        ),
     ] {
         assert_eq!(
             upload(&client, &server, &token, &source).await.status(),
@@ -1059,7 +832,11 @@ async fn lists_streamers_with_session_counts() {
     assert!(streamers[0].get("cover_url").is_none());
 
     // 名字子串
-    let by_name = get_json(&client, &format!("{}/api/v1/streamers?q=主播乙", server.base)).await;
+    let by_name = get_json(
+        &client,
+        &format!("{}/api/v1/streamers?q=主播乙", server.base),
+    )
+    .await;
     assert_eq!(by_name["streamers"].as_array().unwrap().len(), 1);
     // 精确 UID
     let by_uid = get_json(&client, &format!("{}/api/v1/streamers?q=43", server.base)).await;
@@ -1068,11 +845,19 @@ async fn lists_streamers_with_session_counts() {
     let by_room = get_json(&client, &format!("{}/api/v1/streamers?q=100", server.base)).await;
     assert_eq!(by_room["streamers"].as_array().unwrap().len(), 2);
     // 搜不到时不编造结果
-    let none = get_json(&client, &format!("{}/api/v1/streamers?q=查无此人", server.base)).await;
+    let none = get_json(
+        &client,
+        &format!("{}/api/v1/streamers?q=查无此人", server.base),
+    )
+    .await;
     assert_eq!(none["streamers"].as_array().unwrap().len(), 0);
 
     // 拼音检索：输入拼音字母能命中中文名（「测试主播甲」→ ceshi…）
-    let by_pinyin = get_json(&client, &format!("{}/api/v1/streamers?q=ceshi", server.base)).await;
+    let by_pinyin = get_json(
+        &client,
+        &format!("{}/api/v1/streamers?q=ceshi", server.base),
+    )
+    .await;
     assert_eq!(by_pinyin["streamers"].as_array().unwrap().len(), 2);
     // 首字母缩写也能命中
     let by_initials = get_json(&client, &format!("{}/api/v1/streamers?q=cszb", server.base)).await;
@@ -1095,7 +880,12 @@ async fn overview_totals_and_window() {
 
     // 两场相差一小时：都落在以最近事件为终点的 24 小时窗口里
     for source in [
-        batch_with("42", "测试主播甲", START, vec![event_at(START, "danmaku", "a1", 1_000, "甲")]),
+        batch_with(
+            "42",
+            "测试主播甲",
+            START,
+            vec![event_at(START, "danmaku", "a1", 1_000, "甲")],
+        ),
         batch_with(
             "43",
             "测试主播乙",
@@ -1148,15 +938,23 @@ async fn overview_backfill_and_overlapping_batches_count_each_event_once() {
     let (_, token) = issue_node(&client, &format!("{}/api/v1/nodes", server.base), "回填").await;
     let first = event("a", 1000, "旧事件");
     let source = batch(vec![first.clone()]);
-    assert_eq!(upload(&client, &server, &token, &source).await.status(), StatusCode::OK);
+    assert_eq!(
+        upload(&client, &server, &token, &source).await.status(),
+        StatusCode::OK
+    );
     drop(server);
 
     // 模拟只有历史明细的旧库，重新启动完成回填。
-    db.db.batch_execute(&format!("DROP TABLE {}.ll_overview_hours", db.schema))
-        .await.unwrap();
+    db.db
+        .batch_execute(&format!("DROP TABLE {}.ll_overview_hours", db.schema))
+        .await
+        .unwrap();
     let server = serve(&db.url).await;
     let overlap = batch(vec![first, event("b", DAY_MS + 1000, "新事件")]);
-    assert_eq!(upload(&client, &server, &token, &overlap).await.status(), StatusCode::OK);
+    assert_eq!(
+        upload(&client, &server, &token, &overlap).await.status(),
+        StatusCode::OK
+    );
     drop(server);
     let server = serve(&db.url).await;
     let url = format!("{}/api/v1/overview", server.base);
@@ -1196,8 +994,18 @@ async fn filters_sessions_by_exact_uid() {
 
     for source in [
         // 名字里正好含有「42」，但 UID 不是 42
-        batch_with("990001", "42号直播间", START, vec![event_at(START, "danmaku", "x1", 1_000, "甲")]),
-        batch_with("42", "测试主播", START, vec![event_at(START, "danmaku", "y1", 1_000, "乙")]),
+        batch_with(
+            "990001",
+            "42号直播间",
+            START,
+            vec![event_at(START, "danmaku", "x1", 1_000, "甲")],
+        ),
+        batch_with(
+            "42",
+            "测试主播",
+            START,
+            vec![event_at(START, "danmaku", "y1", 1_000, "乙")],
+        ),
     ] {
         assert_eq!(
             upload(&client, &server, &token, &source).await.status(),
@@ -1298,7 +1106,10 @@ async fn streamer_profile_reports_daily_activity() {
     let activity = profile["activity"].as_array().unwrap();
     assert_eq!(activity.len(), 3);
     assert_eq!(activity[1]["sessions"], 2);
-    let days: Vec<&str> = activity.iter().map(|day| day["day"].as_str().unwrap()).collect();
+    let days: Vec<&str> = activity
+        .iter()
+        .map(|day| day["day"].as_str().unwrap())
+        .collect();
     let mut sorted = days.clone();
     sorted.sort_unstable();
     assert_eq!(days, sorted);
@@ -1311,7 +1122,11 @@ async fn streamer_profile_reports_daily_activity() {
     assert_eq!(span.count(), 365);
 
     // 天数可调
-    let week = get_json(&client, &format!("{}/api/v1/streamers/42?days=7", server.base)).await;
+    let week = get_json(
+        &client,
+        &format!("{}/api/v1/streamers/42?days=7", server.base),
+    )
+    .await;
     assert_eq!(week["days"], 7);
     assert_eq!(week["activity"].as_array().unwrap().len(), 3);
 
@@ -1341,7 +1156,13 @@ async fn session_list_ranges_pagination_and_cover() {
             "42",
             "测试主播",
             start,
-            vec![event_at(start, "danmaku", &format!("d{offset_days}"), 1_000, "x")],
+            vec![event_at(
+                start,
+                "danmaku",
+                &format!("d{offset_days}"),
+                1_000,
+                "x",
+            )],
         );
         // 第三场带封面，验证 cover_url 直通
         if offset_days == 2 {
@@ -1384,11 +1205,20 @@ async fn session_list_ranges_pagination_and_cover() {
         .iter()
         .map(|session| session["cover_url"].as_str().unwrap_or(""))
         .collect();
-    assert_eq!(covers.iter().filter(|cover| **cover == "https://example.com/cover.jpg").count(), 1);
+    assert_eq!(
+        covers
+            .iter()
+            .filter(|cover| **cover == "https://example.com/cover.jpg")
+            .count(),
+        1
+    );
 
     // 非法日期给出 422，而不是静默当作没有筛选
     let bad = client
-        .get(format!("{}/api/v1/sessions?uid=42&from=2025-13-01", server.base))
+        .get(format!(
+            "{}/api/v1/sessions?uid=42&from=2025-13-01",
+            server.base
+        ))
         .send()
         .await
         .unwrap();
@@ -1408,7 +1238,12 @@ async fn streamer_org_and_division() {
 
     // 三位主播：一位属于社团 A 的分区甲，一位属于社团 A 的分区乙，一位未分类但有分区
     for (uid, name) in [("101", "甲主播"), ("102", "乙主播"), ("103", "丙主播")] {
-        let payload = batch_with(uid, name, START, vec![event_at(START, "danmaku", uid, 1_000, "x")]);
+        let payload = batch_with(
+            uid,
+            name,
+            START,
+            vec![event_at(START, "danmaku", uid, 1_000, "x")],
+        );
         assert_eq!(
             upload(&client, &server, &token, &payload).await.status(),
             StatusCode::OK
@@ -1458,19 +1293,35 @@ async fn streamer_org_and_division() {
     assert_eq!(by_uid("103")["division"], "独立分区");
 
     // 按社团筛
-    let org_a = get_json(&client, &format!("{}/api/v1/streamers?org=社团A", server.base)).await;
+    let org_a = get_json(
+        &client,
+        &format!("{}/api/v1/streamers?org=社团A", server.base),
+    )
+    .await;
     assert_eq!(org_a["streamers"].as_array().unwrap().len(), 2);
     // 按分区筛
-    let division = get_json(&client, &format!("{}/api/v1/streamers?division=分区甲", server.base)).await;
+    let division = get_json(
+        &client,
+        &format!("{}/api/v1/streamers?division=分区甲", server.base),
+    )
+    .await;
     assert_eq!(division["streamers"].as_array().unwrap().len(), 1);
     assert_eq!(division["streamers"][0]["streamer_uid"], "101");
     // 只看未分类
-    let unclassified = get_json(&client, &format!("{}/api/v1/streamers?scope=unclassified", server.base)).await;
+    let unclassified = get_json(
+        &client,
+        &format!("{}/api/v1/streamers?scope=unclassified", server.base),
+    )
+    .await;
     assert_eq!(unclassified["streamers"].as_array().unwrap().len(), 1);
     assert_eq!(unclassified["streamers"][0]["streamer_uid"], "103");
 
     // 分类汇总：社团 A 有两个分区；未分类 1 位
-    let taxonomy = get_json(&client, &format!("{}/api/v1/streamers/taxonomy", server.base)).await;
+    let taxonomy = get_json(
+        &client,
+        &format!("{}/api/v1/streamers/taxonomy", server.base),
+    )
+    .await;
     let orgs = taxonomy["orgs"].as_array().unwrap();
     assert_eq!(orgs.len(), 1);
     assert_eq!(orgs[0]["name"], "社团A");
@@ -1493,7 +1344,11 @@ async fn streamer_org_and_division() {
     // 清空归属 = 回到未分类，记录被删掉
     let cleared = put("101", json!({"org": null, "division": null})).await;
     assert_eq!(cleared.status(), StatusCode::OK);
-    let after = get_json(&client, &format!("{}/api/v1/streamers?scope=unclassified", server.base)).await;
+    let after = get_json(
+        &client,
+        &format!("{}/api/v1/streamers?scope=unclassified", server.base),
+    )
+    .await;
     let uids: Vec<&str> = after["streamers"]
         .as_array()
         .unwrap()
@@ -1532,7 +1387,12 @@ async fn admin_login_and_session_guard() {
     let client = Client::new();
     let nodes = format!("{}/api/v1/nodes", server.base);
     let (_, token) = issue_node(&client, &nodes, "登录节点").await;
-    let payload = batch_with("42", "主播", START, vec![event_at(START, "danmaku", "a1", 1_000, "x")]);
+    let payload = batch_with(
+        "42",
+        "主播",
+        START,
+        vec![event_at(START, "danmaku", "a1", 1_000, "x")],
+    );
     assert_eq!(
         upload(&client, &server, &token, &payload).await.status(),
         StatusCode::OK
@@ -1552,7 +1412,7 @@ async fn admin_login_and_session_guard() {
         StatusCode::UNAUTHORIZED
     );
 
-    admin_cookie(&client,&server.base,ADMIN).await;
+    admin_cookie(&client, &server.base, ADMIN).await;
     // 错密码：401，且不返回会话 cookie
     let wrong = client
         .post(format!("{}/api/v1/admin/login", server.base))
@@ -1580,7 +1440,12 @@ async fn admin_login_and_session_guard() {
     let cookie = cookie.split(';').next().unwrap().to_string();
 
     // 带会话：自检为 true，管理接口可用
-    let me = get_json_with_cookie(&client, &format!("{}/api/v1/admin/me", server.base), &cookie).await;
+    let me = get_json_with_cookie(
+        &client,
+        &format!("{}/api/v1/admin/me", server.base),
+        &cookie,
+    )
+    .await;
     assert_eq!(me["authenticated"], true);
     assert_eq!(
         client
@@ -1602,7 +1467,12 @@ async fn admin_login_and_session_guard() {
         .await
         .unwrap();
     assert_eq!(logout.status(), StatusCode::NO_CONTENT);
-    let me = get_json_with_cookie(&client, &format!("{}/api/v1/admin/me", server.base), &cookie).await;
+    let me = get_json_with_cookie(
+        &client,
+        &format!("{}/api/v1/admin/me", server.base),
+        &cookie,
+    )
+    .await;
     assert_eq!(me["authenticated"], false);
     test_db.drop_schema().await;
 }
@@ -1617,7 +1487,12 @@ async fn admin_sees_and_restores_withdrawn_sessions() {
     let nodes = format!("{}/api/v1/nodes", server.base);
     let (_, token) = issue_node(&client, &nodes, "撤回节点").await;
     let id = session_id("42", START, 0);
-    let payload = batch_with("42", "主播", START, vec![event_at(START, "danmaku", "a1", 1_000, "x")]);
+    let payload = batch_with(
+        "42",
+        "主播",
+        START,
+        vec![event_at(START, "danmaku", "a1", 1_000, "x")],
+    );
     assert_eq!(
         upload(&client, &server, &token, &payload).await.status(),
         StatusCode::OK
@@ -1668,13 +1543,18 @@ async fn admin_sees_and_restores_withdrawn_sessions() {
     .await;
     assert_eq!(admin_list["total"], 1);
     assert_eq!(admin_list["withdrawn"], 1);
-    assert!(admin_list["sessions"][0]["withdrawn_at_ms"].as_i64().is_some());
+    assert!(admin_list["sessions"][0]["withdrawn_at_ms"]
+        .as_i64()
+        .is_some());
     // 场次数据没被删掉（事件计数还在）
     assert_eq!(admin_list["sessions"][0]["event_count"], 1);
 
     // 恢复
     let restore = client
-        .post(format!("{}/api/v1/admin/sessions/{id}/restore", server.base))
+        .post(format!(
+            "{}/api/v1/admin/sessions/{id}/restore",
+            server.base
+        ))
         .header(reqwest::header::COOKIE, &cookie)
         .send()
         .await
@@ -1708,7 +1588,12 @@ async fn withdrawn_session_rejects_further_uploads() {
     let client = Client::new();
     let nodes = format!("{}/api/v1/nodes", server.base);
     let (_, token) = issue_node(&client, &nodes, "墓碑节点").await;
-    let payload = batch_with("42", "主播", START, vec![event_at(START, "danmaku", "a1", 1_000, "x")]);
+    let payload = batch_with(
+        "42",
+        "主播",
+        START,
+        vec![event_at(START, "danmaku", "a1", 1_000, "x")],
+    );
     assert_eq!(
         upload(&client, &server, &token, &payload).await.status(),
         StatusCode::OK
@@ -1818,7 +1703,11 @@ async fn overview_supports_multiple_ranges() {
     }
 
     // 非法跨度退回 24h，不报错
-    let fallback = get_json(&client, &format!("{}/api/v1/overview?range=nope", server.base)).await;
+    let fallback = get_json(
+        &client,
+        &format!("{}/api/v1/overview?range=nope", server.base),
+    )
+    .await;
     assert_eq!(fallback["window"]["range"], "24h");
     test_db.drop_schema().await;
 }
@@ -1830,7 +1719,11 @@ async fn status_reports_online_with_latency() {
     let test_db = TestDb::new().await;
     let server = serve(&test_db.url).await;
     let client = Client::new();
-    let ping = client.get(format!("{}/api/v1/ping", server.base)).send().await.unwrap();
+    let ping = client
+        .get(format!("{}/api/v1/ping", server.base))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(ping.status(), StatusCode::NO_CONTENT);
     assert_eq!(ping.headers()[CACHE_CONTROL], "no-store");
     let body = get_json(&client, &format!("{}/api/v1/status", server.base)).await;
@@ -2033,7 +1926,13 @@ async fn batch_carries_streamer_guild() {
         "52",
         "公会主播",
         START + 2 * DAY_MS,
-        vec![event_at(START + 2 * DAY_MS, "danmaku", "g3", 1_000, "第三场")],
+        vec![event_at(
+            START + 2 * DAY_MS,
+            "danmaku",
+            "g3",
+            1_000,
+            "第三场",
+        )],
     );
     assert_eq!(
         upload(&client, &server, &token, &third).await.status(),
@@ -2098,7 +1997,13 @@ async fn batch_carries_streamer_guild() {
         "52",
         "公会主播",
         START + 3 * DAY_MS,
-        vec![event_at(START + 3 * DAY_MS, "danmaku", "g4", 1_000, "第四场")],
+        vec![event_at(
+            START + 3 * DAY_MS,
+            "danmaku",
+            "g4",
+            1_000,
+            "第四场",
+        )],
     );
     fourth["guild"] = json!("八木百货");
     assert_eq!(
@@ -2121,7 +2026,13 @@ async fn batch_carries_streamer_guild() {
         "52",
         "公会主播",
         START + 4 * DAY_MS,
-        vec![event_at(START + 4 * DAY_MS, "danmaku", "g5", 1_000, "第五场")],
+        vec![event_at(
+            START + 4 * DAY_MS,
+            "danmaku",
+            "g5",
+            1_000,
+            "第五场",
+        )],
     );
     fifth["guild"] = json!("八木百货");
     assert_eq!(
@@ -2130,14 +2041,23 @@ async fn batch_carries_streamer_guild() {
     );
     let profile = get_json(&client, &format!("{}/api/v1/streamers/52", server.base)).await;
     assert_eq!(profile["streamer"]["org"], Value::Null);
-    assert_eq!(profile["streamer"]["avatar_url"], "https://example.com/avatar-52.jpg");
+    assert_eq!(
+        profile["streamer"]["avatar_url"],
+        "https://example.com/avatar-52.jpg"
+    );
 
     // 非法公会名被拒（422），不写坏数据
     let mut bad = batch_with(
         "52",
         "公会主播",
         START + 5 * DAY_MS,
-        vec![event_at(START + 5 * DAY_MS, "danmaku", "g6", 1_000, "第六场")],
+        vec![event_at(
+            START + 5 * DAY_MS,
+            "danmaku",
+            "g6",
+            1_000,
+            "第六场",
+        )],
     );
     bad["guild"] = json!("x".repeat(61));
     assert_eq!(
@@ -2614,15 +2534,26 @@ async fn subtitles_and_analysis_reports_ingest_and_query() {
             .send()
     };
     for duplicate in [false, true] {
-        let result = post_song(&song).await.unwrap().json::<Value>().await.unwrap();
+        let result = post_song(&song)
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
         assert_eq!(result["session_id"], id.to_string());
         assert_eq!(result["duplicate"], duplicate);
     }
     let mut invalid = song.clone();
     invalid["singing_ms"] = json!(70_000);
-    assert_eq!(post_song(&invalid).await.unwrap().status(), StatusCode::CONFLICT);
+    assert_eq!(
+        post_song(&invalid).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
     invalid["singing_ms"] = json!(77_000);
-    assert_eq!(post_song(&invalid).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        post_song(&invalid).await.unwrap().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     let detail = get_detail(&client, &server.base, id).await;
     assert_eq!(detail["songs"].as_array().unwrap().len(), 1);
     assert_eq!(detail["songs"][0]["needs_review"], true);
@@ -2727,7 +2658,7 @@ async fn subtitles_and_analysis_reports_ingest_and_query() {
         let found = get_json(&client, &format!("{root}/analyses?q={term}")).await;
         assert_eq!(found["reports"].as_array().unwrap().len(), 1);
     }
-    for (path, key) in [("analyses","reports"), ("subtitles","segments")] {
+    for (path, key) in [("analyses", "reports"), ("subtitles", "segments")] {
         let missing = get_json(&client, &format!("{root}/{path}?q=不存在")).await;
         assert_eq!(missing[key], json!([]));
     }
@@ -2851,62 +2782,108 @@ async fn recognition_versions_are_isolated() {
     let db = TestDb::new().await;
     let server = serve(&db.url).await;
     let client = Client::new();
-    let root = format!("{}/api/v1",server.base);
-    let admin = admin_cookie(&client,&server.base,ADMIN).await;
-    let id = session_id("42",START,0);
+    let root = format!("{}/api/v1", server.base);
+    let admin = admin_cookie(&client, &server.base, ADMIN).await;
+    let id = session_id("42", START, 0);
     let url = format!("{root}/sessions/{id}");
     let mut tokens = Vec::new();
-    for name in ["private-device-alpha","private-device-beta"] {
-        tokens.push(issue_node(&client,&format!("{root}/nodes"),name).await.1);
+    for name in ["private-device-alpha", "private-device-beta"] {
+        tokens.push(issue_node(&client, &format!("{root}/nodes"), name).await.1);
     }
     let input = Uuid::new_v4();
-    for (i,token) in tokens.iter().enumerate() {
+    for (i, token) in tokens.iter().enumerate() {
         let mut meta = json!({"run_id":input,"model":"Tiny","model_version":"1",
             "recorder_version":"1","pipeline_version":"2","config_digest":"test","revision":1});
-        let end = START + 30_000 * (1+i as i64);
+        let end = START + 30_000 * (1 + i as i64);
         let subtitle = json!({"batch_id":Uuid::new_v4(),"streamer_uid":"42","room_id":"100",
             "streamer_name":"主播","title":"演唱测试","live_start_ms":START,
             "window_start_ms":START,"window_end_ms":end,"recognition":meta,
             "coverage":{"start_ms":START,"end_ms":end},
             "segments":[{"start_ms":START,"end_ms":end,"text":format!("版本{i}"),"source":"asr"}]});
-        meta["run_id"]=json!(Uuid::new_v4());
-        meta["input_subtitle_run_id"]=json!(input);
-        let report=json!({"room_id":"100","streamer_uid":"42","live_start_ms":START,
+        meta["run_id"] = json!(Uuid::new_v4());
+        meta["input_subtitle_run_id"] = json!(input);
+        let report = json!({"room_id":"100","streamer_uid":"42","live_start_ms":START,
             "window_start_ms":START,"window_end_ms":end,"provider":"local","model":"Tiny",
             "generated_at_ms":START+65_000,"summary":format!("摘要{i}"),"recognition":meta});
-        for (kind,payload) in [("analyses",report),("subtitles",subtitle)] {
-            client.post(format!("{root}/{kind}")).bearer_auth(token).json(&payload)
-                .send().await.unwrap().error_for_status().unwrap();
+        for (kind, payload) in [("analyses", report), ("subtitles", subtitle)] {
+            client
+                .post(format!("{root}/{kind}"))
+                .bearer_auth(token)
+                .json(&payload)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
         }
     }
-    let guest=get_json(&client,&format!("{url}/subtitles")).await;
-    assert_eq!(guest["segments"].as_array().unwrap().len(),1);
-    assert_eq!(guest["segments"][0]["text"],"版本1");
-    let sources=get_json_with_cookie(&client,&format!("{url}/sources"),&admin).await;
+    let guest = get_json(&client, &format!("{url}/subtitles")).await;
+    assert_eq!(guest["segments"].as_array().unwrap().len(), 1);
+    assert_eq!(guest["segments"][0]["text"], "版本1");
+    let sources = get_json_with_cookie(&client, &format!("{url}/sources"), &admin).await;
     assert!(!sources.to_string().contains("private-device"));
-    let runs=sources["runs"].as_array().unwrap();
-    assert_eq!(runs.len(),4);
-    let other=runs.iter().find(|r|r["kind"]=="subtitle"&&r["run_id"]!=guest["run_id"]).unwrap()["run_id"].as_str().unwrap();
-    let query=format!("{url}/subtitles?run_id={other}");
-    assert_eq!(client.get(&query).send().await.unwrap().status(),StatusCode::UNAUTHORIZED);
-    assert_eq!(get_json_with_cookie(&client,&query,&admin).await["segments"][0]["text"],"版本0");
-    let reports=get_json_with_cookie(&client,&format!("{url}/analyses?subtitle_run_id={other}"),&admin).await;
-    assert_eq!(reports["reports"][0]["summary"],"摘要0");
+    let runs = sources["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 4);
+    let other = runs
+        .iter()
+        .find(|r| r["kind"] == "subtitle" && r["run_id"] != guest["run_id"])
+        .unwrap()["run_id"]
+        .as_str()
+        .unwrap();
+    let query = format!("{url}/subtitles?run_id={other}");
+    assert_eq!(
+        client.get(&query).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        get_json_with_cookie(&client, &query, &admin).await["segments"][0]["text"],
+        "版本0"
+    );
+    let reports = get_json_with_cookie(
+        &client,
+        &format!("{url}/analyses?subtitle_run_id={other}"),
+        &admin,
+    )
+    .await;
+    assert_eq!(reports["reports"][0]["summary"], "摘要0");
     for choice in ["a", "b"] {
         let vote=client.put(format!("{url}/votes")).header("cookie",&admin)
             .json(&json!({"first":other,"second":guest["run_id"],"choice":choice,"start_ms":START/30000*30000}))
             .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
-        assert_eq!(vote["windows"],1);
-        assert_eq!(vote["reviewers"],1);
+        assert_eq!(vote["windows"], 1);
+        assert_eq!(vote["reviewers"], 1);
         assert!(vote.get("preferences").is_none());
     }
-    for action in ["pin","withdraw"] {
-        client.put(format!("{url}/sources/{other}")).header("cookie",&admin)
-            .json(&json!({"action":action,"reason":"复核"})).send().await.unwrap().error_for_status().unwrap();
-        let visible=get_json(&client,&format!("{url}/subtitles")).await;
-        assert_eq!(visible["segments"][0]["text"],if action=="pin" {"版本0"} else {"版本1"});
+    for action in ["pin", "withdraw"] {
+        client
+            .put(format!("{url}/sources/{other}"))
+            .header("cookie", &admin)
+            .json(&json!({"action":action,"reason":"复核"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let visible = get_json(&client, &format!("{url}/subtitles")).await;
+        assert_eq!(
+            visible["segments"][0]["text"],
+            if action == "pin" {
+                "版本0"
+            } else {
+                "版本1"
+            }
+        );
     }
-    assert_eq!(client.get(query).header("cookie",&admin).send().await.unwrap().status(),StatusCode::NOT_FOUND);
+    assert_eq!(
+        client
+            .get(query)
+            .header("cookie", &admin)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
     db.drop_schema().await;
 }
 
@@ -2930,15 +2907,28 @@ async fn super_chat_translation_does_not_reject_neighboring_messages() {
     translated["token"] = json!("variant");
     translated.as_object_mut().unwrap().remove("transMark");
     translated.as_object_mut().unwrap().remove("isAudited");
-    let together = batch(vec![original, translated.clone(), event("chat", 2000, "普通弹幕")]);
-    assert_eq!(upload(&client, &server, &token, &together).await.status(), StatusCode::OK);
+    let together = batch(vec![
+        original,
+        translated.clone(),
+        event("chat", 2000, "普通弹幕"),
+    ]);
+    assert_eq!(
+        upload(&client, &server, &token, &together).await.status(),
+        StatusCode::OK
+    );
     let later = batch(vec![translated.clone()]);
-    assert_eq!(upload(&client, &server, &token, &later).await.status(), StatusCode::OK);
+    assert_eq!(
+        upload(&client, &server, &token, &later).await.status(),
+        StatusCode::OK
+    );
     let events = get_events(&client, &server.base, session_id("42", START, 0), &[]).await;
     assert_eq!(events["total"], 2);
     translated["content"] = json!("正文变化");
     let changed = batch(vec![translated]);
-    assert_eq!(upload(&client, &server, &token, &changed).await.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        upload(&client, &server, &token, &changed).await.status(),
+        StatusCode::CONFLICT
+    );
     db.drop_schema().await;
 }
 
@@ -2960,12 +2950,22 @@ async fn announcements_are_public_to_read_but_only_super_admins_can_manage_them(
         json!({"title":"a".repeat(101), "body":"内容"}),
         json!({"title":"标题", "body":"文".repeat(5001)}),
     ] {
-        let response = client.post(&manage).header("cookie", &owner)
-            .json(&invalid).send().await.unwrap();
+        let response = client
+            .post(&manage)
+            .header("cookie", &owner)
+            .json(&invalid)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let created = client.post(&manage).header("cookie", &owner)
-        .json(&content).send().await.unwrap();
+    let created = client
+        .post(&manage)
+        .header("cookie", &owner)
+        .json(&content)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(created.status(), StatusCode::CREATED);
     let feed = get_json(&client, &public).await;
     assert_eq!(feed[0]["title"], "开播提醒");
@@ -2981,16 +2981,41 @@ async fn announcements_are_public_to_read_but_only_super_admins_can_manage_them(
             let credentials = json!({"username":role,"password":"test-only-password"});
             let mut account = credentials.clone();
             account["role"] = json!(role);
-            client.post(format!("{admin}/accounts")).header("cookie", &owner)
-                .json(&account).send().await.unwrap().error_for_status().unwrap();
-            let login = client.post(format!("{admin}/login")).json(&credentials)
-                .send().await.unwrap().error_for_status().unwrap();
-            login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_owned()
+            client
+                .post(format!("{admin}/accounts"))
+                .header("cookie", &owner)
+                .json(&account)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let login = client
+                .post(format!("{admin}/login"))
+                .json(&credentials)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            login.headers()["set-cookie"]
+                .to_str()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap()
+                .to_owned()
         };
-        let expected = if role == "guest" { StatusCode::UNAUTHORIZED } else { StatusCode::FORBIDDEN };
+        let expected = if role == "guest" {
+            StatusCode::UNAUTHORIZED
+        } else {
+            StatusCode::FORBIDDEN
+        };
         for request in [
-            client.get(&manage), client.post(&manage).json(&content),
-            client.put(&url).json(&content), client.delete(&url),
+            client.get(&manage),
+            client.post(&manage).json(&content),
+            client.put(&url).json(&content),
+            client.delete(&url),
         ] {
             let response = request.header("cookie", &cookie).send().await.unwrap();
             assert_eq!(response.status(), expected, "role {role}");
@@ -2998,8 +3023,15 @@ async fn announcements_are_public_to_read_but_only_super_admins_can_manage_them(
     }
 
     let updated = json!({"title":"更正", "body":"已更新"});
-    client.put(&url).header("cookie", &owner).json(&updated)
-        .send().await.unwrap().error_for_status().unwrap();
+    client
+        .put(&url)
+        .header("cookie", &owner)
+        .json(&updated)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     for stale in [client.put(&url).json(&content), client.delete(&url)] {
         let response = stale.header("cookie", &owner).send().await.unwrap();
         assert_eq!(response.status(), StatusCode::CONFLICT);
@@ -3009,14 +3041,28 @@ async fn announcements_are_public_to_read_but_only_super_admins_can_manage_them(
     assert_eq!(edited[0]["revision"], 2);
     assert_eq!(edited[0]["body"], updated["body"]);
     assert_eq!(edited, get_json(&client, &public).await);
-    client.delete(format!("{manage}/{id}?revision=2")).header("cookie", &owner)
-        .send().await.unwrap().error_for_status().unwrap();
+    client
+        .delete(format!("{manage}/{id}?revision=2"))
+        .header("cookie", &owner)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     assert_eq!(get_json(&client, &public).await, json!([]));
     let log = get_json_with_cookie(&client, &format!("{admin}/audit"), &owner).await;
-    let entries: Vec<_> = log["items"].as_array().unwrap().iter()
-        .filter(|item| item["target"] == id).collect();
+    let entries: Vec<_> = log["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["target"] == id)
+        .collect();
     assert_eq!(entries.len(), 3);
-    for action in ["publish_announcement", "edit_announcement", "delete_announcement"] {
+    for action in [
+        "publish_announcement",
+        "edit_announcement",
+        "delete_announcement",
+    ] {
         assert!(entries.iter().any(|item| item["action"] == action));
     }
     db.drop_schema().await;
