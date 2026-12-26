@@ -16,7 +16,8 @@ import {
   UNKNOWN_SESSION_ID,
 } from "@/test/fixtures/api-sessions"
 import { eventPageResponse, wireDanmakuSeries, wireEventsOfEveryType } from "@/test/fixtures/api-events"
-import type { SessionSummary } from "@/lib/api"
+import { IDENTIFICATIONS } from "@/test/fixtures/api-songbook"
+import type { Identification, SessionSummary } from "@/lib/api"
 import { parseSearch, stringifySearch } from "@/lib/search-params"
 
 const mock = createApiMock()
@@ -109,7 +110,15 @@ interface ServeOptions {
     recognition_version?: number
     subtitle_batches?: number
     analysis_reports?: number
-    songs?: Array<{ start_ms: number; end_ms: number; singing_ms: number; needs_review: boolean }>
+    songs?: Array<{
+      start_ms: number
+      end_ms: number
+      singing_ms: number
+      needs_review: boolean
+      title_guess?: string
+      performance_type?: string
+      identification?: Identification
+    }>
   }
 }
 
@@ -412,6 +421,118 @@ describe("场次详情页 · 正常", () => {
     fireEvent.click(screen.getByText("待确认"))
     await waitFor(() => expect(requestsToPath("/events").some(url =>
       url.searchParams.get("at_ms") === String(start))).toBe(true))
+  })
+
+  it("深链 ?at= 打开即定位：事件分页首屏就带 at_ms，并说明定位起点", async () => {
+    const start = sessions[0].live_start_ms + 3_600_000
+    serveSession()
+    const { router } = await openSession(`/sessions/${sessionId(1)}?at=${start}`)
+
+    expect(await screen.findByRole("heading", { level: 1, name: /周末歌回/ })).toBeInTheDocument()
+    // location.search 是 URL 上的原样字符串；校验后的 at 由路由交给了页面
+    expect(router.state.location.search).toEqual({ at: String(start) })
+    await waitFor(() => expect(requestsToPath("/events").length).toBeGreaterThan(0))
+    expect(requestsToPath("/events")[0].searchParams.get("at_ms")).toBe(String(start))
+    // 18:47:06 开播一小时后
+    expect(await screen.findByText("定位起点 19:47:06")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "从头查看" })).toBeInTheDocument()
+
+    // 从头查看后不再带 at_ms；URL 上的 at 保留，刷新页面仍能回到这一刻
+    fireEvent.click(screen.getByRole("button", { name: "从头查看" }))
+    await waitFor(() => expect(requestsToPath("/events").at(-1)?.searchParams.has("at_ms")).toBe(false))
+    expect(screen.queryByText(/定位起点/)).not.toBeInTheDocument()
+    expect(router.state.location.search).toEqual({ at: String(start) })
+  })
+
+  it("深链的 ?at= 和分类可以同时存在，换分类后起点不再生效", async () => {
+    const start = sessions[0].live_start_ms + 3_600_000
+    serveSession()
+    const { router } = await openSession(`/sessions/${sessionId(1)}?category=gift&at=${start}`)
+
+    expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument()
+    expect(router.state.location.search).toEqual({ category: "gift", at: String(start) })
+    await waitFor(() => expect(requestsToPath("/events").some(url =>
+      url.searchParams.get("at_ms") === String(start) && url.searchParams.get("category") === "gift")).toBe(true))
+
+    const tablist = screen.getByRole("tablist", { name: "事件分类" })
+    Object.defineProperty(tablist, "clientWidth", { value: 400, configurable: true })
+    fireEvent.click(within(tablist).getByRole("tab", { name: "全部 341" }))
+    await waitFor(() => expect(router.state.location.search).toEqual({ at: String(start) }))
+    await waitFor(() => expect(requestsToPath("/events").at(-1)?.searchParams.has("category")).toBe(false))
+    expect(requestsToPath("/events").at(-1)?.searchParams.has("at_ms")).toBe(false)
+    expect(screen.queryByText(/定位起点/)).not.toBeInTheDocument()
+  })
+
+  it.each(["-5", "12.5", "abc", "1e5"])("非法的 ?at=%s 被丢弃，按从头阅读打开", async (at) => {
+    serveSession()
+    const { router } = await openSession(`/sessions/${sessionId(1)}?at=${at}`)
+
+    expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument()
+    expect(router.state.location.search).toEqual({})
+    await waitFor(() => expect(requestsToPath("/events").length).toBeGreaterThan(0))
+    expect(requestsToPath("/events").every((url) => !url.searchParams.has("at_ms"))).toBe(true)
+    expect(screen.queryByText(/定位起点/)).not.toBeInTheDocument()
+  })
+
+  it("演唱片段列表显示识别出的歌名与歌手，待确认带标记，点击仍然定位", async () => {
+    const start = sessions[0].live_start_ms + 60_000
+    serveSession({ recordings: {
+      songs: [
+        // 人工确认过的歌不再被录制端的旧标记拖回「待确认」
+        { start_ms: start, end_ms: start + 90_000, singing_ms: 80_000, needs_review: true,
+          performance_type: "live_cover", identification: IDENTIFICATIONS.confirmed },
+        { start_ms: start + 200_000, end_ms: start + 290_000, singing_ms: 80_000, needs_review: false,
+          performance_type: "sing_along", identification: IDENTIFICATIONS.review },
+        { start_ms: start + 400_000, end_ms: start + 490_000, singing_ms: 80_000, needs_review: false,
+          title_guess: "猜的歌名", identification: IDENTIFICATIONS.none },
+      ],
+    } })
+    await openSession(`/sessions/${sessionId(1)}`)
+    fireEvent.click(await screen.findByText("演唱片段 · 3 段"))
+
+    const list = screen.getByRole("list", { name: "演唱时间轴" })
+    const rows = within(list).getAllByRole("button")
+    expect(rows[0]).toHaveTextContent("夜曲 · 周杰伦")
+    expect(rows[0]).toHaveTextContent("翻唱")
+    expect(rows[1]).toHaveTextContent("晴天 · 周杰伦")
+    expect(rows[1]).toHaveTextContent("跟唱")
+    expect(rows[1]).toHaveTextContent("待确认")
+    // 第一首人工确认过：虽然录制端标了 needs_review，也不再显示待确认
+    expect(rows[0]).not.toHaveTextContent("待确认")
+    expect(rows[2]).toHaveTextContent("猜的歌名")
+    expect(rows[2]).not.toHaveTextContent("演唱片段")
+    // 只有第二首带标记
+    expect(within(list).getAllByText("待确认")).toHaveLength(1)
+    expect(rows[1].title).toBe("晴天 · 周杰伦 · 跟唱 · 待确认，定位到开唱时的弹幕")
+
+    fireEvent.click(rows[1])
+    await waitFor(() => expect(requestsToPath("/events").some(url =>
+      url.searchParams.get("at_ms") === String(start + 200_000))).toBe(true))
+  })
+
+  it("同步阅读时间线的歌名用识别结果，待确认带图标与底色", async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(540)
+    const start = sessions[0].live_start_ms
+    serveSession({ recordings: {
+      recognition_version: 1, subtitle_batches: 1,
+      songs: [{
+        start_ms: start, end_ms: start + 90_000, singing_ms: 80_000, needs_review: false,
+        performance_type: "sing_along", identification: IDENTIFICATIONS.review,
+      }],
+    } })
+    mock.server.use(
+      http.get(API_PATH.adminMe, () => responses.ok({ authenticated: false })),
+      http.get(API_PATH.detail + "/subtitles", () => responses.ok({
+        session_id: sessionId(1), batch_count: 1, segments: [],
+      })),
+    )
+    await openSession(`/sessions/${sessionId(1)}`)
+
+    const header = await screen.findByRole("button", { name: /晴天 · 周杰伦 · 跟唱 · 待确认 · 18:47:06/ })
+    expect(header).toHaveAttribute("title", expect.stringContaining("晴天 · 周杰伦"))
+    const badge = within(header).getByText("待确认")
+    expect(badge).toHaveClass("bg-fill")
+    expect(badge.querySelector("svg")).not.toBeNull()
   })
 
   it("按需读取字幕和 AI 报告，切换内容时保留弹幕时间线", async () => {

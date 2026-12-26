@@ -39,6 +39,7 @@ import {
 import { ReadingTimeline } from "./ReadingTimeline"
 import { SessionTranscript } from "./SessionTranscript"
 import { TimelineSection } from "./TimelineSection"
+import { describeSong, songName } from "./song-copy"
 
 /** 进行中的场次还在录，各块数据按这个间隔刷新。 */
 const LIVE_POLL_MS = 15_000
@@ -55,6 +56,11 @@ export interface SessionDetailPageProps {
   sessionId: string
   category: CategoryFilter
   onCategoryChange: (next: CategoryFilter) => void
+  /**
+   * 深链要定位的时刻（Unix 毫秒，`?at=`）。只在挂载时生效一次：
+   * 之后换分类、从头查看都不会再回到这一点，URL 上的值也不跟着阅读位置变。
+   */
+  at?: number
 }
 
 function LoadingPage({ topBar }: { topBar: ReactNode }) {
@@ -160,14 +166,15 @@ function selectionSummary(session: SessionDetail, range?: TimeRange): SessionDet
 }
 
 function SessionReader({
-  session, sessionId, category, onCategoryChange, embedded = false,
-}: SessionContentProps & { embedded?: boolean }) {
+  session, sessionId, category, onCategoryChange, embedded = false, at: initialAtMs,
+}: SessionContentProps & { embedded?: boolean; at?: number }) {
   const [search, setSearch] = useState<EventSearch>({})
   const [searchInput, setSearchInput] = useState("")
   const [range, setRange] = useState<TimeRange>()
   const [sourceSongs, setSourceSongs] = useState<SessionDetail["songs"]>()
+  // 深链带来的起点直接进初始状态：挂载即定位一次，之后只跟随用户的操作
   const [position, setPosition] = useState<{ atMs?: number; revision: number; category: CategoryFilter }>({
-    revision: 0, category,
+    atMs: initialAtMs, revision: 0, category,
   })
   // 阅读游标只驱动图表。atMs 专供显式跳转，改变它会重建分页查询。
   const [cursor, setCursor] = useState<{ time: number; revision: number; category: CategoryFilter }>()
@@ -283,20 +290,30 @@ function SessionReader({
         <details className="text-subhead">
           <summary className="cursor-pointer py-1 font-medium">演唱片段 · {session.songs.length} 段</summary>
           <ol aria-label="演唱时间轴" className="mt-2 grid max-h-64 gap-1 overflow-y-auto sm:grid-cols-2">
-            {session.songs.map((song, index) => (
-              <li key={index}>
-                <button
-                  type="button"
-                  className="flex w-full flex-wrap items-center gap-x-2 rounded-lg px-2 py-2 text-left tabular-nums hover:bg-fill-tertiary"
-                  title="定位到开唱时的弹幕"
-                  onClick={() => { setRange(undefined); seek(song.start_ms) }}
-                >
-                  <span className="text-tint">{formatTime(song.start_ms, true)} – {formatTime(song.end_ms, true)}</span>
-                  <span className="text-caption text-label-secondary">{formatDuration(song.end_ms - song.start_ms)}</span>
-                  {song.needs_review && <span className="text-caption text-label-secondary">待确认</span>}
-                </button>
-              </li>
-            ))}
+            {session.songs.map((song, index) => {
+              const songLabel = describeSong(song)
+              return (
+                <li key={index}>
+                  <button
+                    type="button"
+                    className="flex w-full flex-col items-start gap-0.5 rounded-lg px-2 py-2 text-left tabular-nums hover:bg-fill-tertiary"
+                    title={songName(song) + "，定位到开唱时的弹幕"}
+                    onClick={() => { setRange(undefined); seek(song.start_ms) }}
+                  >
+                    <span className="flex w-full flex-wrap items-center gap-x-2">
+                      <span className="text-tint">{formatTime(song.start_ms, true)} – {formatTime(song.end_ms, true)}</span>
+                      <span className="text-caption text-label-secondary">{formatDuration(song.end_ms - song.start_ms)}</span>
+                      {songLabel.type && <span className="text-caption text-label-secondary">{songLabel.type}</span>}
+                      {songLabel.review && <span className="text-caption text-label-secondary">待确认</span>}
+                    </span>
+                    <span className="w-full text-label">
+                      {songLabel.title}
+                      {songLabel.artist && <span className="text-label-secondary"> · {songLabel.artist}</span>}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
           </ol>
         </details>
       )}
@@ -404,8 +421,10 @@ function useLiveDetail(sessionId: string) {
  * - 错误：按错误的种类给说法，能重试的给「重试」；
  * - 正常：头部、数据条、在线人数、分区变更、时间线；
  * - 边界（超长标题、缺失的可选字段、进行中的场次、空的分类）由各区块自己处理。
+ *
+ * 深链 `?at=`：数据回来后阅读器带着起点挂载，事件分页直接请求 `at_ms`，时间线滚到那一刻。
  */
-export function SessionDetailPage({ sessionId, category, onCategoryChange }: SessionDetailPageProps): ReactElement {
+export function SessionDetailPage({ sessionId, category, onCategoryChange, at }: SessionDetailPageProps): ReactElement {
   const session = useLiveDetail(sessionId)
   const data = session.data
 
@@ -432,11 +451,12 @@ export function SessionDetailPage({ sessionId, category, onCategoryChange }: Ses
 
   return (
     <SessionReader
-      key={sessionId}
+      key={`${sessionId}:${at ?? ""}`}
       sessionId={sessionId}
       session={data}
       category={category}
       onCategoryChange={onCategoryChange}
+      at={at}
     />
   )
 }

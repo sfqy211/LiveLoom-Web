@@ -3,6 +3,7 @@ import { useSessionOnline, type OnlineSample, type SessionDetail } from "@/lib/a
 import { formatCount, formatTime } from "@/lib/format"
 import { describeOnline, summarizeOnline } from "./online-summary"
 import type { CategoryFilter } from "./session-format"
+import { songTitle } from "./song-copy"
 
 const MINUTE = 60_000
 const MAX_BARS = 144
@@ -252,7 +253,7 @@ export function SessionHeat({ session, category, atMs, range, onSeek, onRange, i
           {session.songs.map((song, i) => {
             const left = Math.max(0, (song.start_ms - start) / span)
             const width = Math.min(1 - left, (song.end_ms - song.start_ms) / span)
-            const name = song.title_guess || "演唱片段"
+            const name = songTitle(song)
             return <button key={i} type="button" onClick={() => onSeek(song.start_ms)}
               className="absolute inset-y-0 cursor-pointer rounded-sm bg-tint/60 hover:bg-tint focus-visible:outline-tint"
               style={{ left: String(left * 100) + "%", width: String(width * 100) + "%", minWidth: 2 }}

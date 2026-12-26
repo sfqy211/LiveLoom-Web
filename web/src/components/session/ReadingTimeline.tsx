@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, 
 import { useTimelineVirtualizer } from "./timeline/useTimelineVirtualizer"
 import { useTimelineEnd } from "./timeline/useTimelineEnd"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { AudioLines, Music2, Sparkles } from "lucide-react"
+import { AudioLines, CircleHelp, Music2, Sparkles } from "lucide-react"
 import { ChromeButton } from "@/components/glass"
 import { useAdminSession, type EventSearch } from "@/lib/api"
 import { defaultClient } from "@/lib/api/client"
@@ -11,6 +11,7 @@ import { formatTime, formatDuration } from "@/lib/format"
 import type { TimelineSectionProps } from "./TimelineSection"
 import type { TimeRange } from "./SessionHeat"
 import { readingBlocks, type Song } from "./readingBlocks"
+import { describeSong, songName } from "./song-copy"
 import { TimelineMessages } from "./TimelineMessages"
 import { VersionCompare } from "./VersionCompare"
 
@@ -51,10 +52,41 @@ const label = (r: Source) => [
   r.model, r.model_version, r.revision ? "修订 " + r.revision : "旧版", r.pinned ? "已置顶" : "",
 ].filter(Boolean).join(" · ")
 
-function songName(s: Song) {
-  const type = { live_cover: "翻唱", original_playback: "原唱播放", sing_along: "跟唱",
-    live_original: "主播原创", instrumental: "伴奏" }[s.performance_type ?? ""]
-  return [s.title_guess || "演唱片段", type, s.needs_review ? "待确认" : ""].filter(Boolean).join(" · ")
+/**
+ * 时间线里一首歌的标题行。歌名优先用识别结果（歌名 · 歌手），没有识别结果时退回录制端的猜测；
+ * 「待确认」带图标和底色，不只靠颜色。点歌名定位到开唱时的弹幕，右侧展开 / 收起这一段。
+ */
+function SongHeader({ song, closed, hiddenCount, onSeek, onToggle }: {
+  song: Song
+  closed: boolean
+  hiddenCount: number | undefined
+  onSeek: () => void
+  onToggle: () => void
+}) {
+  const songLabel = describeSong(song)
+  return (
+    <div className="flex items-center gap-2 bg-system-teal/10 px-2 py-2 text-footnote">
+      <button className="min-w-0 flex-1 cursor-pointer text-left font-medium text-system-teal" onClick={onSeek} title={songName(song)}>
+        <Music2 className="mr-1 inline size-4" aria-hidden="true" />
+        {songLabel.title}
+        {songLabel.artist && " · " + songLabel.artist}
+        {songLabel.type && " · " + songLabel.type}
+        {songLabel.review && (
+          <>
+            {" · "}
+            <span className="inline-flex items-center gap-1 rounded-sm bg-fill px-1.5 py-px align-middle text-caption font-medium text-label-secondary">
+              <CircleHelp className="size-3" aria-hidden="true" />
+              待确认
+            </span>
+          </>
+        )}
+        {" · "}{formatTime(song.start_ms, true)} – {formatTime(song.end_ms, true)}
+        {closed && " · 已载入 " + hiddenCount + " 条弹幕"}
+        {song.source_count ? " · " + song.source_count + " 个来源" : ""}
+      </button>
+      <button className="shrink-0 cursor-pointer text-tint" aria-expanded={!closed} onClick={onToggle}>{closed ? "展开" : "收起"}</button>
+    </div>
+  )
 }
 
 export function ReadingTimeline(props: Props) {
@@ -346,14 +378,8 @@ function Reader({ viewer, sources, session, events, total, interval, range, revi
             return <article key={item.key} ref={list.measureElement} data-index={item.index}
               style={{ transform: `translateY(${item.start - list.options.scrollMargin}px)` }}
               className={"group/second absolute inset-x-0 top-0 " + (song ? "bg-system-teal/5" : "")}>
-              {song && r.header && <div className="flex items-center gap-2 bg-system-teal/10 px-2 py-2 text-footnote">
-                <button className="min-w-0 flex-1 cursor-pointer text-left font-medium text-system-teal" onClick={() => seek(song.start_ms)}>
-                  <Music2 className="mr-1 inline size-4" aria-hidden="true" /> {songName(song)} · {formatTime(song.start_ms, true)} – {formatTime(song.end_ms, true)}
-                  {closed && " · 已载入 " + hiddenCounts.get(song.start_ms) + " 条弹幕"}
-                  {song.source_count ? " · " + song.source_count + " 个来源" : ""}
-                </button>
-                <button className="shrink-0 cursor-pointer text-tint" aria-expanded={!closed} onClick={() => toggle(song)}>{closed ? "展开" : "收起"}</button>
-              </div>}
+              {song && r.header && <SongHeader song={song} closed={Boolean(closed)} hiddenCount={hiddenCounts.get(song.start_ms)}
+                onSeek={() => seek(song.start_ms)} onToggle={() => toggle(song)} />}
               {!closed && <TimelineMessages
                 row={r}
                 showTime={showTime}
