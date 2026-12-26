@@ -15,13 +15,19 @@ B 站直播的公开文字归档。Rust 归档服务 + PostgreSQL + React 静态
 
 ```text
 LiveLoom-Web/
-├── src/            Rust 归档服务（axum + sqlx，数据库为唯一事实来源）
+├── src/            Rust 归档服务（axum + tokio-postgres，数据库为唯一事实来源）
 │                   profiles.rs 维护主播的「所属社团 / 分区」
 │                   auth.rs / accounts.rs 账号、设备凭据与持久会话
 │                   submissions.rs 按录制批次查看来源、撤回及重放
 │                   subtitles.rs / analyses.rs 字幕批次与 AI 分析报告入库及公开查询
+│                   songbook.rs 演唱识别的公开歌单 / 日程接口与管理端曲库、复核接口
+│                   songbook_match.rs 演唱识别的纯匹配算法（字级 + 拼音音节级、报幕先验）
+│                   songbook_worker.rs 后台 worker、曲库索引缓存、人工决定与重算
+│                   songbook_lyrics.rs 歌词来源（lrclib / QQ 音乐，可注入）
 ├── contract/       上传协议（liveloom-contract，发布到 crates.io）
 ├── tests/          服务端集成测试（默认 ignore，需一次性 Postgres）
+    ├── common/     集成测试共用的 helper（起服务、节点凭据、管理员会话、隔离 schema）
+    └── songbook.rs 演唱识别：曲库、识别、复核、歌单与日程
 ├── deploy/         nginx 配置（静态站 + /api 反代 + SPA 路径回退）
 └── web/            React 静态展示站
     ├── index.html / vite.config.ts / tsconfig.json / eslint.config.js
@@ -35,16 +41,19 @@ LiveLoom-Web/
         │   ├── __root.tsx         外壳：文档头、壁纸、main、页脚、404、错误页
         │   ├── index.tsx          首页：全站统计 + 边打边搜（选中候选直接进主播详情）
         │   ├── streamers.tsx      主播名录接线（?q= 搜索；命中唯一一位时跳详情）
-        │   ├── streamers_.$uid.tsx      主播详情接线（?range= / ?day= / ?page=）
+        │   ├── streamers_.$uid.tsx      主播详情接线（场次页；?range= / ?day= / ?page=）
+        │   ├── streamers_.$uid_.songs.tsx      歌单页接线（?q= / ?sort= / ?song=）
+        │   ├── streamers_.$uid_.schedule.tsx   日程页接线（?month= / ?day=）
         │   ├── admin.tsx          管理面板（登录 / 主播归属 / 场次撤回）
-        │   ├── sessions_.$sessionId.tsx  场次详情接线（?category=）
+        │   ├── sessions_.$sessionId.tsx  场次详情接线（?category= / ?at=定位）
         │   └── showcase.tsx       开发用组件总览（不进生产包）
         ├── components/
         │   ├── ui/                无头交互组件（Radix + shadcn）
         │   ├── danmaku/           一条事件的渲染：图片防盗链、财富等级、外链
         │   ├── overview/          首页：统计卡、24 小时热度图、搜索
         │   ├── streamers/         主播名录与详情：活跃度点阵、时间段筛选、场次卡片
-        │   ├── admin/            管理面板：登录、主播归属维护、场次撤回/恢复
+        │   ├── songbook/          歌单与日程：曲库歌曲列表、出现记录、月历、识别状态徽章
+        │   ├── admin/            管理面板：登录、主播归属维护、场次撤回/恢复、曲库维护、演唱识别复核
         │   ├── session/           详情页：头部、数据条、在线图、分区变更
         │   ├── session/timeline/  窗口级虚拟滚动、日期分隔、系统事件标记
         │   └── wallpaper.tsx      背景光晕（静态，随滚动做轻微视差）
@@ -122,11 +131,15 @@ npm run lint
 - **时间是北京时间。** 场次按 `live_start_ms` 的北京日期分组，前端展示一律固定时区，
   与访客所在时区无关。
 - **事件是 Unix 秒。** 毫秒只出现在传输层的开播锚点与内部排序。
-- **路径路由。** 页面是 `/`、`/streamers`、`/streamers/{uid}`、`/sessions/{id}`、`/admin`；
+- **路径路由。** 页面是 `/`、`/streamers`、`/streamers/{uid}`（场次）、`/streamers/{uid}/songs`（歌单）、
+  `/streamers/{uid}/schedule`（日程）、`/sessions/{id}`、`/admin`；
   nginx 必须把未知路径回退到 `index.html`。
 - **公开站点只读。** 访客可直接浏览。主播收藏与主题偏好只保存在当前浏览器。
 - **公开导航只有首页和主播名录。** 场次不单列：每场直播属于某位主播，从主播详情的
-  时间段筛选里进去。首页搜索是边打边搜，选中候选直接进主播详情。
+  时间段筛选里进去。首页搜索是边打边搜，选中候选直接进主播详情。主播页头部有「场次 / 歌单 / 日程」
+  三个页签，同一个主播的三个视图共享资料缓存。
+- **以歌单和日程为入口的深链。** 歌单页与日程页里每一首识别出的歌都链接到
+  `/sessions/{session_id}?at={start_ms}`（场次内录制的绝对毫秒），场次页打开即定位到那一刻。
 - **账号入口为 `/admin`。** 空库或首次升级后，用服务器的 `LIVELOOM_ADMIN_TOKEN` 一次性创建超级管理员。
   此后网页登录使用用户名和密码，原密钥仅用于节点运维 API。密码存为 Argon2id 哈希。
   HttpOnly、SameSite=Strict 的会话 cookie 有效期为 12 小时，服务端在 PostgreSQL 保存会话摘要。
@@ -184,6 +197,76 @@ Recorder 通过设备 Bearer 凭据访问 `GET /api/v1/node/rooms`，读取 `roo
 - `GET /api/v1/sessions/{id}/subtitles`：公开读取该场次全部字幕分段（按 `start_ms` 排序，含 `batch_count`）。
 - `GET /api/v1/sessions/{id}/analyses`：公开读取该场次全部 AI 分析报告（按窗口与生成时间排序）。
   仅凭分析报告建出的占位场次保持隐藏（`merge_empty = true`），等弹幕或字幕批次带来主播名与标题后转为可见。
+
+## 歌单与演唱识别
+
+录制节点用本地模型检测演唱片段并上传（`POST /api/v1/songs`：`start_ms` / `end_ms` / `singing_ms` / `title_guess` 等），
+中心站把每段区间内的 ASR 字幕和曲库歌词做**确定性的文本匹配**，得出「这首歌是哪一首」（定歌名），
+再对外提供歌单（主播唱过哪些歌、多少次）与日程（某月每天播了哪几场、每场唱了什么）。
+全程不调用 LLM：唱歌的 ASR 字错率很高但读音大多正确，所以中文按「字」与「无声调拼音音节」两级比较，
+日文 / 英文等退化为字符级比较；节目标注的报幕歌名（或区间开始前 60 秒字幕里的《…》）作为先验。
+
+- 曲库 `ll_library_songs`（歌名 / 歌手 / 别名 / 歌词）由管理员维护。**歌词只用于服务端匹配：公开接口绝不返回歌词正文**，
+  只有管理接口可以读写。
+- 识别结果另存 `ll_song_matches`，不改写节点上传的原始行；人工决定优先于自动结果，且永不自动重算。
+- 只有「被选用版本」（每个贡献者一个：置顶优先、其次最新，排除已撤回）里的演唱区间参与识别、统计与复核；
+  同一场多节点的重叠区间按既有规则合并成区间，只算一次。合并区间的识别结果取组内代表行
+  （`confirmed` > `auto` > `review` > `none` / `rejected` > `pending`，再按分数）。
+- 公开接口只统计公开场次（未撤回且非空），并只把 `auto` / `confirmed` 计入「已识别」。
+
+识别状态（`identification.status`）：
+
+| 状态 | 含义 |
+| --- | --- |
+| `pending` | 还没有结果（worker 尚未处理） |
+| `auto` | 自动识别且可信 |
+| `confirmed` | 人工确认或纠正 |
+| `review` | 有候选但不够可信，等待复核；`title` 是得分最高的候选 |
+| `none` | 没有达到下限的候选 |
+| `rejected` | 人工判定「都不是」 |
+
+公开接口（无需登录）：
+
+- `GET /api/v1/songbook/songs?streamer_uid=&q=&sort=count|recent|title&limit=&cursor=`：歌单。`q` 按歌名 / 歌手 / 别名子串搜索，
+  `sort` 默认 `count`；游标是不透明字符串，解码失败返回 422。
+- `GET /api/v1/songbook/songs/{library_song_id}` 与 `/occurrences`：一首歌的演唱统计与出现记录（按开播时间降序）。
+- `GET /api/v1/songbook/calendar?month=YYYY-MM&streamer_uid=`：日程。`month` 缺省为北京时间当前月，单月最多 1000 场（超出 `truncated: true`）。
+- `GET /api/v1/songbook/sessions/{session_id}/songs`：一场直播唱了什么。
+- 既有 `GET /api/v1/sessions/{id}` 的 `songs[]` 与 `GET /api/v1/sessions/{id}/sources` 的 `intervals[]` 每项多了 `identification`。
+
+管理接口（管理员会话，角色 admin / super_admin；写操作写审计日志）：
+
+- `GET /api/v1/admin/songbook/stats`：曲库数量、各状态的源行数（`pending_count` 含曲库变更后尚未重算的过期结果）、曲库版本、worker 是否开启。
+- `GET` / `POST /api/v1/admin/songbook/songs`、`PATCH` / `DELETE /api/v1/admin/songbook/songs/{library_song_id}`：曲库维护。
+  同名同歌手（归一化后）在未停用的曲库里唯一，重复返回 409；停用的歌不参与匹配也不进公开歌单。
+- `POST /api/v1/admin/songbook/lookup`：在线找词（`lrclib` / `qq`），返回候选与歌词供入库；上游失败 502。
+- `GET /api/v1/admin/songbook/reviews?status=review|none|pending|auto|confirmed|rejected|any`：复核列表，附区间内的 ASR 文本与候选。
+- `PUT /api/v1/admin/songbook/matches/{song_id}`：`confirm`（采信最佳候选）/ `correct`（纠正为指定歌曲）/ `reject` / `reset`（清除人工决定并立即重新识别）。
+  决定作用于合并进同一区间的全部源行（`affected_song_ids`）。
+- `POST /api/v1/admin/songbook/rescan`：按场次 / 主播 / 全部立即重算，单次请求同步处理最多 500 条，其余留给 worker。
+
+环境变量：
+
+- `LIVELOOM_SONGBOOK_WORKER`：后台 worker 开关，默认开启；设为 `off` / `0` / `false` 关闭。关闭后只能靠 `rescan` 同步识别。
+- `LIVELOOM_LYRIC_PROVIDERS`：启用的歌词来源，逗号分隔，默认 `lrclib,qq`；留空关闭全部在线找词。只走 HTTPS（rustls），运行镜像不需要 OpenSSL。
+
+展示页（`web/`，无需登录）：
+
+- **歌单** `/streamers/{uid}/songs`：这位主播唱过的歌，可按歌名 / 歌手搜索、按演唱次数 / 最近演唱 / 歌名排序；
+  选中一首看「在哪些场唱过」，每条都带直播内时间点并链接到 `/sessions/{id}?at={start_ms}`。
+  URL 参数：`q`（≤100 字）、`sort=count|recent|title`、`song=<library_song_id>`。
+- **日程** `/streamers/{uid}/schedule`：按月历看这位主播哪天播了，点开某天的场次列出每首歌的时间点、
+  识别状态（识别中 / 自动识别 / 已确认 / 待确认 / 未识别 / 已驳回）与歌名，整行链接到对应场次时刻。
+  URL 参数：`month=YYYY-MM`、`day=YYYY-MM-DD`。
+- 主播页头部有「场次 / 歌单 / 日程」三个页签；主导航仍只有首页与主播。
+- 场次页的演唱片段显示识别出的歌名 · 歌手与状态，`?at=<Unix 毫秒>` 打开即定位到那一刻。
+- 管理面板（`/admin`）新增两个仅管理员可见的页签：「曲库」维护歌曲、歌词与在线找词；
+  「演唱识别」复核待确认 / 未识别的区间（确认、纠正、驳回、重置）并按场次 / 主播 / 全部重新识别。
+  **歌词只在管理端出现，公开接口不返回歌词。**
+
+worker 每轮处理最多 50 条「待处理 / 过期且非人工决定」的源行（有事做时 2 秒一轮，空闲 10 秒一轮）。
+曲库的任何变更（新增 / 编辑 / 删除 / 停用）都会让 `library_revision` +1，旧的自动结果随之过期并由 worker 渐进重算；
+字幕晚于歌曲上传时，没有字幕得到的 `none` / `review` 也会在字幕到达后重算。
 
 ## 详细文档
 
