@@ -65,8 +65,8 @@ function SongHeader({ song, closed, hiddenCount, onSeek, onToggle }: {
 }) {
   const songLabel = describeSong(song)
   return (
-    <div className="flex items-center gap-2 bg-system-teal/10 px-2 py-2 text-footnote">
-      <button className="min-w-0 flex-1 cursor-pointer text-left font-medium text-system-teal" onClick={onSeek} title={songName(song)}>
+    <div className="flex items-center gap-2 border-y border-tint/20 border-l-2 border-l-tint bg-tint/[0.06] px-2.5 py-2 text-footnote">
+      <button className="min-w-0 flex-1 cursor-pointer text-left font-medium text-tint" onClick={onSeek} title={songName(song)}>
         <Music2 className="mr-1 inline size-4" aria-hidden="true" />
         {songLabel.title}
         {songLabel.artist && " · " + songLabel.artist}
@@ -84,7 +84,7 @@ function SongHeader({ song, closed, hiddenCount, onSeek, onToggle }: {
         {closed && " · 已载入 " + hiddenCount + " 条弹幕"}
         {song.source_count ? " · " + song.source_count + " 个来源" : ""}
       </button>
-      <button className="shrink-0 cursor-pointer text-tint" aria-expanded={!closed} onClick={onToggle}>{closed ? "展开" : "收起"}</button>
+      <button className="shrink-0 cursor-pointer text-tint hover:opacity-80" aria-expanded={!closed} onClick={onToggle}>{closed ? "展开" : "收起"}</button>
     </div>
   )
 }
@@ -282,7 +282,7 @@ function Reader({ viewer, sources, session, events, total, interval, range, revi
       setMessage("版本已更新")
     } catch { setMessage("操作失败，请检查版本状态和权限。") }
   }
-  const style = "max-w-full rounded-lg border border-separator bg-fill px-2 py-1 text-footnote text-label"
+  const style = "max-w-full rounded-lg border border-separator bg-card px-2 py-1 text-footnote text-label transition-colors hover:bg-row-hover focus-visible:border-tint"
   const controls = (
     <div className="session-actions ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
       {!searching && hasCaptions && <ChromeButton size="sm" icon={<AudioLines aria-hidden="true" />} variant={captions ? "filled" : "plain"} onClick={() => flip("captions")} aria-pressed={captions}>字幕</ChromeButton>}
@@ -377,7 +377,7 @@ function Reader({ viewer, sources, session, events, total, interval, range, revi
             const closed = song && folded.has(song.start_ms)
             return <article key={item.key} ref={list.measureElement} data-index={item.index}
               style={{ transform: `translateY(${item.start - list.options.scrollMargin}px)` }}
-              className={"group/second absolute inset-x-0 top-0 " + (song ? "bg-system-teal/5" : "")}>
+              className={"group/second absolute inset-x-0 top-0 " + (song ? "bg-tint/[0.03] " : "") + (!closed ? "border-b border-separator/50" : "")}>
               {song && r.header && <SongHeader song={song} closed={Boolean(closed)} hiddenCount={hiddenCounts.get(song.start_ms)}
                 onSeek={() => seek(song.start_ms)} onToggle={() => toggle(song)} />}
               {!closed && <TimelineMessages

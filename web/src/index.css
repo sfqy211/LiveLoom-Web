@@ -47,81 +47,78 @@
   --system-brown: oklch(66.5% 0.064 73);
 }
 
-/* ---------- 2. 语义 token：按用途命名，正文对比度目标 ≥ 4.5:1 ----------
-   苹果系统蓝 #007AFF 配白字只有 4.0:1，所以拆成三个：
-   --tint 文字与图标、--tint-fill 填充按钮、--system-blue 图表与装饰。
-   苹果的次级 / 三级标签灰在白底上只有 4.6:1 和 3.3:1，三级的不达标，
-   所以这里整体压深一档：三级文字在白底、材质卡片和页面底色上都不低于 4.5:1。 */
+/* ---------- 2. 语义 token：DeskRadio × 万象台 Immersive Studio，正文对比度目标 ≥ 4.5:1 ---------- */
 :root {
-  --background: #eff5ff;
-  --label: #142846;
-  --label-secondary: #344e70;
-  --label-tertiary: #4b6080;
-  --label-disabled: #79899d;
-  --card: #f8fbff;
-  --fill: #e6eefb;
-  --fill-strong: #d4e1f6;
-  --separator: rgb(44 75 122 / 12%);
-  --row-hover: rgb(59 113 203 / 7%);
-  --row-active: rgb(59 113 203 / 13%);
-  --tint: #1455b4;
-  --tint-fill: #185ecb;
-  --tint-foreground: oklch(100% 0 0);
+  --background: #f6f6f7;
+  --label: #1b1b1f;
+  --label-secondary: #585862;
+  --label-tertiary: #71717d;
+  --label-disabled: #9c9ca6;
+  --card: #ffffff;
+  --fill: #ececef;
+  --fill-strong: #e1e1e6;
+  --separator: rgb(27 27 31 / 9%);
+  --row-hover: rgb(27 27 31 / 4.5%);
+  --row-active: rgb(225 29 72 / 8%);
+  --tint: #be123c;
+  --tint-fill: #e11d48;
+  --tint-foreground: #ffffff;
   --success: oklch(52.5% 0.14 147.9);
   --danger: oklch(55.3% 0.225 27.3);
   /* 语义色的不透明填充变体：配白色文字，明暗两个模式通用。 */
   --danger-fill: oklch(55.3% 0.225 27.3);
   --warning: oklch(55.2% 0.192 35.3);
-  --border: rgb(52 82 130 / 13%);
-  --input: rgb(55 87 148 / 23%);
+  --border: rgb(27 27 31 / 10%);
+  --input: rgb(27 27 31 / 18%);
   --ring: var(--tint);
 
-  --material-fill: rgb(251 253 255 / 81%);
-  --material-fill-raised: rgb(252 253 255 / 96%);
-  --material-hairline: rgb(57 90 150 / 13%);
-  --material-rim: rgb(255 255 255 / 92%);
-  --material-inset: rgb(63 110 182 / 6%);
+  --material-fill: #ffffff;
+  --material-fill-raised: #ffffff;
+  --material-hairline: rgb(27 27 31 / 9%);
+  --material-rim: transparent;
+  --material-inset: #f2f2f5;
 
   --danmaku-text-light: var(--label);
   --danmaku-entry-text-light: var(--label-secondary);
   --danmaku-muted-light: var(--label-tertiary);
   --danmaku-count-light: var(--label-secondary);
-  --danmaku-menu-bg-light: oklch(100% 0 0 / 0.92);
+  --danmaku-menu-bg-light: rgb(255 255 255 / 96%);
   --danmaku-menu-text-light: var(--label);
   --danmaku-menu-border-light: var(--border);
   --danmaku-menu-hover-light: var(--row-hover);
 }
 .dark {
-  --background: #0b142d;
-  --label: #f1f6ff;
-  --label-secondary: #d1e0fa;
-  --label-tertiary: #b1c6e8;
-  --label-disabled: #8596ae;
-  --card: #15233e;
-  --fill: #253959;
-  --fill-strong: #31486b;
-  --separator: rgb(185 214 255 / 14%);
-  --row-hover: rgb(161 205 255 / 10%);
-  --row-active: rgb(161 205 255 / 16%);
-  --tint: #92ccff;
-  /* 深色下的语义色要更亮：在页面底色、卡片、较亮的玻璃上都不低于 4.5:1。 */
+  --background: #121215;
+  --label: #f0f0f3;
+  --label-secondary: #a1a1aa;
+  --label-tertiary: #848490;
+  --label-disabled: #5e5e68;
+  --card: #18181c;
+  --fill: #222228;
+  --fill-strong: #2c2c34;
+  --separator: rgb(255 255 255 / 8%);
+  --row-hover: rgb(255 255 255 / 5%);
+  --row-active: rgb(251 113 133 / 12%);
+  --tint: #fb7185;
+  --tint-fill: #e11d48;
+  --tint-foreground: #ffffff;
+  /* 深色下的语义色要更亮：在页面底色、卡片、半透明控件上都不低于 4.5:1。 */
   --success: oklch(75.6% 0.208 147);
   --danger: oklch(73.5% 0.15 27);
   --warning: oklch(78.2% 0.171 67.2);
-  --border: oklch(100% 0 0 / 0.1);
-  --input: oklch(100% 0 0 / 0.16);
+  --border: rgb(255 255 255 / 9%);
+  --input: rgb(255 255 255 / 15%);
 
-  --material-fill: rgb(13 28 57 / 84%);
-  --material-fill-raised: rgb(22 37 65 / 97%);
-  --material-hairline: rgb(189 215 255 / 12%);
-  --material-rim: rgb(211 235 255 / 15%);
-  --material-inset: rgb(3 14 34 / 23%);
+  --material-fill: #18181c;
+  --material-fill-raised: #1e1e24;
+  --material-hairline: rgb(255 255 255 / 8%);
+  --material-rim: transparent;
+  --material-inset: #101013;
 
-  --danmaku-menu-bg-dark: oklch(26% 0.012 286 / 0.96);
+  --danmaku-menu-bg-dark: rgb(24 24 28 / 96%);
   --danmaku-menu-border-dark: var(--border);
   --danmaku-menu-hover-dark: var(--row-hover);
-  /* 正文的暗色配色：kit 自带纯白和一组偏暗的灰，纯白违反「文字不用纯白」，
-     暗灰在深色材质上也不到 4.5:1，所以接到本系统的文字层级上。 */
+  /* 正文的暗色配色：接到本系统的中性文字层级上。 */
   --danmaku-text-dark: var(--label);
   --danmaku-entry-text-dark: var(--label-secondary);
   --danmaku-muted-dark: var(--label-tertiary);
@@ -138,27 +135,28 @@
   font-size: 0.88em;
 }
 
-/* ---------- 2b. 控件。折射层与宿主共用圆角，保持原生事件及焦点。 ---------- */
+/* ---------- 2b. 控制层：克制的半透明磨砂与发丝线边界，避免厚重玻璃高光 ---------- */
 :root {
-  --glass-tint: rgb(255 255 255 / 31%);
-  --glass-overlay: rgb(249 252 255 / 88%);
-  --glass-edge: rgb(255 255 255 / 78%);
-  --glass-shade: rgb(32 62 117 / 16%);
-  --glass-thumb: rgb(255 255 255 / 78%);
+  --glass-tint: rgb(255 255 255 / 80%);
+  --glass-overlay: rgb(255 255 255 / 96%);
+  --glass-edge: rgb(27 27 31 / 10%);
+  --glass-shade: rgb(0 0 0 / 6%);
+  --glass-thumb: #ffffff;
   --glass-shadow:
-    inset 0 1px 1px var(--glass-edge),
-    inset 0 0 0 1px var(--glass-edge),
-    0 2px 3px var(--glass-shade),
-    0 9px 19px -7px var(--glass-shade);
-  --bar-fill: rgb(244 249 255 / 57%);
+    inset 0 0 0 1px var(--material-hairline),
+    0 1px 2px rgb(0 0 0 / 4%);
+  --bar-fill: rgb(246 246 247 / 78%);
 }
 .dark {
-  --glass-tint: rgb(9 21 47 / 26%);
-  --glass-overlay: rgb(15 30 60 / 88%);
-  --glass-edge: rgb(212 236 255 / 30%);
-  --glass-shade: rgb(0 8 32 / 39%);
-  --glass-thumb: rgb(194 221 255 / 22%);
-  --bar-fill: rgb(10 22 47 / 65%);
+  --glass-tint: rgb(26 26 32 / 78%);
+  --glass-overlay: rgb(22 22 27 / 95%);
+  --glass-edge: rgb(255 255 255 / 10%);
+  --glass-shade: rgb(0 0 0 / 35%);
+  --glass-thumb: #2a2a32;
+  --glass-shadow:
+    inset 0 0 0 1px var(--material-hairline),
+    0 1px 2px rgb(0 0 0 / 28%);
+  --bar-fill: rgb(18 18 21 / 72%);
 }
 
 .glass-layer {
@@ -171,8 +169,13 @@
 .glass-fallback {
   position: absolute;
   background: var(--glass-tint);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  backdrop-filter: blur(12px) saturate(1.15);
+}
+.glass-fallback--frosted {
+  background: var(--glass-overlay);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  backdrop-filter: blur(20px) saturate(1.2);
 }
 .chrome-input,
 .chrome-button--glass,
@@ -211,9 +214,8 @@
 .site-bar {
   background: var(--bar-fill);
   border-bottom: 1px solid var(--material-hairline);
-  box-shadow: inset 0 -1px var(--material-rim);
-  -webkit-backdrop-filter: blur(17px) saturate(1.2);
-  backdrop-filter: blur(17px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
 }
 /* 预览宽度受左栏影响，按卡片的可用空间切换布局。 */
 .session-preview-header {
@@ -364,7 +366,7 @@
   color: var(--label);
   font-weight: 600;
   border-radius: 999px;
-  box-shadow: inset 0 1px 1px var(--glass-edge), 0 1px 4px var(--glass-shade);
+  box-shadow: inset 0 0 0 1px var(--material-hairline), 0 1px 2px var(--glass-shade);
 }
 .chrome-nav__thumb {
   position: absolute;
@@ -804,6 +806,7 @@
   --color-row-active: var(--row-active);
   /* 语义色的短别名：primary / destructive 之外，页面里直接写 text-tint、text-danger。 */
   --color-tint: var(--tint);
+  --color-tint-fill: var(--tint-fill);
   --color-danger: var(--danger);
   --color-material: var(--material-fill);
   --color-material-raised: var(--material-fill-raised);
@@ -820,9 +823,9 @@
   --color-system-pink: var(--system-pink);
   --color-system-brown: var(--system-brown);
   --color-chart-1: var(--system-teal);
-  --color-chart-2: var(--system-blue);
+  --color-chart-2: var(--tint);
   --color-chart-3: var(--system-indigo);
-  --color-chart-4: var(--system-pink);
+  --color-chart-4: #f43f5e;
   --color-chart-5: var(--system-orange);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
@@ -894,28 +897,141 @@
   }
 }
 
-/* ---------- 5. 内容层材质 ---------- */
+/* ---------- 5. 内容层材质与沉浸式舞台 ---------- */
 @layer components {
-  /* 大面积内容只合成静态底色，长列表不创建逐行滤镜。 */
+  /* 大面积内容只合成静态底色与发丝线边界，长列表不创建逐行滤镜。 */
   .material,
   .material-raised {
-    background: linear-gradient(140deg, var(--material-rim), transparent 44%) top / 100% 1px no-repeat,
-      var(--material-fill);
+    background-color: var(--material-fill);
     box-shadow: inset 0 0 0 1px var(--material-hairline), var(--shadow-card);
   }
   .material-raised {
-    background: var(--material-fill-raised);
+    background-color: var(--material-fill-raised);
     box-shadow: inset 0 0 0 1px var(--material-hairline), var(--shadow-float);
   }
   .catalog-shell {
-    background: color-mix(in srgb, var(--material-fill) 60%, transparent);
-    box-shadow: inset 0 0 0 1px var(--material-hairline);
+    background-color: transparent;
   }
 
   /* 材质内部的凹槽：时间线列表、输入区、代码块 */
   .material-inset {
     background-color: var(--material-inset);
     box-shadow: inset 0 0 0 1px var(--material-hairline);
+  }
+
+  /* 通栏柔焦沉浸式头图：向上无缝延伸到半透明顶栏后方，向下自然溶入页面底色。 */
+  .immersive-stage {
+    position: relative;
+    overflow: hidden;
+    margin-top: -3.5rem;
+    padding-top: 3.5rem;
+    isolation: isolate;
+  }
+  .immersive-stage__backdrop {
+    position: absolute;
+    inset: -18px;
+    z-index: -2;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .immersive-stage__backdrop > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 28%;
+    filter: blur(28px) saturate(1.2);
+    transform: scale(1.08);
+    opacity: 0.42;
+  }
+  .dark .immersive-stage__backdrop > img {
+    opacity: 0.48;
+    filter: blur(30px) saturate(1.25);
+  }
+  .immersive-stage__veil {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 68% 90% at 78% 18%, color-mix(in srgb, var(--tint-fill) 14%, transparent), transparent 68%),
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--background) 32%, transparent) 0%,
+        color-mix(in srgb, var(--background) 56%, transparent) 52%,
+        color-mix(in srgb, var(--background) 92%, transparent) 84%,
+        var(--background) 100%
+      );
+  }
+  .dark .immersive-stage__veil {
+    background:
+      radial-gradient(ellipse 70% 95% at 76% 16%, color-mix(in srgb, var(--tint-fill) 18%, transparent), transparent 70%),
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--background) 26%, transparent) 0%,
+        color-mix(in srgb, var(--background) 52%, transparent) 50%,
+        color-mix(in srgb, var(--background) 90%, transparent) 82%,
+        var(--background) 100%
+      );
+  }
+
+  /* 绯红直播状态胶囊：用于焦点舞台和封面卡。 */
+  .live-pulse-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 999px;
+    background: rgb(225 29 72 / 92%);
+    padding: 0.2rem 0.6rem;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    line-height: 1.25;
+    color: #fff;
+    white-space: nowrap;
+    box-shadow: 0 2px 10px -2px rgb(225 29 72 / 45%);
+  }
+
+  /* 沉浸式头部底缘的下划线页签。 */
+  .studio-tabs {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    border-bottom: 1px solid var(--separator);
+  }
+  .studio-tabs__item {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.125rem;
+    font-size: var(--text-subhead);
+    font-weight: 500;
+    color: var(--label-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color var(--duration-state) var(--ease-out-quart);
+  }
+  .studio-tabs__item:hover {
+    color: var(--label);
+  }
+  .studio-tabs__item[aria-selected="true"] {
+    color: var(--label);
+    font-weight: 600;
+  }
+  .studio-tabs__item[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background-color: var(--tint-fill);
+  }
+  .studio-tabs__item:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: 4px;
   }
 
   .ui-label {
@@ -932,50 +1048,21 @@
   }
 }
 
-/* ---------- 6. 冰雾 / 夜航 ---------- */
-:root {
-  --wall-sky: #f6fcff;
-  --wall-aqua: #cef0f7;
-  --wall-blue: #a5cbf5;
-  --wall-indigo: #9faeee;
-  --wall-lilac: #ded9fd;
-  --wall-light: #ffffff;
-  --wall-opacity: 0.78;
-  --dot: rgb(70 112 175 / 12%);
-}
-.dark {
-  --wall-sky: #4c7994;
-  --wall-aqua: #2694a2;
-  --wall-blue: #3047a4;
-  --wall-indigo: #101c45;
-  --wall-lilac: #886add;
-  --wall-light: #74d9ff;
-  --wall-opacity: 0.48;
-  --dot: rgb(188 221 255 / 7%);
-}
-
+/* ---------- 6. 静谧演播室底色 ---------- */
 .wallpaper {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  overflow: hidden;
   background: var(--background);
-}
-.wallpaper svg {
-  position: absolute;
-  width: max(115%, 120svh);
-  height: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  opacity: var(--wall-opacity);
 }
 .wallpaper::after {
   content: "";
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(var(--dot) 0.9px, transparent 1px) 0 0 / 20px 20px,
-    linear-gradient(transparent 15%, color-mix(in srgb, var(--background) 50%, transparent));
+  background: radial-gradient(ellipse 80% 42% at 50% -8%, color-mix(in srgb, var(--tint-fill) 4.5%, transparent), transparent 70%);
+}
+.dark .wallpaper::after {
+  background: radial-gradient(ellipse 80% 44% at 50% -10%, color-mix(in srgb, var(--tint-fill) 6%, transparent), transparent 72%);
 }
 
 /* ---------- 7. 管理表单、弹层和窄屏 ---------- */

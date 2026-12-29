@@ -27,7 +27,7 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
     <header className={cn("site-bar sticky top-0 z-40", className)}>
       <div
         className={cn(
-          "site-bar__inner mx-auto grid min-h-14 w-full max-w-[1600px] items-center gap-2 px-3 py-2 sm:px-5",
+          "site-bar__inner mx-auto grid min-h-14 w-full max-w-[1440px] items-center gap-2 px-4 py-2 sm:px-6",
           nav ? "grid-cols-[1fr_auto_1fr]" : "grid-cols-[1fr_auto]",
         )}
       >

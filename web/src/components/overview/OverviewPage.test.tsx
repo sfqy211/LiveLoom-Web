@@ -13,8 +13,10 @@ import { http, HttpResponse } from "msw"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { API_PATH, createApiMock, requestsTo, responses } from "@/test/fixtures/api-handlers"
 import { STREAMERS, overviewFixture } from "@/test/fixtures/api-overview"
+import { sessions as fixtureSessions } from "@/test/fixtures/api-sessions"
 import { parseSearch, stringifySearch } from "@/lib/search-params"
 import { newQueryClient } from "@/test/fixtures/query-client"
+import type { SessionSummary, StreamerSummary } from "@/lib/api"
 
 const mock = createApiMock()
 const ping = http.get("*/api/v1/ping", () => new HttpResponse(null, { status: 204 }))
@@ -26,16 +28,26 @@ afterEach(() => {
 })
 afterAll(() => mock.close())
 
+interface RenderOverviewOptions {
+  overviewHandler?: ReturnType<typeof http.get>
+  noticesHandler?: ReturnType<typeof http.get>
+  streamers?: StreamerSummary[]
+  sessions?: SessionSummary[]
+}
+
 /** 用实际路由验证首页内容和共享顶栏。 */
-async function renderOverview(
-  handler = http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
-  notices = http.get("*/api/v1/announcements", () => responses.ok([])),
-) {
+async function renderOverview({
+  overviewHandler = http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
+  noticesHandler = http.get("*/api/v1/announcements", () => responses.ok([])),
+  streamers = STREAMERS,
+  sessions = fixtureSessions,
+}: RenderOverviewOptions = {}) {
   mock.reset(
     ping,
-    notices,
-    handler,
-    http.get(API_PATH.streamers, () => responses.ok({ streamers: [] })),
+    noticesHandler,
+    overviewHandler,
+    http.get(API_PATH.streamers, () => responses.ok({ streamers })),
+    http.get(API_PATH.list, () => responses.ok({ sessions, total: sessions.length })),
   )
   const queryClient = newQueryClient()
   const router = createRouter({
@@ -53,11 +65,14 @@ async function renderOverview(
   )
 }
 
-/** 首页 + 两位主播：边打边搜的测试用这份目录替身。 */
+/** 首页 + 主播与场次替身：边打边搜的测试用这份目录替身。 */
 async function renderWithStreamers() {
   mock.reset(
     ping,
     http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
+    http.get(API_PATH.list, () =>
+      responses.ok({ sessions: fixtureSessions, total: fixtureSessions.length }),
+    ),
     http.get(API_PATH.streamers, ({ request }) => {
       const q = new URL(request.url).searchParams.get("q")?.toLowerCase()
       const matched = STREAMERS.filter(
@@ -107,31 +122,70 @@ async function openSearch(user: ReturnType<typeof userEvent.setup>) {
   return screen.getByRole("combobox", { name: "搜索主播" })
 }
 
-describe("OverviewPage · 结构", () => {
-  it("首页是「搜索 + 四格统计 + 一张曲线」", async () => {
+describe("OverviewPage · 方案 B 结构", () => {
+  it("呈现沉浸式焦点舞台、单行遥测、此刻正在直播、最新收录场次与今日活跃主播", async () => {
     await renderOverview()
 
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1)
     expect(screen.getByRole("heading", { level: 1, name: "按主播找回每一场直播" })).toBeInTheDocument()
     expect(searchTrigger()).toBeInTheDocument()
     expect(await screen.findByText(/节点在线（\d+ms）/)).toBeInTheDocument()
     expect(requestsTo(mock.requests, "/api/v1/ping")).toHaveLength(1)
     expect(requestsTo(mock.requests, "/api/v1/status")).toHaveLength(0)
-    // 四格统计的标签
-    for (const label of ["收录主播", "收录弹幕", "采集用量", "当前在播"]) {
-      expect(await screen.findByText(label)).toBeInTheDocument()
-    }
-    // 曲线卡片的标题
-    expect(
-      await screen.findByRole("heading", { level: 2, name: "采集热度" }),
-    ).toBeInTheDocument()
+
+    // 单行归档遥测
+    expect(await screen.findByText(/6 位主播 · 1,358 条弹幕 · 1 场在播/)).toBeInTheDocument()
+
+    // 三大内容区块标题
+    expect(await screen.findByRole("heading", { level: 2, name: "此刻正在直播" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 2, name: "最新收录场次" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 2, name: "今日活跃主播" })).toBeInTheDocument()
+
+    // 焦点舞台默认展示在线峰值最高的在播主播（赛事频道）
+    expect(screen.getByText(/此刻最热 · 61\.7 万 在看/)).toBeInTheDocument()
+    expect(requestsTo(mock.requests, "/api/v1/sessions")).toHaveLength(1)
+    expect(requestsTo(mock.requests, "/api/v1/streamers")).toHaveLength(1)
+  })
+
+  it("无人开播时焦点舞台切换为近期热门场次，网格降级为近期精选场次，且支持短线切换", async () => {
+    const user = userEvent.setup()
+    const offlineStreamers = STREAMERS.map((streamer) => ({ ...streamer, live: false }))
+    await renderOverview({ streamers: offlineStreamers })
+
+    expect(await screen.findByText("近期热门场次")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 2, name: "近期精选场次" })).toBeInTheDocument()
+
+    const switcher = screen.getByRole("group", { name: "切换焦点场次" })
+    const buttons = switcher.querySelectorAll("button")
+    expect(buttons.length).toBeGreaterThan(1)
+    expect(buttons[0]).toHaveAttribute("aria-pressed", "true")
+
+    await user.click(buttons[1])
+    expect(buttons[1]).toHaveAttribute("aria-pressed", "true")
+    expect(buttons[0]).toHaveAttribute("aria-pressed", "false")
   })
 
   it("未读公告显示提醒，打开后记住已读，新公告重新提醒", async () => {
     const user = userEvent.setup()
-    const old = { id: "73ec76bb-87de-4839-9d89-1bcdf0f13b16", revision: 1, published_at_ms: 1796097600000, title: "公告一", body: "正文一" }
-    const next = { id: "08cfede7-5012-41ec-ad4c-bf5d57b9fa00", revision: 1, published_at_ms: 1796184000000, title: "公告二", body: "正文二" }
+    const old = {
+      id: "73ec76bb-87de-4839-9d89-1bcdf0f13b16",
+      revision: 1,
+      published_at_ms: 1796097600000,
+      title: "公告一",
+      body: "正文一",
+    }
+    const next = {
+      id: "08cfede7-5012-41ec-ad4c-bf5d57b9fa00",
+      revision: 1,
+      published_at_ms: 1796184000000,
+      title: "公告二",
+      body: "正文二",
+    }
     const list = [old]
-    const renderNotices = () => renderOverview(undefined, http.get("*/api/v1/announcements", () => responses.ok(list)))
+    const renderNotices = () =>
+      renderOverview({
+        noticesHandler: http.get("*/api/v1/announcements", () => responses.ok(list)),
+      })
     const button = () => screen.getByRole("button", { name: "公告" })
     const first = await renderNotices()
     await waitFor(() => expect(button()).toHaveAccessibleDescription("有未读公告"))
@@ -154,13 +208,19 @@ describe("OverviewPage · 结构", () => {
     await renderNotices()
     await waitFor(() => expect(button()).toHaveAccessibleDescription("有未读公告"))
     await user.click(button())
-    expect(screen.getAllByRole("article").map(article => article.querySelector("h3")?.textContent)).toEqual(["公告二", "公告一"])
+    expect(
+      screen.getAllByRole("article").map((article) => article.querySelector("h3")?.textContent),
+    ).toEqual(["公告二", "公告一"])
   })
 
   it("公告请求失败可以重试，空列表不显示红点", async () => {
     const user = userEvent.setup()
     let failed = true
-    await renderOverview(undefined, http.get("*/api/v1/announcements", () => failed ? responses.badGateway() : responses.ok([])))
+    await renderOverview({
+      noticesHandler: http.get("*/api/v1/announcements", () =>
+        failed ? responses.badGateway() : responses.ok([]),
+      ),
+    })
     const trigger = screen.getByRole("button", { name: "公告" })
     await user.click(trigger)
     expect(await screen.findByRole("alert")).toHaveTextContent("公告更新失败")
@@ -194,88 +254,9 @@ describe("OverviewPage · 结构", () => {
     expect(thumb).toBeInTheDocument()
 
     await user.click(screen.getByRole("link", { name: "首页" }))
-    await screen.findByRole("heading", { name: "采集热度" })
+    await screen.findByRole("heading", { level: 2, name: "最新收录场次" })
     expect(thumb).toBeInTheDocument()
     expect(requestsTo(mock.requests, "/api/v1/ping")).toHaveLength(1)
-  })
-
-  it("统计卡的数字来自归档，采集用量没有数据源时显式留空", async () => {
-    await renderOverview()
-    // 等统计真正取回来（卡片占位时数字是「—」）
-    await waitFor(() => {
-      const hostCard = screen.getByText("收录主播").closest("div")?.parentElement
-      expect(hostCard?.textContent).toContain("6")
-    })
-
-    // 夹具里 6 位主播、1358 条弹幕（数字在统计卡的 <span> 里）
-    const hostCard = screen.getByText("收录主播").closest("div")?.parentElement
-    expect(hostCard?.textContent).toContain("6")
-    const chatCard = screen.getByText("收录弹幕").closest("div")?.parentElement
-    expect(chatCard?.textContent).toContain("1,358")
-    // token 用量没有来源，写「—」而不是 0
-    // 标签是 <p>，它所在的那张卡片是再上一层的 div
-    const usageCard = screen.getByText("采集用量").closest("div")?.parentElement
-    expect(usageCard?.textContent).toContain("—")
-    expect(usageCard?.textContent).toContain("暂未接入计量")
-  })
-
-  it("统计卡右上角是图标，不是迷你折线图", async () => {
-    await renderOverview()
-    const card = (await screen.findByText("收录主播")).closest("div")?.parentElement
-    // 图标是 svg，但没有折线图那种 path 数据 + 渐变
-    expect(card?.querySelector("svg")).toBeTruthy()
-    expect(card?.querySelector("linearGradient")).toBeNull()
-  })
-
-  it("跨度可以在 24 小时 / 近 7 天 / 近 30 天之间切换", async () => {
-    const user = userEvent.setup()
-    const ranges: string[] = []
-    mock.reset(
-      ping,
-      http.get(API_PATH.overview, () => responses.ok(overviewFixture())),
-      http.get(API_PATH.streamers, () => responses.ok({ streamers: [] })),
-    )
-    const queryClient = newQueryClient()
-    const router = createRouter({
-      routeTree: createRootRoute({
-        component: () => (
-          <OverviewPage
-            onOpenStreamer={() => undefined}
-            range="24h"
-            onRangeChange={(next) => ranges.push(next)}
-          />
-        ),
-      }),
-      history: createMemoryHistory({ initialEntries: ["/"] }),
-      context: { queryClient },
-      parseSearch,
-      stringifySearch,
-    })
-    await router.load()
-    render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    )
-
-    expect(await screen.findByRole("button", { name: "24小时" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    )
-    await user.click(screen.getByRole("button", { name: "近7天" }))
-    await user.click(screen.getByRole("button", { name: "近30天" }))
-
-    expect(ranges).toEqual(["7d", "30d"])
-  })
-
-  it("图例列出四条曲线的名字", async () => {
-    await renderOverview()
-    await screen.findByRole("heading", { level: 2, name: "采集热度" })
-
-    // 图例是同步渲染的（图表本身才懒加载）
-    for (const label of ["进场", "弹幕", "礼物", "在线人数"]) {
-      expect(await screen.findByText(label)).toBeInTheDocument()
-    }
   })
 })
 
@@ -284,13 +265,11 @@ describe("OverviewPage · live search", () => {
     const user = userEvent.setup()
     await renderWithStreamers()
 
-    // 唤起之前没有输入框；点搜索栏之后出现浮层
     expect(screen.queryByRole("combobox", { name: "搜索主播" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "搜索" })).not.toBeInTheDocument()
     const input = await openSearch(user)
     await user.type(input, "夜航")
 
-    // 防抖之后候选出现
     expect(await screen.findByRole("option", { name: /夜航星/ })).toBeInTheDocument()
   })
 
@@ -320,13 +299,10 @@ describe("OverviewPage · live search", () => {
     const user = userEvent.setup()
     await renderWithStreamers()
 
-    // 「事」匹配「赛事频道」；夹具里只有一位，换用能命中两位的词并不稳妥，
-    // 所以这里直接验证「有候选时上下键可移动」这一条链路。
     await user.type(await openSearch(user), "事")
     const options = await screen.findAllByRole("option")
     expect(options.length).toBeGreaterThan(0)
 
-    // 只有一条时上下键会绕回同一条，仍然要有选中态
     await user.keyboard("{ArrowDown}")
     expect(options[0]).toHaveAttribute("aria-selected", "true")
     await user.keyboard("{ArrowUp}")
@@ -397,10 +373,14 @@ describe("OverviewPage · empty", () => {
       peak: null,
       buckets: [],
     }
-    await renderOverview(http.get(API_PATH.overview, () => responses.ok(empty)))
+    await renderOverview({
+      overviewHandler: http.get(API_PATH.overview, () => responses.ok(empty)),
+      streamers: [],
+      sessions: [],
+    })
 
-    // 没有数据时就一句「暂无数据」，不解释为什么
     expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { level: 2, name: "此刻正在直播" })).not.toBeInTheDocument()
   })
 })
 
@@ -410,7 +390,7 @@ describe("OverviewPage · errors", () => {
     { label: "503", respond: () => responses.unavailable(), title: "归档服务暂时不可用" },
     { label: "数据格式不符", respond: () => responses.ok({ totals: {} }), title: "统计数据读不懂" },
   ])("$label：说明原因，并且有重试", async ({ respond, title }) => {
-    await renderOverview(http.get(API_PATH.overview, respond))
+    await renderOverview({ overviewHandler: http.get(API_PATH.overview, respond) })
 
     const alert = await screen.findByRole("alert")
     expect(alert).toHaveTextContent(title)
@@ -418,38 +398,30 @@ describe("OverviewPage · errors", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1)
   })
 
-  it("恢复之后重试就能出统计", async () => {
+  it("恢复之后重试就能出内容", async () => {
     const user = userEvent.setup()
     let failing = true
-    await renderOverview(
-      http.get(API_PATH.overview, () =>
+    await renderOverview({
+      overviewHandler: http.get(API_PATH.overview, () =>
         failing ? responses.unavailable() : responses.ok(overviewFixture()),
       ),
-    )
+    })
     await screen.findByRole("alert")
 
     failing = false
     await user.click(screen.getAllByRole("button", { name: "重试" })[0])
 
     expect(
-      await screen.findByRole("heading", { level: 2, name: "采集热度" }),
+      await screen.findByRole("heading", { level: 2, name: "最新收录场次" }),
     ).toBeInTheDocument()
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-  })
-
-  it("只发一次统计请求：没有列表、没有别的接口", async () => {
-    await renderOverview()
-    await screen.findByRole("heading", { level: 2, name: "采集热度" })
-
-    expect(requestsTo(mock.requests, "/api/v1/overview")).toHaveLength(1)
-    expect(requestsTo(mock.requests, "/api/v1/sessions")).toHaveLength(0)
   })
 })
 
 describe("OverviewPage · 底部", () => {
   it("不再有独立的场次目录入口，也没有窗口终点这类说明", async () => {
     await renderOverview()
-    await screen.findByRole("heading", { level: 2, name: "采集热度" })
+    await screen.findByRole("heading", { level: 2, name: "最新收录场次" })
 
     expect(screen.queryByRole("link", { name: /场次目录/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/截至/)).not.toBeInTheDocument()

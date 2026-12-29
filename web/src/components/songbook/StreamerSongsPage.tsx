@@ -3,7 +3,6 @@ import { ArrowUpRight, Loader2, RotateCcw } from "lucide-react"
 import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react"
 import {
   ChromeButton,
-  MaterialCard,
   PageContainer,
   SearchField,
   SegmentedControl,
@@ -73,16 +72,34 @@ export function StreamerSongsPage({
     if (title) document.title = title
   }, [title])
 
-  let content: ReactNode
   if (profile.isError && profile.error) {
-    content = <StreamerUnavailable uid={uid} error={profile.error} onRetry={() => void profile.refetch()} />
-  } else if (profile.isPending || !streamer) {
-    content = <StreamerLoading tab="songs" />
-  } else {
-    content = (
-      <div className="flex flex-col gap-3">
-        <StreamerHeader streamer={streamer} tab="songs" />
-        <div className="grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,34rem)]">
+    return (
+      <>
+        <StreamerTopBar nav={nav} />
+        <PageContainer>
+          <StreamerUnavailable uid={uid} error={profile.error} onRetry={() => void profile.refetch()} />
+        </PageContainer>
+      </>
+    )
+  }
+
+  if (profile.isPending || !streamer) {
+    return (
+      <>
+        <StreamerTopBar nav={nav} />
+        <PageContainer>
+          <StreamerLoading tab="songs" />
+        </PageContainer>
+      </>
+    )
+  }
+
+  return (
+    <>
+      <StreamerTopBar nav={nav} />
+      <StreamerHeader streamer={streamer} tab="songs" />
+      <PageContainer className="pt-4 sm:pt-5">
+        <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,32rem)]">
           <SongList
             query={query}
             sort={sort}
@@ -93,27 +110,20 @@ export function StreamerSongsPage({
             onSelectSong={onSelectSong}
             songs={songs}
           />
-          <div id={detailId} className="min-w-0 scroll-mt-20 lg:sticky lg:top-20">
+          <div id={detailId} className="min-w-0 scroll-mt-20 lg:sticky lg:top-20 lg:border-l lg:border-separator lg:pl-6">
             {selectedSong ? (
               <SongDetail key={selectedSong} librarySongId={selectedSong} />
             ) : (
-              <MaterialCard as="aside" aria-label="歌曲明细">
+              <aside aria-label="歌曲明细" className="border-t border-separator pt-4 lg:border-t-0 lg:pt-1">
                 <h2 className="text-body font-semibold text-label">在哪些场唱过</h2>
                 <p className="mt-1 text-footnote text-label-secondary">
                   在列表里选一首歌，这里会列出它在哪些场次里唱过，每一场都能直接跳到开唱的那一刻。
                 </p>
-              </MaterialCard>
+              </aside>
             )}
           </div>
         </div>
-      </div>
-    )
-  }
-
-  return (
-    <>
-      <StreamerTopBar nav={nav} />
-      <PageContainer>{content}</PageContainer>
+      </PageContainer>
     </>
   )
 }
@@ -197,26 +207,28 @@ function SongList({
   } else {
     body = (
       <>
-        <MaterialCard as="div" className="overflow-hidden p-0 sm:p-0">
-          <ul role="list" className="divide-y divide-separator" aria-busy={songs.isPlaceholderData || undefined}>
-            {songs.items.map((song) => (
-              <SongRow
-                key={song.library_song_id}
-                song={song}
-                selected={song.library_song_id === selectedSong}
-                onSelect={() => onSelectSong(song.library_song_id === selectedSong ? undefined : song.library_song_id)}
-              />
-            ))}
-          </ul>
-        </MaterialCard>
+        <ul
+          role="list"
+          className="divide-y divide-separator border-y border-separator"
+          aria-busy={songs.isPlaceholderData || undefined}
+        >
+          {songs.items.map((song) => (
+            <SongRow
+              key={song.library_song_id}
+              song={song}
+              selected={song.library_song_id === selectedSong}
+              onSelect={() => onSelectSong(song.library_song_id === selectedSong ? undefined : song.library_song_id)}
+            />
+          ))}
+        </ul>
         {songs.hasNextPage ? (
-          <div className="flex justify-center">
+          <div className="mt-4 flex justify-center">
             <ChromeButton variant="filled" disabled={songs.isFetchingNextPage} onClick={songs.fetchNextPage}>
               {songs.isFetchingNextPage ? "正在加载…" : "加载更多"}
             </ChromeButton>
           </div>
         ) : songs.pages.length > 1 ? (
-          <p role="status" className="text-center text-footnote text-label-tertiary">已经到底了</p>
+          <p role="status" className="mt-4 text-center text-footnote text-label-tertiary">已经到底了</p>
         ) : null}
       </>
     )
@@ -272,7 +284,7 @@ function SongRow({ song, selected, onSelect }: { song: SongbookSongSummary; sele
         type="button"
         aria-pressed={selected}
         onClick={onSelect}
-        className="flex w-full cursor-pointer items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 text-left transition-colors hover:bg-row-hover aria-pressed:border-tint/40 aria-pressed:bg-tint/10 focus-visible:outline-tint sm:px-4"
+        className="flex w-full cursor-pointer items-center gap-3 border-l-2 border-transparent px-3 py-2.5 text-left transition-colors hover:bg-row-hover aria-pressed:border-tint aria-pressed:bg-row-active focus-visible:outline-tint sm:px-3.5"
       >
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -301,7 +313,7 @@ function SongDetail({ librarySongId }: { librarySongId: string }) {
   const latest = occurrences.items[0]
 
   return (
-    <MaterialCard as="aside" aria-label="歌曲明细" className="min-w-0">
+    <aside aria-label="歌曲明细" className="min-w-0 border-t border-separator pt-4 lg:border-t-0 lg:pt-1">
       {song.isPending ? (
         <StateView state="loading" rows={4} className="p-0 shadow-none" />
       ) : song.isError && song.error ? (
@@ -392,7 +404,7 @@ function SongDetail({ librarySongId }: { librarySongId: string }) {
           )}
         </>
       ) : null}
-    </MaterialCard>
+    </aside>
   )
 }
 

@@ -11,8 +11,9 @@ export function StatusBadge({ ended, className }: StatusBadgeProps) {
   return (
     <span
       className={cn(
-        "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-sm bg-fill px-2",
-        "text-footnote font-medium text-label-secondary",
+        "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2",
+        "text-caption font-medium",
+        ended ? "bg-fill text-label-secondary" : "bg-tint/12 text-tint",
         className,
       )}
     >
@@ -20,7 +21,7 @@ export function StatusBadge({ ended, className }: StatusBadgeProps) {
         aria-hidden="true"
         className={cn(
           "size-1.5 rounded-full",
-          ended ? "bg-label-tertiary" : "bg-success",
+          ended ? "bg-label-tertiary" : "bg-tint-fill",
         )}
       />
       {ended ? "已结束" : "进行中"}

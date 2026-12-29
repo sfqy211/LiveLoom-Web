@@ -17,7 +17,7 @@ import {
   TopBar,
 } from "@/components/glass"
 import { Link } from "@tanstack/react-router"
-import { ArrowUpRight, RotateCcw } from "lucide-react"
+import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react"
 import { formatDuration, formatTime } from "@/lib/format"
 import { SessionFilters } from "./SessionFilters"
 import { SessionHeat, type TimeRange } from "./SessionHeat"
@@ -145,6 +145,22 @@ function SessionExtras({ session }: { session: SessionDetail }) {
   )
 }
 
+function StageBackdrop({ coverUrl }: { coverUrl?: string | null }) {
+  const [failed, setFailed] = useState(false)
+  if (!coverUrl || failed) return null
+  return (
+    <div className="immersive-stage__backdrop" aria-hidden="true">
+      <img
+        src={coverUrl}
+        alt=""
+        referrerPolicy="no-referrer"
+        decoding="async"
+        onError={() => setFailed(true)}
+      />
+    </div>
+  )
+}
+
 function SessionOverview({ session }: { session: SessionDetail }) {
   return (
     <div className="flex flex-col gap-3">
@@ -208,7 +224,11 @@ function SessionReader({
     seek()
   }
   const times = describeSessionTimes(session)
-  const Wrapper = framed ? MaterialCard : "div"
+  const useCard = !embedded && framed
+  const Wrapper = useCard ? MaterialCard : "div"
+  const wrapperClass = embedded
+    ? "flex min-w-0 flex-col gap-3 border-0 bg-transparent p-0"
+    : "mt-3 flex min-w-0 flex-col gap-3"
   const tabCounts = hasInteractionStats(session) ? undefined : summary
   const tabs = <CategoryTabs compact={embedded} counts={embedded ? undefined : tabCounts} category={category} onCategoryChange={onCategoryChange} />
 
@@ -231,10 +251,10 @@ function SessionReader({
   }
 
   const panel = (
-    <Wrapper className={`flex min-w-0 flex-col gap-3 ${embedded ? "" : "mt-3"}`}>
+    <Wrapper className={wrapperClass}>
       {embedded && (
         <>
-          <div className="@container">
+          <div className="@container border-b border-separator pb-3">
             <div className="session-preview-header" role="group" aria-label="场次信息与统计">
               <div className="flex min-w-0 items-center gap-2.5">
                 <SessionCover key={session.session_id + session.cover_url} session={session} />
@@ -296,7 +316,7 @@ function SessionReader({
                 <li key={index}>
                   <button
                     type="button"
-                    className="flex w-full flex-col items-start gap-0.5 rounded-lg px-2 py-2 text-left tabular-nums hover:bg-fill-tertiary"
+                    className="flex w-full flex-col items-start gap-0.5 rounded-lg px-2 py-2 text-left tabular-nums transition-colors hover:bg-row-hover"
                     title={songName(song) + "，定位到开唱时的弹幕"}
                     onClick={() => { setRange(undefined); seek(song.start_ms) }}
                   >
@@ -365,11 +385,23 @@ function SessionReader({
   return (
     <>
       <TopBar leading={<BackButton />} controls={tabs} />
-      <PageContainer>
-        <SessionHeader session={session} />
+      <section className="immersive-stage">
+        <StageBackdrop key={session.session_id + (session.cover_url ?? "")} coverUrl={session.cover_url} />
+        <div className="immersive-stage__veil" aria-hidden="true" />
+        <div className="mx-auto w-full max-w-[1440px] px-4 pb-5 pt-6 sm:px-6">
+          <SessionHeader session={session} />
+        </div>
+      </section>
+      <PageContainer className="pt-2 sm:pt-4">
         {linked ? (
-          <details className="mt-3"><summary className="cursor-pointer text-subhead text-label-secondary">场次概览与统计</summary>
-            <SessionOverview session={session} />
+          <details className="group/overview">
+            <summary className="flex w-fit cursor-pointer list-none items-center gap-1 py-1 text-subhead font-medium text-label-secondary transition-colors hover:text-label [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-4 text-label-tertiary transition-transform duration-150 group-open/overview:rotate-90" aria-hidden="true" />
+              场次概览与统计
+            </summary>
+            <div className="mt-2">
+              <SessionOverview session={session} />
+            </div>
           </details>
         ) : <SessionOverview session={session} />}
         {panel}

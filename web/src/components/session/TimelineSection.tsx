@@ -118,14 +118,16 @@ export function TimelineSection({
   const Section = framed ? "section" : MaterialCard
   return (
     <Section aria-labelledby={headingId}>
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-separator pb-2">
         <h2 id={headingId} className="eyebrow">
           {title}
         </h2>
         <p className="text-caption tabular-nums text-label-tertiary">{describeTimelineCount(events.length, total)}</p>
       </div>
       {isFetchPreviousPageError && (
-        <ChromeButton onClick={fetchPreviousPage}>重新加载更早的记录</ChromeButton>
+        <div className="mb-2">
+          <ChromeButton size="sm" onClick={fetchPreviousPage}>重新加载更早的记录</ChromeButton>
+        </div>
       )}
       <EventTimeline
         contained={contained}

@@ -12,7 +12,7 @@ interface SummaryProps {
 
 function Summary({ report, expanded, onToggle, seek }: SummaryProps) {
   return (
-    <div className="max-w-4xl rounded-lg bg-system-indigo/10 px-3 py-2 text-footnote">
+    <div className="max-w-4xl rounded-lg border border-system-indigo/15 bg-system-indigo/[0.07] px-3 py-2 text-footnote">
       <button
         type="button"
         className="flex w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 text-left"
@@ -65,7 +65,7 @@ export function TimelineMessages({ row, showTime, dense, searchTerm, expandedRep
   const tagged = row.captions.length > 0 || row.reports.length > 0
   return (
     <div className={"flex min-w-0 items-start gap-2 sm:gap-3 " + (dense ? "py-px" : "py-1")}>
-      <time className={"w-[7.5ch] shrink-0 text-caption tabular-nums text-label-secondary " +
+      <time className={"w-[7.5ch] shrink-0 text-caption tabular-nums text-label-tertiary " +
         (tagged ? "pt-2 " : "pt-1 ") + (showTime ? "" : "opacity-0 group-hover/second:opacity-100")}>
         {formatTime(row.time, true)}
       </time>
@@ -78,7 +78,7 @@ export function TimelineMessages({ row, showTime, dense, searchTerm, expandedRep
         })}
         {row.captions.map((caption, i) => (
           <div key={caption.segment_id ?? i}
-            className={"flex w-fit max-w-full items-start gap-2 rounded-lg bg-tint/10 px-2.5 " +
+            className={"flex w-fit max-w-full items-start gap-2 rounded-r-lg border-l-2 border-tint/60 bg-tint/[0.06] px-2.5 " +
               (dense ? "py-1 text-footnote" : "py-1.5 text-subhead")}>
             <span className="inline-flex shrink-0 items-center gap-1 text-caption leading-[1.4rem] font-semibold text-tint">
               <AudioLines className="size-3.5" aria-hidden="true" />字幕

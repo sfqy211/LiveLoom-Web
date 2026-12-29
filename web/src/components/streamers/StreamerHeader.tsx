@@ -2,17 +2,16 @@ import {
   ChromeButton,
   ChromeLink,
   PageContainer,
-  SegmentedControl,
   StateView,
   TopBar,
 } from "@/components/glass"
 import { ApiError, type StreamerProfile } from "@/lib/api"
 import { formatCount, formatDayLabel } from "@/lib/format"
+import { cn } from "@/lib/utils"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
-import { ChevronLeft, Radio, RotateCcw } from "lucide-react"
+import { ChevronLeft, RotateCcw, Star } from "lucide-react"
 import { useNavigate } from "@tanstack/react-router"
-import { useEffect, useRef, useState, type ReactNode } from "react"
-import { Star } from "lucide-react"
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { toggleFavorite, useFavorites } from "@/lib/favorites"
 import { Classification } from "./Classification"
 import { describeClassification } from "./classification-copy"
@@ -53,29 +52,58 @@ function Meta({ children }: { children: ReactNode }) {
   )
 }
 
+export interface ProfileHeaderProps {
+  streamer: StreamerProfile
+  /** 可选的背景头图地址；仅用于签名，实际柔焦舞台由 StreamerHeader 渲染。 */
+  backdropUrl?: string | null
+}
+
 /** 顶部身份区：名字、UID、房间号、收录区间与累计数字。三个页面共用，h1 是主播名。 */
-export function ProfileHeader({ streamer }: { streamer: StreamerProfile }) {
+export function ProfileHeader({ streamer }: ProfileHeaderProps) {
   const saved = useFavorites().includes(streamer.streamer_uid)
   const [saveError, setSaveError] = useState(false)
   const first = formatDayLabel(formatArchiveDay(streamer.first_live_start_ms))
   const last = formatDayLabel(formatArchiveDay(streamer.last_live_start_ms))
 
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
-      <div className="flex min-w-0 items-start gap-4">
-        <StreamerAvatar src={streamer.avatar_url} size="md" />
+    <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
+      <div className="flex min-w-0 items-center gap-4 sm:gap-5">
+        <StreamerAvatar
+          src={streamer.avatar_url}
+          size="md"
+          className={cn(
+            streamer.live
+              ? "ring-2 ring-primary-fill/70"
+              : "ring-1 ring-border",
+          )}
+        />
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="break-all text-title-2 text-label sm:text-large-title">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="break-all text-title-2 tracking-tight text-label sm:text-large-title">
               {streamer.streamer_name.trim() || `UID ${streamer.streamer_uid}`}
             </h1>
-            <ChromeButton variant="glass" size="sm" aria-pressed={saved} title="收藏只保存在此浏览器"
+            {streamer.live ? (
+              <span className="live-pulse-pill">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-white" />
+                直播中
+              </span>
+            ) : null}
+            <ChromeButton
+              variant="glass"
+              size="sm"
+              aria-pressed={saved}
+              title="收藏只保存在此浏览器"
               icon={<Star className={saved ? "fill-current text-tint" : undefined} />}
-              onClick={() => setSaveError(!toggleFavorite(streamer.streamer_uid))}>
+              onClick={() => setSaveError(!toggleFavorite(streamer.streamer_uid))}
+            >
               {saved ? "已收藏" : "收藏"}
             </ChromeButton>
           </div>
-          {saveError && <p role="alert" className="text-footnote text-danger">浏览器无法保存收藏，请检查本地存储权限。</p>}
+          {saveError && (
+            <p role="alert" className="mt-1 text-footnote text-danger">
+              浏览器无法保存收藏，请检查本地存储权限。
+            </p>
+          )}
           <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-footnote text-label-secondary">
             <Classification org={streamer.org} division={streamer.division} aria-hidden="true" />
             <span className="sr-only">{describeClassification(streamer.org, streamer.division)}</span>
@@ -83,14 +111,6 @@ export function ProfileHeader({ streamer }: { streamer: StreamerProfile }) {
             <Meta>
               <span className="tabular-nums">房间 {streamer.room_id}</span>
             </Meta>
-            {streamer.live ? (
-              <Meta>
-                <span className="flex items-center gap-1.5 text-success">
-                  <Radio className="size-3.5" aria-hidden="true" />
-                  正在直播
-                </span>
-              </Meta>
-            ) : null}
             <Meta>
               <span>
                 {first === last ? `收录于 ${first}` : `${first} 至 ${last}`}
@@ -100,24 +120,24 @@ export function ProfileHeader({ streamer }: { streamer: StreamerProfile }) {
         </div>
       </div>
 
-      <dl className="flex flex-wrap gap-x-8 gap-y-3">
+      <dl className="flex flex-wrap items-baseline gap-x-7 gap-y-3 sm:gap-x-9">
         <div>
           <dd className="text-title-3 font-semibold tabular-nums text-label">
             {formatCount(streamer.session_count)}
           </dd>
-          <dt className="mt-0.5 text-footnote text-label-secondary">场直播</dt>
+          <dt className="mt-0.5 text-caption text-label-secondary">场直播</dt>
         </div>
         <div>
           <dd className="text-title-3 font-semibold tabular-nums text-label">
             {formatCount(streamer.event_count)}
           </dd>
-          <dt className="mt-0.5 text-footnote text-label-secondary">条事件</dt>
+          <dt className="mt-0.5 text-caption text-label-secondary">条事件</dt>
         </div>
         <div>
           <dd className="text-title-3 font-semibold tabular-nums text-label">
             {formatCount(streamer.watched)}
           </dd>
-          <dt className="mt-0.5 text-footnote text-label-secondary">累计观看</dt>
+          <dt className="mt-0.5 text-caption text-label-secondary">累计观看</dt>
         </div>
       </dl>
     </div>
@@ -130,6 +150,16 @@ export function ProfileHeader({ streamer }: { streamer: StreamerProfile }) {
  */
 let focusTabsAfterNavigation = false
 
+function markTabFocusAfterNavigation() {
+  focusTabsAfterNavigation = true
+}
+
+function consumeTabFocusAfterNavigation(): boolean {
+  if (!focusTabsAfterNavigation) return false
+  focusTabsAfterNavigation = false
+  return true
+}
+
 /**
  * 「场次 / 歌单 / 日程」页签。每一页都是独立的地址，可以深链；
  * 切换就是导航，浏览器的前进后退照常可用。
@@ -138,32 +168,84 @@ export function StreamerTabs({ uid, current }: { uid: string; current: StreamerT
   const navigate = useNavigate()
   const container = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!focusTabsAfterNavigation) return
-    focusTabsAfterNavigation = false
+    if (!consumeTabFocusAfterNavigation()) return
     container.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
   }, [])
+
+  function go(tab: StreamerTab) {
+    if (tab === current) return
+    // 只有在页签上操作才会走到这里，记下来给下一页
+    markTabFocusAfterNavigation()
+    void navigate({ to: TAB_ROUTES[tab], params: { uid }, search: {} })
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let next: number | undefined
+    switch (event.key) {
+      case "ArrowRight": next = (index + 1) % TABS.length; break
+      case "ArrowLeft": next = (index - 1 + TABS.length) % TABS.length; break
+      case "Home": next = 0; break
+      case "End": next = TABS.length - 1; break
+      default: return
+    }
+    event.preventDefault()
+    go(TABS[next].value)
+  }
+
   return (
-    <div ref={container} className="w-full sm:w-auto">
-      <SegmentedControl<StreamerTab>
-        aria-label="主播页面"
-        options={TABS}
-        value={current}
-        onChange={(tab) => {
-          // 只有在页签上操作才会走到这里，记下来给下一页
-          focusTabsAfterNavigation = true
-          void navigate({ to: TAB_ROUTES[tab], params: { uid }, search: {} })
-        }}
-      />
+    <div ref={container} role="tablist" aria-label="主播页面" className="studio-tabs">
+      {TABS.map((tab, index) => {
+        const selected = tab.value === current
+        return (
+          <button
+            key={tab.value}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => go(tab.value)}
+            onKeyDown={(event) => onKeyDown(event, index)}
+            className="studio-tabs__item"
+          >
+            {tab.label}
+          </button>
+        )
+      })}
     </div>
   )
 }
 
-/** 身份区 + 页签。下面接各页面自己的内容。 */
-export function StreamerHeader({ streamer, tab }: { streamer: StreamerProfile; tab: StreamerTab }) {
+export interface StreamerHeaderProps {
+  streamer: StreamerProfile
+  tab: StreamerTab
+  /** 通栏柔焦背景图地址，默认使用主播头像。 */
+  backdropUrl?: string | null
+}
+
+/** 通栏柔焦沉浸式身份区 + 底缘下划线页签。下面接各页面自己的内容。 */
+export function StreamerHeader({ streamer, tab, backdropUrl }: StreamerHeaderProps) {
+  const bg = backdropUrl ?? streamer.avatar_url
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+
   return (
-    <div className="flex flex-col gap-3">
-      <ProfileHeader streamer={streamer} />
-      <StreamerTabs uid={streamer.streamer_uid} current={tab} />
+    <div className="immersive-stage">
+      {bg && failedUrl !== bg ? (
+        <div className="immersive-stage__backdrop">
+          <img
+            src={bg}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            decoding="async"
+            onError={() => setFailedUrl(bg)}
+          />
+        </div>
+      ) : null}
+      <div className="immersive-stage__veil" aria-hidden="true" />
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 pt-6 sm:gap-6 sm:px-6 sm:pt-8">
+        <ProfileHeader streamer={streamer} backdropUrl={bg} />
+        <StreamerTabs uid={streamer.streamer_uid} current={tab} />
+      </div>
     </div>
   )
 }

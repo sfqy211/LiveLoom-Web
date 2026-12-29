@@ -88,16 +88,20 @@ export function StreamerTile({ streamer, saved }: StreamerTileProps) {
         params={{ uid: streamer.streamer_uid }}
         title={name}
         className={cn(
-          "material flex h-full flex-col rounded-xl border transition-colors",
-          "hover:border-tint/45",
-          streamer.live ? "border-success/40" : "border-border",
+          "flex h-full flex-col rounded-xl border bg-card transition-colors",
+          "hover:border-tint/50",
+          streamer.live ? "border-tint/40" : "border-border",
         )}
       >
-        <div className="flex gap-2 p-2">
-          <StreamerAvatar src={streamer.avatar_url} size="lg" className="self-start" />
+        <div className="flex gap-3 p-2.5">
+          <StreamerAvatar
+            src={streamer.avatar_url}
+            size="lg"
+            className={cn("self-start", streamer.live && "ring-1 ring-primary-fill/50")}
+          />
           <div className="flex min-w-0 flex-1 flex-col">
-            {/* 名字一行；直播状态放这一行的最右，标签压到最小一档 */}
-            <p className="flex items-start gap-1">
+            {/* 名字一行；直播状态放这一行的最右 */}
+            <p className="flex items-start gap-1.5">
               <span className="min-w-0 flex-1 truncate text-footnote font-semibold leading-tight text-label">
                 {name}
               </span>
@@ -106,16 +110,16 @@ export function StreamerTile({ streamer, saved }: StreamerTileProps) {
                 aria-label={saved ? "已收藏" : "未收藏"}
                 className={cn("mt-px size-3.5 shrink-0", saved ? "fill-current text-tint" : "text-label-tertiary")}
               />
-              <span
-                className={cn(
-                  "mt-px shrink-0 rounded-sm px-1 py-px text-[10px] leading-tight",
-                  streamer.live
-                    ? "bg-success/15 font-medium text-success"
-                    : "text-label-tertiary",
-                )}
-              >
-                {streamer.live ? "直播中" : "未开播"}
-              </span>
+              {streamer.live ? (
+                <span className="mt-px inline-flex shrink-0 items-center gap-1 rounded-full bg-tint/12 px-1.5 py-px text-[10px] font-medium leading-tight text-tint">
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-primary-fill" />
+                  直播中
+                </span>
+              ) : (
+                <span className="mt-px shrink-0 px-0.5 py-px text-[10px] leading-tight text-label-tertiary">
+                  未开播
+                </span>
+              )}
             </p>
             <p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5">
               <Classification
@@ -126,13 +130,13 @@ export function StreamerTile({ streamer, saved }: StreamerTileProps) {
                 size="xs"
               />
             </p>
-            <p className="mt-auto truncate text-caption text-label-tertiary">
+            <p className="mt-auto truncate pt-1 text-caption text-label-tertiary">
               {streamer.title.trim() || "未填写标题的直播"}
             </p>
           </div>
         </div>
 
-        <dl className="grid grid-cols-[0.72fr_1.26fr_1fr] gap-1 border-t border-border px-2 py-1.5">
+        <dl className="grid grid-cols-[0.72fr_1.26fr_1fr] gap-2 border-t border-separator px-2.5 py-1.5">
           <div className="min-w-0">
             <dt className="text-[10px] text-label-tertiary">场次</dt>
             <dd className="truncate text-footnote font-semibold tabular-nums text-label">

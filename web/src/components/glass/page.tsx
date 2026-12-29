@@ -20,7 +20,7 @@ export function MaterialCard({
     <Tag
       data-slot="material-card"
       className={cn(
-        "material rounded-2xl p-3 sm:p-4",
+        "material rounded-xl p-3 sm:p-4",
         raised && "material-raised",
         className,
       )}
@@ -39,8 +39,8 @@ export function PageContainer({ children, className }: PageContainerProps) {
   return (
     <div
       className={cn(
-        // 信息站：屏幕有多宽就用多宽，只留一个舒适的上限，避免超宽屏上一行拉太长
-        "mx-auto w-full max-w-[1600px] px-3 pb-16 pt-4 sm:px-5 sm:pt-6",
+        // 与顶栏对齐，宽屏收束在舒适的浏览宽度内
+        "mx-auto w-full max-w-[1440px] px-4 pb-16 pt-4 sm:px-6 sm:pt-6",
         className,
       )}
     >

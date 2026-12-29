@@ -1,10 +1,12 @@
 import { ChromeButton, PageContainer, StateView } from "@/components/glass"
-import { useOverview, type OverviewRange } from "@/lib/api"
+import { useOverview, useSessionPage, useStreamerList, type OverviewRange } from "@/lib/api"
 import { RotateCcw } from "lucide-react"
-import { HeatCard } from "./HeatCard"
-import { StatCards } from "./StatCards"
+import { ActiveStreamersList } from "./ActiveStreamersList"
+import { HeroSpotlight } from "./HeroSpotlight"
+import { LiveNowGrid } from "./LiveNowGrid"
+import { RecentSessionsList } from "./RecentSessionsList"
 import { StreamerSearch } from "./StreamerSearch"
-import { describeOverviewError } from "./presenters"
+import { buildHeroItems, describeOverviewError } from "./presenters"
 
 export interface OverviewPageProps {
   /** 选中搜索候选里的某位主播：跳去他的详情页。 */
@@ -14,44 +16,94 @@ export interface OverviewPageProps {
   onRangeChange: (range: OverviewRange) => void
 }
 
-/** 主播搜索与全站统计。选择主播后前往详情页查看场次。 */
-export function OverviewPage({ onOpenStreamer, range, onRangeChange }: OverviewPageProps) {
+/**
+ * 方案 B · 通栏柔焦沉浸式首页：
+ * 1. Full-bleed blurred hero spotlight + 主播搜索 + 单行轻遥测；
+ * 2. 「此刻正在直播」（无人开播时降级为「近期精选场次」）4 列 16:9 封面卡；
+ * 3. 高密度非对称双栏内容流：「最新收录场次」 + 「今日活跃主播」。
+ */
+export function OverviewPage({ onOpenStreamer, range }: OverviewPageProps) {
   const overview = useOverview(range)
+  const streamerList = useStreamerList({})
+  const sessionPage = useSessionPage({ limit: 12 })
+
+  const streamers = streamerList.data ?? []
+  const sessions = sessionPage.data?.sessions ?? []
+  const totalSessions = sessionPage.data?.total ?? overview.data?.totals.sessions ?? sessions.length
   const errorCopy = overview.error ? describeOverviewError(overview.error) : null
 
-  return (
-    <PageContainer className="pb-3 pt-6 sm:pt-8 lg:px-8 lg:pt-[clamp(2rem,5svh,4rem)]">
-      <h1 className="sr-only">按主播找回每一场直播</h1>
-      <div className="mx-auto w-full max-w-2xl">
-        <StreamerSearch onOpenStreamer={onOpenStreamer} />
-      </div>
+  const isEmpty =
+    Boolean(overview.data) &&
+    overview.data?.totals.sessions === 0 &&
+    !streamerList.isPending &&
+    !sessionPage.isPending &&
+    streamers.length === 0 &&
+    sessions.length === 0
 
-      <div className="mt-6 flex flex-col gap-4 sm:mt-8 lg:gap-5">
-        {overview.isError && errorCopy ? (
-          <StateView
-            state="error"
-            title={errorCopy.title}
-            description={errorCopy.description}
-            action={
-              <ChromeButton variant="filled" icon={<RotateCcw />} onClick={() => void overview.refetch()}>
-                重试
-              </ChromeButton>
-            }
-          />
+  if (overview.isError && !overview.data && errorCopy) {
+    return (
+      <PageContainer className="pb-12 pt-6 sm:pt-8 lg:px-8">
+        <h1 className="sr-only">按主播找回每一场直播</h1>
+        <div className="mb-8 w-full max-w-xl">
+          <StreamerSearch onOpenStreamer={onOpenStreamer} />
+        </div>
+        <StateView
+          state="error"
+          title={errorCopy.title}
+          description={errorCopy.description}
+          action={
+            <ChromeButton
+              variant="filled"
+              icon={<RotateCcw />}
+              onClick={() => {
+                void overview.refetch()
+                void streamerList.refetch()
+                void sessionPage.refetch()
+              }}
+            >
+              重试
+            </ChromeButton>
+          }
+        />
+      </PageContainer>
+    )
+  }
+
+  const heroItems = buildHeroItems(streamers, sessions)
+  const heroPending = overview.isPending && streamerList.isPending && sessionPage.isPending
+
+  return (
+    <div className="flex flex-col">
+      <HeroSpotlight
+        items={heroItems}
+        overview={overview.data}
+        isPending={heroPending}
+        onOpenStreamer={onOpenStreamer}
+      />
+
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-10 px-4 pb-16 pt-4 sm:px-6 sm:pt-6">
+        {isEmpty ? (
+          <StateView state="empty" title="暂无数据" description="还没有收录任何直播场次。" />
         ) : (
           <>
-            <StatCards overview={overview.data} />
-            <HeatCard
-              overview={overview.data}
-              isPending={overview.isPending}
-              error={overview.error}
-              range={range}
-              onRangeChange={onRangeChange}
-              onRetry={() => void overview.refetch()}
+            <LiveNowGrid
+              streamers={streamers}
+              sessions={sessions}
+              isPending={streamerList.isPending && sessionPage.isPending}
             />
+
+            <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.7fr)_minmax(19rem,1fr)] lg:gap-10">
+              <RecentSessionsList
+                sessions={sessions}
+                total={totalSessions}
+                streamers={streamers}
+                isPending={sessionPage.isPending}
+              />
+              <ActiveStreamersList streamers={streamers} isPending={streamerList.isPending} />
+            </div>
           </>
         )}
       </div>
-    </PageContainer>
+    </div>
   )
 }

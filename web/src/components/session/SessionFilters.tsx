@@ -44,7 +44,7 @@ export function SessionFilters({ value, onChange, search, range, onSearch, onCle
   }
 
   return (
-    <div className="@container flex min-w-0 flex-col gap-2">
+    <div className="@container flex min-w-0 flex-col gap-2.5">
       <div role="group" aria-label="场次筛选与阅读操作" className="session-toolbar">
         <div className="session-search" onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}>
           <SearchField
@@ -64,7 +64,7 @@ export function SessionFilters({ value, onChange, search, range, onSearch, onCle
         {actions}
       </div>
       {(range || search.author) && (
-        <div className="flex min-w-0 items-center gap-2" role="group" aria-label="当前筛选">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 pt-0.5" role="group" aria-label="当前筛选">
           {range && (
             <ChromeButton size="sm" icon={<X />} className="shrink-0" aria-label="取消时间筛选" onClick={onClearTime}>
               {timeLabel(range)}

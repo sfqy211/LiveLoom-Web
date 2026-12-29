@@ -90,82 +90,80 @@ export function StreamerCatalog({ streamers, favorites, busy = false }: Streamer
 
   return (
     <div
-      className="catalog-shell rounded-2xl"
+      className="divide-y divide-separator border-t border-separator"
       aria-busy={busy || undefined}
       style={{ contain: "paint" }}
     >
-      <div className="flex flex-col gap-0.5 p-1.5">
-        {groups.map((group) => {
-          const orgOpen = !collapsedOrgs.has(orgKey(group))
-          const orgPanelId = `${baseId}-org-${orgKey(group)}`
-          const label = orgLabel(group.name)
-          // 只有一种分区、且没有直属主播时，社团和分区是同一层信息，
-          // 再折一层只会多一次点击，所以直接把分区标题省掉。
-          const redundantDivision =
-            group.direct.length === 0 && group.divisions.length === 1
+      {groups.map((group) => {
+        const orgOpen = !collapsedOrgs.has(orgKey(group))
+        const orgPanelId = `${baseId}-org-${orgKey(group)}`
+        const label = orgLabel(group.name)
+        // 只有一种分区、且没有直属主播时，社团和分区是同一层信息，
+        // 再折一层只会多一次点击，所以直接把分区标题省掉。
+        const redundantDivision =
+          group.direct.length === 0 && group.divisions.length === 1
 
-          return (
-            <section key={orgKey(group)} className="flex flex-col">
-              <Disclosure
-                label={label}
-                count={group.total}
-                open={orgOpen}
-                onToggle={() =>
-                  toggle(collapsedOrgs, orgKey(group), setCollapsedOrgs)
-                }
-                level={1}
-                controls={orgPanelId}
-              />
+        return (
+          <section key={orgKey(group)} className="flex flex-col py-2.5">
+            <Disclosure
+              label={label}
+              count={group.total}
+              open={orgOpen}
+              onToggle={() =>
+                toggle(collapsedOrgs, orgKey(group), setCollapsedOrgs)
+              }
+              level={1}
+              controls={orgPanelId}
+            />
 
-              {orgOpen ? (
-                <div id={orgPanelId} className="flex flex-col gap-1.5 pb-1.5 pl-2 sm:pl-3">
-                  {/* 社团里没填分区的主播直接排，不加「未分区」小标题：
-                      多一层标题只会让树更深，而「这些人没有分区」本身不是重要信息 */}
-                  {group.direct.length > 0 ? (
-                    <StreamerTileGrid favorites={favorites} streamers={group.direct} />
-                  ) : null}
+            {orgOpen ? (
+              <div id={orgPanelId} className="mt-1.5 flex flex-col gap-2 pb-1 pl-1 sm:pl-2">
+                {/* 社团里没填分区的主播直接排，不加「未分区」小标题：
+                    多一层标题只会让树更深，而「这些人没有分区」本身不是重要信息 */}
+                {group.direct.length > 0 ? (
+                  <StreamerTileGrid favorites={favorites} streamers={group.direct} />
+                ) : null}
 
-                  {group.divisions.map((division) => {
-                    if (redundantDivision) {
-                      // 唯一分区且没有直属主播：分区名还是要写出来（它是有用的信息），
-                      // 但不再做成可折叠的第二层，少一次点击。
-                      return (
-                        <div key={division.name} className="flex flex-col gap-1">
-                          <p className="px-1.5 text-caption text-label-tertiary">
-                            {division.name}
-                          </p>
-                          <StreamerTileGrid favorites={favorites} streamers={division.streamers} />
-                        </div>
-                      )
-                    }
-                    const divOpen = !collapsedDivisions.has(divisionKey(group, division))
-                    const divPanelId = `${orgPanelId}-${division.name}`
+                {group.divisions.map((division) => {
+                  if (redundantDivision) {
+                    // 唯一分区且没有直属主播：分区名还是要写出来（它是有用的信息），
+                    // 但不再做成可折叠的第二层，少一次点击。
                     return (
-                      <div key={division.name} className="flex flex-col">
-                        <Disclosure
-                          label={division.name!}
-                          count={division.streamers.length}
-                          open={divOpen}
-                          onToggle={() =>
-                            toggle(collapsedDivisions, divisionKey(group, division), setCollapsedDivisions)
-                          }
-                          level={2}
-                          controls={divPanelId}
-                        />
-                        {divOpen ? (
-                          <div id={divPanelId} className="pb-0.5 pl-2 sm:pl-3">
-                            <StreamerTileGrid favorites={favorites} streamers={division.streamers} />
-                          </div>
-                        ) : null}
+                      <div key={division.name} className="flex flex-col gap-1.5">
+                        <p className="px-2 text-caption text-label-tertiary">
+                          {division.name}
+                        </p>
+                        <StreamerTileGrid favorites={favorites} streamers={division.streamers} />
                       </div>
                     )
-                  })}
-                </div>
-              ) : null}
-            </section>
-          )
-        })}
-      </div>
+                  }
+                  const divOpen = !collapsedDivisions.has(divisionKey(group, division))
+                  const divPanelId = `${orgPanelId}-${division.name}`
+                  return (
+                    <div key={division.name} className="flex flex-col gap-1">
+                      <Disclosure
+                        label={division.name!}
+                        count={division.streamers.length}
+                        open={divOpen}
+                        onToggle={() =>
+                          toggle(collapsedDivisions, divisionKey(group, division), setCollapsedDivisions)
+                        }
+                        level={2}
+                        controls={divPanelId}
+                      />
+                      {divOpen ? (
+                        <div id={divPanelId} className="pb-1 pl-2 sm:pl-3">
+                          <StreamerTileGrid favorites={favorites} streamers={division.streamers} />
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
+          </section>
+        )
+      })}
     </div>
   )
 }

@@ -163,18 +163,18 @@ export function SessionHeat({ session, category, atMs, range, onSeek, onRange, i
   const readout = bars[current] ? describe(current, hover === undefined ? atMs : undefined) : "峰值 " + formatCount(peak) + " 条"
   const selectionCount = brush ? bars.reduce((sum, bar, i) => inside(i) ? sum + bar.count : sum, 0) : 0
   return (
-    <div className="session-track sticky z-20 rounded-xl px-2 py-2 text-caption tabular-nums text-label-secondary backdrop-blur-xl">
-      <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+    <div className="session-track sticky z-20 -mx-1 border-b border-separator bg-background/90! px-2 py-2.5 text-caption tabular-nums text-label-secondary backdrop-blur-md">
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <h3 className="flex items-center gap-1.5 text-footnote font-semibold text-label">
-          <span aria-hidden="true" className="h-3 w-2 rounded-sm bg-chart-2" />{label}热度
+          <span aria-hidden="true" className="h-3 w-1 rounded-full bg-primary-fill" />{label}热度
         </h3>
-        {online && <span className="flex items-center gap-1.5" title={onlineText}>
-          <span aria-hidden="true" className="h-0.5 w-4 bg-chart-1" />在线人数
+        {online && <span className="flex items-center gap-1.5 text-label-tertiary" title={onlineText}>
+          <span aria-hidden="true" className="h-[1.5px] w-3.5 rounded-full bg-chart-1" />在线人数
         </span>}
-        {highEnergyLine && <span className="flex items-center gap-1.5">
-          <span aria-hidden="true" className="w-4 border-t-2 border-dashed border-chart-3" />高能用户
+        {highEnergyLine && <span className="flex items-center gap-1.5 text-label-tertiary">
+          <span aria-hidden="true" className="w-3.5 border-t-[1.5px] border-dashed border-chart-3" />高能用户
         </span>}
-        <span className="hidden lg:inline">每 {step / MINUTE} 分钟 · 点击定位 · 拖动筛选</span>
+        <span className="hidden text-label-tertiary lg:inline">每 {step / MINUTE} 分钟 · 点击定位 · 拖动筛选</span>
         <span className="w-full font-medium text-label sm:ml-auto sm:w-auto">
           {brush
             ? formatTime(brush.fromMs, false) + "–" + formatTime(brush.toMs, false) + " · " + formatCount(selectionCount) + " 条"
@@ -189,7 +189,7 @@ export function SessionHeat({ session, category, atMs, range, onSeek, onRange, i
         aria-valuemax={bars.length - 1}
         aria-valuenow={Math.max(0, selected)}
         aria-valuetext={!bars[selected] ? "从头查看" : describe(selected, atMs)}
-        className="relative grid h-14 sm:h-20 select-none cursor-crosshair touch-pan-y auto-cols-fr grid-flow-col items-end border-b border-separator focus-visible:outline-tint"
+        className="relative grid h-14 sm:h-[4.5rem] select-none cursor-crosshair touch-pan-y auto-cols-fr grid-flow-col items-end border-b border-separator/80 focus-visible:outline-tint"
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0) return
           event.currentTarget.setPointerCapture(event.pointerId)
@@ -224,12 +224,12 @@ export function SessionHeat({ session, category, atMs, range, onSeek, onRange, i
           <span
             key={index}
             aria-hidden="true"
-            className={`relative flex h-full min-w-0 items-end justify-center ${visibleRange ? inside(index) ? "bg-tint/15" : "opacity-30" : ""}`}
+            className={`relative flex h-full min-w-0 items-end justify-center ${visibleRange ? inside(index) ? "bg-tint/10" : "opacity-25" : ""}`}
           >
-            {hover === index && <span className="absolute inset-y-0 left-1/2 border-l border-dashed border-label-secondary" />}
+            {hover === index && <span className="absolute inset-y-0 left-1/2 border-l border-tint/45" />}
             <span
-              className={`w-4/5 rounded-t-sm ${index === selected ? "bg-chart-4" : index === hover ? "bg-label" : "bg-chart-2/75"}`}
-              style={{ height: bar.count ? `max(2px, ${bar.count / peak * 100}%)` : 0 }}
+              className={`w-[72%] rounded-t-[2px] transition-colors duration-100 ${index === selected ? "bg-tint" : index === hover ? "bg-tint/85" : "bg-tint/40"}`}
+              style={{ height: bar.count ? `max(3px, ${bar.count / peak * 100}%)` : 0 }}
             />
           </span>
         ))}
@@ -239,35 +239,35 @@ export function SessionHeat({ session, category, atMs, range, onSeek, onRange, i
             {highEnergyLine && <path d={highEnergyLine} className="stroke-chart-3" vectorEffect="non-scaling-stroke"
               strokeWidth="1.5" strokeDasharray="4 3" strokeLinecap="round" />}
             <path d={onlineLine} className="stroke-chart-1" vectorEffect="non-scaling-stroke"
-              strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+              strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" />
           </svg>
         )}
         {cursor !== undefined && <span aria-hidden="true"
           style={{ left: String(cursor) + "%" }}
-          className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-chart-4">
-          <span className="absolute top-0 left-1/2 size-2 -translate-x-1/2 rounded-full bg-chart-4 ring-1 ring-card" />
+          className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-primary-fill">
+          <span className="absolute -top-0.5 left-1/2 size-2 -translate-x-1/2 rounded-full bg-primary-fill ring-2 ring-background" />
         </span>}
       </div>
       {session.songs && session.songs.length > 0 && (
-        <div className="relative mt-1 h-3 rounded bg-fill" aria-label="演唱区间">
+        <div className="relative mt-1.5 h-2 rounded-full bg-fill" aria-label="演唱区间">
           {session.songs.map((song, i) => {
             const left = Math.max(0, (song.start_ms - start) / span)
             const width = Math.min(1 - left, (song.end_ms - song.start_ms) / span)
             const name = songTitle(song)
             return <button key={i} type="button" onClick={() => onSeek(song.start_ms)}
-              className="absolute inset-y-0 cursor-pointer rounded-sm bg-tint/60 hover:bg-tint focus-visible:outline-tint"
-              style={{ left: String(left * 100) + "%", width: String(width * 100) + "%", minWidth: 2 }}
+              className="absolute inset-y-0 cursor-pointer rounded-full bg-tint/70 transition-colors hover:bg-tint focus-visible:outline-tint"
+              style={{ left: String(left * 100) + "%", width: String(width * 100) + "%", minWidth: 3 }}
               title={[name, formatTime(song.start_ms, true), formatTime(song.end_ms, true)].join(" · ")}
               aria-label={name + " " + formatTime(song.start_ms, true)} />
           })}
         </div>
       )}
-      <div className="mt-1 flex justify-between" aria-hidden="true">
+      <div className="mt-1 flex justify-between text-label-tertiary" aria-hidden="true">
         {Array.from({ length: ticks }, (_, i) => <span key={i}>{format(Math.round(i * bars.length / (ticks - 1)))}</span>)}
       </div>
       {online && online.count > 1 && !query.error
         ? <p className="sr-only">{onlineText}</p>
-        : <div>{status}</div>}
+        : <div className="mt-0.5 text-label-tertiary">{status}</div>}
     </div>
   )
 }

@@ -28,17 +28,18 @@ export function SessionCover({ session }: { session: SessionDetail }) {
   const [failed, setFailed] = useState(false)
   if (!session.cover_url || failed) return null
   return <img src={session.cover_url} alt="" referrerPolicy="no-referrer" decoding="async"
-    className="aspect-video w-20 shrink-0 rounded-lg object-cover sm:w-32" onError={() => setFailed(true)} />
+    className="aspect-video w-20 shrink-0 rounded-xl object-cover ring-1 ring-separator shadow-card sm:w-36" onError={() => setFailed(true)} />
 }
 
 export function SessionHeader({ session }: { session: SessionDetail }): ReactElement {
   const times = describeSessionTimes(session)
 
   return (
-    <div className="flex items-center gap-4">
+    <div className="flex items-center gap-4 sm:gap-5">
       <SessionCover key={session.session_id + session.cover_url} session={session} />
       <div className="min-w-0 flex-1">
         <PageHeader
+          className="mb-0 sm:mb-0"
           eyebrow={session.streamer_name || undefined}
           title={session.title || "这场直播没有标题"}
           description={

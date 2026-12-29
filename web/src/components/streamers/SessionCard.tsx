@@ -34,7 +34,7 @@ export function SessionCard({ session, selected, onSelect }: SessionCardProps) {
         aria-pressed={selected}
         title={title}
         onClick={onSelect}
-        className="flex h-full w-full cursor-pointer items-center gap-3 rounded-xl border border-transparent p-2 text-left transition-colors hover:bg-fill aria-pressed:border-tint/40 aria-pressed:bg-tint/10 focus-visible:outline-tint"
+        className="flex h-full w-full cursor-pointer items-center gap-2.5 rounded-l-[2px] rounded-r-lg border-l-2 border-transparent px-2.5 py-2 text-left transition-colors hover:bg-row-hover aria-pressed:border-tint aria-pressed:bg-row-active focus-visible:outline-tint"
       >
         {session.cover_url && !coverFailed && (
           <img

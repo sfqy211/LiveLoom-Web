@@ -3,7 +3,6 @@ import { ChevronLeft, ChevronRight, RotateCcw } from "lucide-react"
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
 import {
   ChromeButton,
-  MaterialCard,
   PageContainer,
   StateView,
 } from "@/components/glass"
@@ -73,17 +72,35 @@ export function StreamerSchedulePage({ uid, month, day, onMonthChange, onDayChan
   const selected = calendar.data?.days.find((entry) => entry.date === effectiveDay)
   const isCurrentMonth = month === beijingMonth(loadedAtMs)
 
-  let content: ReactNode
   if (profile.isError && profile.error) {
-    content = <StreamerUnavailable uid={uid} error={profile.error} onRetry={() => void profile.refetch()} />
-  } else if (profile.isPending || !streamer) {
-    content = <StreamerLoading tab="schedule" />
-  } else {
-    content = (
-      <div className="flex flex-col gap-3">
-        <StreamerHeader streamer={streamer} tab="schedule" />
-        <div className="grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(18rem,28rem)_minmax(0,1fr)]">
-          <section aria-labelledby="schedule-month-heading" className="min-w-0">
+    return (
+      <>
+        <StreamerTopBar nav={nav} />
+        <PageContainer>
+          <StreamerUnavailable uid={uid} error={profile.error} onRetry={() => void profile.refetch()} />
+        </PageContainer>
+      </>
+    )
+  }
+
+  if (profile.isPending || !streamer) {
+    return (
+      <>
+        <StreamerTopBar nav={nav} />
+        <PageContainer>
+          <StreamerLoading tab="schedule" />
+        </PageContainer>
+      </>
+    )
+  }
+
+  return (
+    <>
+      <StreamerTopBar nav={nav} />
+      <StreamerHeader streamer={streamer} tab="schedule" />
+      <PageContainer className="pt-4 sm:pt-5">
+        <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(18rem,26rem)_minmax(0,1fr)]">
+          <section aria-labelledby="schedule-month-heading" className="min-w-0 lg:border-r lg:border-separator lg:pr-5">
             <div className="flex flex-wrap items-center gap-2">
               <ChromeButton size="sm" icon={<ChevronLeft />} aria-label="上个月" onClick={() => onMonthChange(shiftMonth(month, -1))} />
               <h2 id="schedule-month-heading" className="min-w-0 text-title-3 tabular-nums text-label">{monthLabel(month)}</h2>
@@ -98,7 +115,7 @@ export function StreamerSchedulePage({ uid, month, day, onMonthChange, onDayChan
                 </ChromeButton>
               )}
             </div>
-            <MaterialCard as="div" className="mt-3 p-2 sm:p-3">
+            <div className="mt-3 rounded-xl border border-border bg-card p-2 sm:p-3">
               {calendar.isPending ? (
                 <StateView state="loading" rows={5} className="p-0 shadow-none" />
               ) : calendar.isError && calendar.error ? (
@@ -119,7 +136,7 @@ export function StreamerSchedulePage({ uid, month, day, onMonthChange, onDayChan
                   )}
                 </>
               ) : null}
-            </MaterialCard>
+            </div>
             <p className="mt-2 text-footnote text-label-secondary">
               日期按北京时间。带场次数的日期可以点选，看那一天每场唱了什么。
             </p>
@@ -140,28 +157,23 @@ export function StreamerSchedulePage({ uid, month, day, onMonthChange, onDayChan
                 action={day ? <ChromeButton onClick={() => onDayChange(undefined)}>看最近有直播的一天</ChromeButton> : undefined}
               />
             ) : (
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <div className="flex flex-col gap-5">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-separator pb-2.5">
                   <h2 id="schedule-day-heading" className="text-title-3 text-label">{formatDayLabel(selected.date)}</h2>
                   <p className="text-footnote tabular-nums text-label-secondary">
                     {selected.date} · 共 {formatCount(selected.sessions.length)} 场
                   </p>
                 </div>
-                {selected.sessions.map((session) => (
-                  <ScheduleSession key={session.session_id} session={session} />
-                ))}
+                <div className="flex flex-col divide-y divide-separator">
+                  {selected.sessions.map((session) => (
+                    <ScheduleSession key={session.session_id} session={session} />
+                  ))}
+                </div>
               </div>
             )}
           </section>
         </div>
-      </div>
-    )
-  }
-
-  return (
-    <>
-      <StreamerTopBar nav={nav} />
-      <PageContainer>{content}</PageContainer>
+      </PageContainer>
     </>
   )
 }
@@ -192,7 +204,7 @@ function ScheduleSession({ session }: { session: SongbookCalendarSession }) {
   const end = session.live_end_ms === null ? "进行中" : formatTime(session.live_end_ms, false)
 
   return (
-    <MaterialCard as="article" aria-labelledby={headingId} className="min-w-0">
+    <article aria-labelledby={headingId} className="min-w-0 py-5 first:pt-0 last:pb-0">
       <div className="flex items-start gap-3">
         <Cover key={session.session_id + session.cover_url} session={session} />
         <div className="min-w-0 flex-1">
@@ -217,11 +229,11 @@ function ScheduleSession({ session }: { session: SongbookCalendarSession }) {
         )}
       </div>
       {open && session.song_count > 0 && (
-        <div id={panelId} className="mt-3 border-t border-separator pt-3">
+        <div id={panelId} className="mt-3 border-t border-separator pt-2.5">
           <ScheduleSongList sessionId={session.session_id} liveStartMs={session.live_start_ms} />
         </div>
       )}
-    </MaterialCard>
+    </article>
   )
 }
 

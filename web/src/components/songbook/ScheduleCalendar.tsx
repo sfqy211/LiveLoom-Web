@@ -102,7 +102,7 @@ export function ScheduleCalendar({ month, byDay, selectedDay, onSelectDay }: Sch
             onClick={() => onSelectDay(selected ? undefined : day)}
             className={cn(
               "flex min-h-14 cursor-pointer flex-col items-start rounded-lg border px-1.5 py-1 text-left transition-colors focus-visible:outline-tint sm:min-h-16",
-              selected ? "border-tint/60 bg-tint/10" : "border-transparent hover:bg-row-hover",
+              selected ? "border-tint/70 bg-row-active" : "border-transparent hover:bg-row-hover",
               day === TODAY && !selected && "border-separator",
             )}
           >

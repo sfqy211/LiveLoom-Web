@@ -19,7 +19,7 @@ const icpNumber = import.meta.env.VITE_ICP_NUMBER?.trim()
 
 function SiteFooter() {
   return (
-    <footer className="mx-auto grid w-full max-w-[1600px] grid-cols-[1fr_auto] items-center gap-x-3 px-3 pb-6 pt-4 text-footnote text-label-secondary sm:px-5 md:grid-cols-[1fr_auto_1fr]">
+    <footer className="mx-auto grid w-full max-w-[1440px] grid-cols-[1fr_auto] items-center gap-x-3 px-4 pb-6 pt-6 text-footnote text-label-secondary sm:px-6 md:grid-cols-[1fr_auto_1fr]">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <BrandMark className="size-4" />
         <span>万象台</span>

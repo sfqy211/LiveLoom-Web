@@ -225,14 +225,14 @@ export function EventTimeline({
         aria-posinset={ordinals[item.index]}
         // 还有下一页没加载时总数未知，按 ARIA 的约定写 -1。
         aria-setsize={hasNextPage ? -1 : eventTotal}
-        className={target === item.index ? "flow-root rounded-lg bg-tint/15" : "flow-root"}
+        className={target === item.index ? "flow-root rounded-md bg-tint/[0.08] ring-1 ring-inset ring-tint/25" : marker ? "flow-root" : "flow-root border-b border-separator/45"}
       >
         {marker ? (
           <SystemMarker event={row.event} label={marker} detail={systemMarkerDetail(row.event)} />
         ) : (
-          <div className={showTimestamp ? "group/message flex items-start gap-2" : undefined}>
+          <div className={showTimestamp ? "group/message flex items-start gap-2 rounded-md px-1 transition-colors hover:bg-row-hover" : "rounded-md transition-colors hover:bg-row-hover"}>
             {showTimestamp && (
-              <time className="shrink-0 pt-1.5 text-caption tabular-nums text-label-secondary">
+              <time className="shrink-0 pt-1.5 text-caption tabular-nums text-label-tertiary">
                 {formatTime(row.event.timestamp * 1000, true)}
               </time>
             )}

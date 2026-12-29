@@ -6,10 +6,10 @@ import { buildHeatmap, describeActivity, describeDay } from "./heatmap"
 
 const LEVELS = [
   { label: "0", color: "bg-fill" },
-  { label: "1", color: "bg-chart-1/25" },
-  { label: "2", color: "bg-chart-1/45" },
-  { label: "3", color: "bg-chart-1/70" },
-  { label: "4+", color: "bg-chart-1" },
+  { label: "1", color: "bg-tint/20" },
+  { label: "2", color: "bg-tint/40" },
+  { label: "3", color: "bg-tint/70" },
+  { label: "4+", color: "bg-tint" },
 ]
 
 const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
@@ -152,7 +152,12 @@ const ActivityGrid = memo(function ActivityGrid({
                         LEVELS[cell.level].color,
                       )}
                     >
-                      {selected && <Check className="size-4/5 text-label" strokeWidth={3} />}
+                      {selected && (
+                        <Check
+                          className={cn("size-4/5", cell.level >= 3 ? "text-background" : "text-label")}
+                          strokeWidth={3}
+                        />
+                      )}
                     </span>
                   </button>
                 )

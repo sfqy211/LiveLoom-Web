@@ -1,25 +1,13 @@
-import { LiquidGlass, useBrowserDetection } from "@creativoma/liquid-glass"
+import { cn } from "@/lib/utils"
 
 /**
- * 只折射控件背后的像素。交互、焦点、Radix 锚点和 Motion 布局都留给宿主。
- * 仅用于尺寸有限的控件；长列表和图表使用静态 material。
+ * 控制层轻量磨砂背板。去掉厚重折射与畸变滤镜，只保留克制的半透明模糊层次。
  */
 export function GlassLayer({ frosted = false }: { frosted?: boolean }) {
-  const { supportsRefraction, prefersReducedTransparency } = useBrowserDetection()
-  if (!supportsRefraction || prefersReducedTransparency || typeof ResizeObserver === "undefined") {
-    return <span className="glass-layer glass-fallback" aria-hidden="true" />
-  }
-
   return (
-    <LiquidGlass
-      as="span"
+    <span
+      className={cn("glass-layer glass-fallback", frosted && "glass-fallback--frosted")}
       aria-hidden="true"
-      className="glass-layer"
-      style={{ position: "absolute", boxShadow: "none" }}
-      refraction={0.8}
-      backdropBlur={frosted ? 10 : 1}
-      displacementScale={0}
-      tintColor="var(--glass-tint)"
     />
   )
 }

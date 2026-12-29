@@ -20,8 +20,8 @@ export interface StreamerAvatarProps {
 export function StreamerAvatar({ src, size = "sm", className }: StreamerAvatarProps) {
   const [failed, setFailed] = useState(false)
   const box =
-    size === "lg" ? "size-16 rounded-md" : size === "md" ? "size-14 rounded-lg" : "size-9 rounded-xl"
-  const icon = size === "lg" ? "size-8" : size === "md" ? "size-7" : "size-4"
+    size === "lg" ? "size-14 rounded-xl" : size === "md" ? "size-14 rounded-full sm:size-16" : "size-9 rounded-full"
+  const icon = size === "lg" ? "size-7" : size === "md" ? "size-7" : "size-4"
 
   if (!src || failed) {
     return (
