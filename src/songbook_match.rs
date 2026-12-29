@@ -143,10 +143,40 @@ pub(crate) struct Outcome {
 
 // ---- 文本归一化 ----
 
-/// 歌词与字幕共用的归一化：NFKC → 小写 → 只保留字母数字（去空白与标点）。
+/// 剥离成对的语音识别控制标签（如 `<|nospeech|>`、`<|zh|>`、`<|BGM|>`）。
+/// 标签内部不得包含 `<|` 或空白；不成对的 `<|` 或 `<| a b |>` 原样保留。
+fn strip_control_tags(raw: &str) -> String {
+    let mut stripped = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while !rest.is_empty() {
+        if let Some(after_open) = rest.strip_prefix("<|") {
+            if let Some(close_idx) = after_open.find("|>") {
+                let inner = &after_open[..close_idx];
+                if !inner.contains("<|") && !inner.chars().any(char::is_whitespace) {
+                    rest = &after_open[close_idx + 2..];
+                    continue;
+                }
+            }
+            stripped.push('<');
+            rest = &rest[1..];
+        } else {
+            let mut chars = rest.chars();
+            if let Some(ch) = chars.next() {
+                stripped.push(ch);
+                rest = chars.as_str();
+            } else {
+                break;
+            }
+        }
+    }
+    stripped
+}
+
+/// 歌词与字幕共用的归一化：先剥离控制标签，再 NFKC → 小写 → 只保留字母数字（去空白与标点）。
 /// 也是曲库唯一键 `(normalized_title, normalized_artist)` 的归一化。
 pub(crate) fn normalize(text: &str) -> String {
-    text.nfkc()
+    strip_control_tags(text)
+        .nfkc()
         .flat_map(char::to_lowercase)
         .filter(|c| c.is_alphanumeric())
         .collect()
@@ -1192,6 +1222,23 @@ mod tests {
             .all(|w| w[0].score >= w[1].score));
         assert_eq!(outcome.candidates[0].title, "星河信使");
         assert_eq!(outcome.candidates[0].artist, "测试歌手");
+        assert_eq!(outcome.status, Status::Auto);
+    }
+
+    #[test]
+    fn normalize_and_match_ignore_control_tags_and_music_notes() {
+        assert_eq!(normalize("<|nospeech|>"), "");
+        assert_eq!(normalize("<|zh|><|NEUTRAL|>♪ 你好 <|BGM|> 世界 ♪"), "你好世界");
+        assert_eq!(normalize("<| a b |>你好"), "ab你好");
+        assert_eq!(normalize("<|outer <|inner|>你好"), "outer你好");
+
+        let index = library(vec![song("星河信使", "测试歌手", STARSHIP)]);
+        let wrapped: Vec<String> = lines(STARSHIP)
+            .into_iter()
+            .map(|line| format!("<|zh|>♪ {line} ♪<|BGM|>"))
+            .collect();
+        let outcome = identify(&index, &query(&subtitles(&wrapped), None, 240_000));
+        assert_eq!(outcome.candidates[0].title, "星河信使");
         assert_eq!(outcome.status, Status::Auto);
     }
 }
