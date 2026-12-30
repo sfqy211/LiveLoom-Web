@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef } from "react"
-import { createRootRoute, HeadContent, Outlet, useMatches } from "@tanstack/react-router"
+import { useCallback, useLayoutEffect, useRef } from "react"
+import { createRootRoute, HeadContent, Outlet, useMatches, useNavigate } from "@tanstack/react-router"
 import type { ErrorComponentProps } from "@tanstack/react-router"
 import {
   BrandMark,
@@ -10,6 +10,7 @@ import {
   StateView,
   TopBar,
 } from "@/components/glass"
+import { StreamerSearch } from "@/components/overview/StreamerSearch"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Toaster } from "@/components/ui/sonner"
 import { Wallpaper } from "@/components/wallpaper"
@@ -74,11 +75,27 @@ function SiteOutlet() {
     }
   }, [page])
 
+  const navigate = useNavigate()
+  const onOpenStreamer = useCallback(
+    (uid: string) => {
+      void navigate({
+        to: "/streamers/$uid",
+        params: { uid },
+        search: { range: "30" },
+      })
+    },
+    [navigate],
+  )
+
   if (!page) return <Outlet />
 
   return (
     <>
-      <TopBar nav={<SiteNav items={SITE_NAV} />} status />
+      <TopBar
+        nav={<SiteNav items={SITE_NAV} />}
+        controls={<StreamerSearch size="sm" onOpenStreamer={onOpenStreamer} />}
+        status
+      />
       <div key={page} ref={content} className="site-page">
         <Outlet />
       </div>

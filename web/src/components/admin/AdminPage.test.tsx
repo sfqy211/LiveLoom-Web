@@ -288,8 +288,7 @@ describe("AdminDashboard · 已登录", () => {
   it("用首页搜索框选择主播，可以恢复已撤回的场次并返回名录", async () => {
     const user = userEvent.setup()
     await renderAdmin("/admin?scope=all", { authenticated: true })
-    await user.click(await screen.findByRole("button", { name: "搜索主播" }))
-    await user.type(screen.getByRole("combobox", { name: "搜索主播" }), "小梦")
+    await user.type(await screen.findByRole("combobox", { name: "搜索主播" }), "小梦")
     await screen.findByRole("option", { name: /小梦不睡觉/ })
     await user.keyboard("{Enter}")
     expect(await screen.findByText("1 场，其中 1 场已撤回")).toBeInTheDocument()

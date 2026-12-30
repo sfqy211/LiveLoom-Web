@@ -487,7 +487,7 @@
   background-color: var(--row-active);
 }
 
-/* 搜索面与触发按钮同尺寸，保证共享布局动画稳定。 */
+/* 搜索输入框。 */
 .chrome-input {
   display: flex;
   align-items: center;
@@ -498,13 +498,30 @@
   border-radius: 999px;
   transition: background-color var(--duration-state), box-shadow var(--duration-state);
 }
-.search-overlay .chrome-input {
-  --glass-tint: var(--glass-overlay);
-}
 .chrome-input:focus-within {
-  box-shadow: var(--glass-shadow), 0 0 0 2px var(--ring);
+  box-shadow: var(--glass-shadow), 0 0 0 1px color-mix(in oklch, var(--label) 20%, transparent);
 }
-/* 大号搜索框用于首页和管理面板。
+/* 紧凑搜索框用于顶栏常驻。 */
+.chrome-input[data-size="sm"] {
+  height: 36px;
+  gap: 6px;
+  padding: 0 8px 0 12px;
+}
+.chrome-input[data-size="sm"] .chrome-input__icon {
+  width: 15px;
+  height: 15px;
+}
+.chrome-input[data-size="sm"] .chrome-input__clear {
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+}
+@media (min-width: 40rem) {
+  .chrome-input[data-size="sm"] input {
+    font-size: var(--text-footnote);
+  }
+}
+/* 大号搜索框。
    窄屏退回正文尺寸，否则提示语会被挤出两行。 */
 .chrome-input[data-size="lg"] {
   height: 54px;
@@ -575,79 +592,6 @@
 .chrome-input__clear > svg {
   width: 100%;
   height: 100%;
-}
-/* 首页搜索栏的静态形态：一个长得像输入框的按钮，点开后在浮层里编辑。
-   视觉与 .chrome-input[data-size="lg"] 同源，点开时搜索框像是被「唤起」到屏幕中央。 */
-.chrome-search-trigger {
-  width: 100%;
-  border: 0;
-  font: inherit;
-  text-align: left;
-  cursor: text;
-}
-.chrome-search-trigger:hover {
-  background-color: var(--row-hover);
-}
-.chrome-search-trigger__placeholder {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--label-secondary);
-  /* 与 .chrome-input[data-size="lg"] input 的字号保持一致 */
-  font-size: var(--text-body);
-}
-@media (min-width: 40rem) {
-  .chrome-search-trigger__placeholder {
-    font-size: var(--text-title-3);
-  }
-}
-
-/* 唤起的搜索浮层：背景模糊压暗，搜索框本体从页面上的原位滑到中间偏上。
-   层级在顶栏（z-40）之上、弹窗（z-50）之下。
-   常驻 DOM、只切换 opacity：淡出比卸载好控制；关闭时 pointer-events 关掉不挡点击。 */
-.search-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 45;
-  background-color: oklch(0% 0 0 / 0.18);
-  -webkit-backdrop-filter: blur(8px) saturate(0.92);
-  backdrop-filter: blur(8px) saturate(0.92);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-enter) var(--ease-out-quart);
-}
-.search-overlay[data-open="true"] {
-  opacity: 1;
-  pointer-events: auto;
-}
-.dark .search-overlay {
-  background-color: oklch(0% 0 0 / 0.5);
-}
-/* 舞台只负责把面板摆到「中间偏上」；位移由共享 layoutId 的动画完成，
-   所以面板本身用普通流式定位，不写 fixed / translate。 */
-.search-overlay__stage {
-  position: fixed;
-  inset: 0;
-  z-index: 46;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  padding: clamp(1rem, 24dvh, 14rem) 0.75rem 0;
-  pointer-events: none;
-}
-.search-overlay__panel {
-  position: relative;
-  width: min(42rem, 100%);
-  pointer-events: auto;
-}
-@media (prefers-reduced-transparency: reduce) {
-  .search-overlay {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    background-color: oklch(0% 0 0 / 0.35);
-  }
 }
 
 /* 分段控件：一条药丸轨道，选中的那格浮起一块实心滑块。
@@ -1137,8 +1081,7 @@
   .chrome-nav__thumb,
   .chrome-segmented__thumb,
   .chrome-button,
-  .chrome-input,
-  .search-overlay {
+  .chrome-input {
     transition: none;
   }
   .chrome-button:not(:disabled):active {

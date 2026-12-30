@@ -18,10 +18,10 @@ export interface SearchFieldProps {
   /** 输入框失去焦点。候选列表要据此收起。 */
   onBlur?: () => void
   /**
-   * `md` 是顶栏里的常规尺寸；`lg` 用在首页这种整页只有一个搜索框的地方。
+   * `sm` 用于顶栏常驻紧凑搜索；`md` 是常规尺寸；`lg` 是大号尺寸。
    * 高度与字号由 CSS 的 `data-size` 决定，和按钮保持同一套刻度。
    */
-  size?: "md" | "lg"
+  size?: "sm" | "md" | "lg"
   /** 是否显示「回车搜索」的键帽提示。只在搜索是一次明确动作时给。 */
   submitHint?: boolean
   /**

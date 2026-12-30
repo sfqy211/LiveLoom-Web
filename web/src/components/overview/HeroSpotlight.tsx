@@ -6,14 +6,12 @@ import { Link } from "@tanstack/react-router"
 import { Radio } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { MiniSparkline } from "./MiniSparkline"
-import { StreamerSearch } from "./StreamerSearch"
 import type { HeroItem } from "./presenters"
 
 export interface HeroSpotlightProps {
   items: readonly HeroItem[]
   overview: Overview | undefined
   isPending: boolean
-  onOpenStreamer: (uid: string) => void
 }
 
 function HeroDestination({
@@ -56,7 +54,6 @@ export function HeroSpotlight({
   items,
   overview,
   isPending,
-  onOpenStreamer,
 }: HeroSpotlightProps) {
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [failedUrls, setFailedUrls] = useState<Readonly<Record<string, boolean>>>({})
@@ -94,7 +91,7 @@ export function HeroSpotlight({
 
       <div className="mx-auto w-full max-w-[1440px] px-4 pb-8 pt-6 sm:px-6 sm:pb-10 sm:pt-10">
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(20rem,0.9fr)] lg:items-center lg:gap-10">
-          {/* 左栏：语义 h1 + 焦点标题 + 主播搜索 + 单行轻遥测 */}
+          {/* 左栏：语义 h1 + 焦点标题 + 主播归属与操作 + 单行轻遥测 */}
           <div className="flex min-w-0 flex-col gap-4 sm:gap-5">
             <h1 className="sr-only">按主播找回每一场直播</h1>
 
@@ -140,10 +137,28 @@ export function HeroSpotlight({
               </div>
             )}
 
-            {/* 主播搜索框：左对齐，保留原触发按钮 / combobox / 键盘导航 */}
-            <div className="w-full max-w-xl">
-              <StreamerSearch onOpenStreamer={onOpenStreamer} />
-            </div>
+            {/* 主播归属与直达操作 */}
+            {active ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <Link
+                  to="/streamers/$uid"
+                  params={{ uid: active.streamerUid }}
+                  search={{ range: "30" }}
+                  className="inline-flex min-w-0 items-center gap-2 rounded-full pr-1 text-subhead font-medium text-label transition-colors hover:text-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  <StreamerAvatar src={active.avatarUrl} className="size-6 rounded-full" />
+                  <span className="truncate">{active.streamerName}</span>
+                </Link>
+                <HeroDestination
+                  item={active}
+                  className="inline-flex items-center rounded-full border border-separator bg-card/70 px-3.5 py-1 text-footnote font-medium text-label transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  {active.sessionId ? "查看场次" : "进入主页"}
+                </HeroDestination>
+              </div>
+            ) : isPending ? (
+              <div className="h-8 w-44 animate-pulse rounded-full bg-label/10" aria-hidden="true" />
+            ) : null}
 
             {/* 单行静默遥测条 */}
             {totals ? (

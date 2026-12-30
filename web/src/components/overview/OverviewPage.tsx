@@ -5,12 +5,9 @@ import { ActiveStreamersList } from "./ActiveStreamersList"
 import { HeroSpotlight } from "./HeroSpotlight"
 import { LiveNowGrid } from "./LiveNowGrid"
 import { RecentSessionsList } from "./RecentSessionsList"
-import { StreamerSearch } from "./StreamerSearch"
 import { buildHeroItems, describeOverviewError } from "./presenters"
 
 export interface OverviewPageProps {
-  /** 选中搜索候选里的某位主播：跳去他的详情页。 */
-  onOpenStreamer: (uid: string) => void
   /** 曲线跨度，从 URL 来。 */
   range: OverviewRange
   onRangeChange: (range: OverviewRange) => void
@@ -18,11 +15,11 @@ export interface OverviewPageProps {
 
 /**
  * 方案 B · 通栏柔焦沉浸式首页：
- * 1. Full-bleed blurred hero spotlight + 主播搜索 + 单行轻遥测；
+ * 1. Full-bleed blurred hero spotlight + 主播归属与直达 + 单行轻遥测；
  * 2. 「此刻正在直播」（无人开播时降级为「近期精选场次」）4 列 16:9 封面卡；
  * 3. 高密度非对称双栏内容流：「最新收录场次」 + 「今日活跃主播」。
  */
-export function OverviewPage({ onOpenStreamer, range }: OverviewPageProps) {
+export function OverviewPage({ range }: OverviewPageProps) {
   const overview = useOverview(range)
   const streamerList = useStreamerList({})
   const sessionPage = useSessionPage({ limit: 12 })
@@ -44,9 +41,6 @@ export function OverviewPage({ onOpenStreamer, range }: OverviewPageProps) {
     return (
       <PageContainer className="pb-12 pt-6 sm:pt-8 lg:px-8">
         <h1 className="sr-only">按主播找回每一场直播</h1>
-        <div className="mb-8 w-full max-w-xl">
-          <StreamerSearch onOpenStreamer={onOpenStreamer} />
-        </div>
         <StateView
           state="error"
           title={errorCopy.title}
@@ -78,7 +72,6 @@ export function OverviewPage({ onOpenStreamer, range }: OverviewPageProps) {
         items={heroItems}
         overview={overview.data}
         isPending={heroPending}
-        onOpenStreamer={onOpenStreamer}
       />
 
       <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-10 px-4 pb-16 pt-4 sm:px-6 sm:pt-6">

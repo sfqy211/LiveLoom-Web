@@ -23,12 +23,18 @@ export interface TopBarProps {
 
 /** 通栏以轻磨砂遮住滚过的正文，窄屏下将场次分类移到第二行。 */
 export function TopBar({ leading, nav, controls, status = false, className }: TopBarProps) {
+  const hasNavAndControls = Boolean(nav && controls)
+
   return (
     <header className={cn("site-bar sticky top-0 z-40", className)}>
       <div
         className={cn(
           "site-bar__inner mx-auto grid min-h-14 w-full max-w-[1440px] items-center gap-2 px-4 py-2 sm:px-6",
-          nav ? "grid-cols-[1fr_auto_1fr]" : "grid-cols-[1fr_auto]",
+          hasNavAndControls
+            ? "grid-cols-[auto_1fr_auto] md:grid-cols-[auto_auto_minmax(0,1fr)_auto]"
+            : nav
+              ? "grid-cols-[1fr_auto_1fr]"
+              : "grid-cols-[1fr_auto]",
         )}
       >
         {/* 左：站名 */}
@@ -39,10 +45,26 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
             </ChromeLink>
           )}
         </div>
-        {nav && <div className="flex min-w-0 justify-center">{nav}</div>}
-        <div className={cn("flex min-w-0 items-center justify-end gap-1.5 sm:gap-3", status && "sm:min-w-max")}>
-          {nav && controls}
-          {status && <NodeStatus className="hidden shrink-0 sm:flex" />}
+        {nav && (
+          <div className={cn("flex min-w-0 justify-center", hasNavAndControls && "md:ml-1 md:justify-start")}>
+            {nav}
+          </div>
+        )}
+        {hasNavAndControls && (
+          <div className="col-span-full row-start-2 flex min-w-0 items-center justify-center md:col-span-1 md:row-start-1 md:px-2 lg:px-6">
+            <div className="w-full md:max-w-md">{controls}</div>
+          </div>
+        )}
+        <div
+          className={cn(
+            "flex min-w-0 items-center justify-end gap-1.5 sm:gap-3",
+            hasNavAndControls && "col-start-3 row-start-1 md:col-start-4",
+            status && "sm:min-w-max",
+          )}
+        >
+          {status && (
+            <NodeStatus className={cn("hidden shrink-0", hasNavAndControls ? "lg:flex" : "sm:flex")} />
+          )}
           <div className="flex shrink-0 items-center gap-1.5">
             {status && <Announcements />}
             <ThemeToggle />

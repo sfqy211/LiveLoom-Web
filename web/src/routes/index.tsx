@@ -2,10 +2,9 @@ import { OverviewPage } from "@/components/overview"
 import { overviewRangeSchema, type OverviewRange } from "@/lib/api"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { z } from "zod"
-import { useCallback } from "react"
 
 /**
- * 首页：全站统计 + 边打边搜的主播搜索。
+ * 首页：全站统计 + 沉浸式焦点舞台（主播搜索位于共享顶栏）。
  *
  * 唯一的 URL 条件是曲线的跨度（`?range=24h|7d|30d`），
  * 这样刷新和分享都能停在同一个视角上。
@@ -14,20 +13,8 @@ function HomeRoute() {
   const { range } = Route.useSearch()
   const navigate = useNavigate()
 
-  const onOpenStreamer = useCallback(
-    (uid: string) => {
-      void navigate({
-        to: "/streamers/$uid",
-        params: { uid },
-        search: { range: "30" },
-      })
-    },
-    [navigate],
-  )
-
   return (
     <OverviewPage
-      onOpenStreamer={onOpenStreamer}
       range={range ?? "24h"}
       onRangeChange={(next) => {
         void navigate({ to: "/", search: { range: next }, replace: true })
