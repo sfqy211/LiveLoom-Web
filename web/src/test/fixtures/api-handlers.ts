@@ -55,6 +55,7 @@ export interface ApiMock {
 
 export function createApiMock(...handlers: Array<AnyHandler>): ApiMock {
   const announcements = http.get("*/api/v1/announcements", () => HttpResponse.json([]))
+  const ping = http.get("*/api/v1/ping", () => new HttpResponse(null, { status: 204 }))
   const emptyRepertoire = http.get("*/api/v1/streamers/:uid/repertoire", ({ params }) =>
     HttpResponse.json({
       streamer_uid: String(params.uid),
@@ -65,7 +66,7 @@ export function createApiMock(...handlers: Array<AnyHandler>): ApiMock {
       items: [],
     }),
   )
-  const server = setupServer(...handlers, announcements, emptyRepertoire)
+  const server = setupServer(...handlers, announcements, emptyRepertoire, ping)
   const requests: URL[] = []
   server.events.on("request:start", ({ request }) => {
     requests.push(new URL(request.url))
@@ -79,7 +80,7 @@ export function createApiMock(...handlers: Array<AnyHandler>): ApiMock {
     },
     reset(...next) {
       requests.length = 0
-      if (next.length) server.resetHandlers(...next, announcements, emptyRepertoire)
+      if (next.length) server.resetHandlers(...next, announcements, emptyRepertoire, ping)
       else server.resetHandlers()
     },
     close() {

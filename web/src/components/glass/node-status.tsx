@@ -1,9 +1,36 @@
 import { useSiteStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
+export interface NodeStatusProps {
+  /** `full` 展示圆点 + 文案与延迟；`dot` 仅展示状态圆点（用于品牌图标右下角）。 */
+  variant?: "full" | "dot"
+  className?: string
+}
+
 /** 每 30 秒测一次浏览器到 API 的 HTTP 往返耗时。 */
-export function NodeStatus({ className }: { className?: string }) {
+export function NodeStatus({ variant = "full", className }: NodeStatusProps) {
   const status = useSiteStatus()
+
+  if (variant === "dot") {
+    const state = status.isPending ? "pending" : status.isSuccess ? "online" : "offline"
+    const title = status.isPending
+      ? "正在确认节点状态"
+      : status.isSuccess
+        ? `节点在线（${status.data}ms）`
+        : "节点离线"
+    return (
+      <span
+        data-node-status={state}
+        aria-hidden="true"
+        title={title}
+        className={cn(
+          "size-2 shrink-0 rounded-full ring-[1.5px] ring-background",
+          state === "online" ? "bg-success" : state === "offline" ? "bg-danger" : "bg-label-disabled",
+          className,
+        )}
+      />
+    )
+  }
 
   if (status.isPending) {
     return (

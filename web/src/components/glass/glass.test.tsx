@@ -296,7 +296,7 @@ describe("TopBar", () => {
     expect(screen.getByRole("tablist", { name: "事件分类" })).toBeInTheDocument()
   })
 
-  it("同时有导航与搜索栏时，搜索栏按网格定位在公告左侧", async () => {
+  it("同时有导航与搜索栏时，搜索栏按网格定位在公告左侧，节点状态挂在品牌图标右下角", async () => {
     await renderInRouter(
       <QueryClientProvider client={newQueryClient()}>
         <TopBar
@@ -308,7 +308,8 @@ describe("TopBar", () => {
       ["/"],
     )
 
-    const brand = screen.getByRole("link", { name: "万象台" }).parentElement
+    const brandLink = screen.getByRole("link", { name: "万象台" })
+    const brand = brandLink.parentElement
     const nav = screen.getByRole("navigation", { name: "主导航" }).parentElement
     const searchSlot = screen.getByRole("searchbox", { name: "搜索主播" }).closest(".row-start-2")
     const notice = screen.getByRole("button", { name: "公告" })
@@ -318,6 +319,8 @@ describe("TopBar", () => {
     expect(searchSlot).toHaveClass("md:col-start-3", "md:row-start-1", "md:justify-end")
     expect(searchSlot?.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(searchSlot).not.toContainElement(notice)
+    expect(brandLink.querySelector("[data-node-status]")).toBeInTheDocument()
+    expect(screen.queryByText(/节点在线|节点离线|确认中/)).not.toBeInTheDocument()
   })
 })
 

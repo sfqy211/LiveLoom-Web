@@ -297,7 +297,7 @@ describe("StreamerSongsPage · 极简合并歌单", () => {
   it("非法 UID 直接提示不发请求", async () => {
     await renderSongs("/streamers/not-a-uid/songs")
     expect(await screen.findByRole("heading", { level: 1, name: "找不到这位主播" })).toBeInTheDocument()
-    expect(mock.requests).toHaveLength(0)
+    expect(mock.requests.filter((url) => url.pathname !== "/api/v1/ping")).toHaveLength(0)
   })
 
   it("按后台配置的分页模式与每页数量分页展示，搜索后回到第 1 页", async () => {

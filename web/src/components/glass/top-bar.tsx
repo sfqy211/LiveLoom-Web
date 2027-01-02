@@ -14,8 +14,8 @@ export interface TopBarProps {
   /** 页面自己的控件：搜索、日期、分段控件。 */
   controls?: ReactNode
   /**
-   * 是否显示右侧的节点状态。默认关：它要读 TanStack Query 的上下文，
-   * 由外壳（`__root`）显式打开，组件单独使用时不必背这个依赖。
+   * 是否在默认品牌图标右下角显示节点状态圆点并显示公告入口。
+   * 默认关：它要读 TanStack Query 的上下文，由外壳（`__root`）显式打开。
    */
   status?: boolean
   className?: string
@@ -45,7 +45,20 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
           )}
         >
           {leading ?? (
-            <ChromeLink href="/" variant="bare" icon={<BrandMark className="size-6 text-tint" />}>
+            <ChromeLink
+              href="/"
+              variant="bare"
+              icon={
+                status ? (
+                  <span className="relative inline-flex size-full items-center justify-center">
+                    <BrandMark className="size-full text-tint" />
+                    <NodeStatus variant="dot" className="absolute -bottom-0.5 -right-0.5" />
+                  </span>
+                ) : (
+                  <BrandMark className="size-6 text-tint" />
+                )
+              }
+            >
               <span className="text-body font-semibold">万象台</span>
             </ChromeLink>
           )}
@@ -61,8 +74,7 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
           </div>
         )}
         {hasNavAndControls && (
-          <div className="col-span-full row-start-2 flex min-w-0 items-center justify-center gap-3 md:col-span-1 md:col-start-3 md:row-start-1 md:justify-end">
-            {status && <NodeStatus className="hidden shrink-0 lg:flex" />}
+          <div className="col-span-full row-start-2 flex min-w-0 items-center justify-center md:col-span-1 md:col-start-3 md:row-start-1 md:justify-end">
             <div className="w-full md:max-w-xs lg:max-w-sm">{controls}</div>
           </div>
         )}
@@ -70,12 +82,8 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
           className={cn(
             "flex min-w-0 items-center justify-end gap-1.5 sm:gap-3",
             hasNavAndControls && "col-start-3 row-start-1 md:col-start-4",
-            status && "sm:min-w-max",
           )}
         >
-          {!hasNavAndControls && status && (
-            <NodeStatus className="hidden shrink-0 sm:flex" />
-          )}
           <div className="flex shrink-0 items-center gap-1.5">
             {status && <Announcements />}
             <ThemeToggle />

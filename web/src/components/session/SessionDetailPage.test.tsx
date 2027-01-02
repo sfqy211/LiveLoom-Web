@@ -774,7 +774,7 @@ describe("场次详情页 · 找不到与错误", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "找不到这场直播" })).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "浏览归档目录" })).toBeInTheDocument()
-    expect(mock.requests).toHaveLength(0)
+    expect(mock.requests.filter((url) => url.pathname !== "/api/v1/ping")).toHaveLength(0)
   })
 
   it("服务端 404 时显示找不到，并且不再去请求事件、在线、分区", async () => {
