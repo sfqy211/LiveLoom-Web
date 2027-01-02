@@ -48,6 +48,7 @@ import {
   patchRepertoireSong,
   rescanSongbook,
   syncRepertoire,
+  updateRepertoireSettings,
   updateSongMatch,
   fetchAdminSession,
   fetchAdminSessionList,
@@ -69,6 +70,7 @@ import {
   type RepertoireAdminListParams,
   type RepertoireImportInput,
   type RepertoireListParams,
+  type RepertoireSettingsInput,
   type RepertoireSongInput,
   type RepertoireSongPatch,
   type ReviewListParams,
@@ -82,6 +84,7 @@ import type {
   RepertoireAdminSong,
   RepertoireImportResult,
   RepertoireListResponse,
+  RepertoireSettingsResponse,
   RepertoireSyncResult,
   RescanScope,
   SongSort,
@@ -801,6 +804,18 @@ export function useSyncRepertoire(uid: string): UseMutationResult<
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (options) => syncRepertoire(uid, options),
+    onSuccess: () => invalidateRepertoire(queryClient, uid),
+  })
+}
+
+export function useUpdateRepertoireSettings(uid: string): UseMutationResult<
+  RepertoireSettingsResponse,
+  ApiError,
+  RepertoireSettingsInput
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input) => updateRepertoireSettings(uid, input),
     onSuccess: () => invalidateRepertoire(queryClient, uid),
   })
 }

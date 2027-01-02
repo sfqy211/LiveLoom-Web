@@ -174,4 +174,32 @@ describe("管理面板 · 主播歌单", () => {
     const historyDialog = await screen.findByRole("dialog", { name: "《夜曲》的演唱记录" })
     expect(await within(historyDialog).findByText(OCCURRENCES[0].session_title)).toBeInTheDocument()
   })
+
+  it("支持按主播配置公开页展示方式（分页 / 全量）与每页数量", async () => {
+    const saved: unknown[] = []
+    await renderAdmin([
+      http.put(API_PATH.adminRepertoireSettings, async ({ request }) => {
+        const body = await request.json()
+        saved.push(body)
+        return responses.ok({ streamer_uid: UID, ...(body as object) })
+      }),
+    ])
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole("button", { name: /夜航星/ }))
+    const contentNav = await screen.findByRole("group", { name: "主播内容导航" })
+    await user.click(within(contentNav).getByRole("button", { name: "歌单" }))
+    await screen.findByText("夜曲")
+
+    const modeGroup = screen.getByRole("group", { name: "歌单展示方式" })
+    await user.click(within(modeGroup).getByRole("button", { name: "分页展示" }))
+    const sizeInput = screen.getByLabelText("每页数量")
+    await user.clear(sizeInput)
+    await user.type(sizeInput, "20")
+    await user.click(screen.getByRole("button", { name: "保存设置" }))
+
+    await waitFor(() =>
+      expect(saved).toEqual([{ display_mode: "paginated", page_size: 20 }]),
+    )
+  })
 })

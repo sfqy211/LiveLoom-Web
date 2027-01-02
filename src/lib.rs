@@ -390,6 +390,10 @@ pub fn router(state: Arc<Archive>) -> Router {
             post(repertoire::admin_sync),
         )
         .route(
+            "/api/v1/admin/streamers/{uid}/repertoire/settings",
+            put(repertoire::admin_update_settings),
+        )
+        .route(
             "/api/v1/admin/streamers/{uid}/repertoire/{id}",
             axum::routing::patch(repertoire::admin_edit).delete(repertoire::admin_delete),
         )

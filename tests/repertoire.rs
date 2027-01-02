@@ -172,6 +172,10 @@ async fn repertoire_crud_import_and_permissions() {
     let empty: Value = res.json().await.unwrap();
     assert_eq!(empty["total"], 0);
     assert_eq!(empty["items"], json!([]));
+    assert_eq!(
+        empty["settings"],
+        json!({ "display_mode": "all", "page_size": 30 })
+    );
 
     // 2. 贡献者账号无权管理歌单
     let (status, _) = admin_call(
@@ -197,6 +201,54 @@ async fn repertoire_crud_import_and_permissions() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = admin_call(
+        &client,
+        &contrib_cookie,
+        Method::PUT,
+        &format!("{base}/api/v1/admin/streamers/1001/repertoire/settings"),
+        Some(json!({ "display_mode": "paginated", "page_size": 25 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 管理员更新歌单展示设置并校验参数边界
+    let (status, _) = admin_call(
+        &client,
+        &cookie,
+        Method::PUT,
+        &format!("{base}/api/v1/admin/streamers/1001/repertoire/settings"),
+        Some(json!({ "display_mode": "invalid", "page_size": 25 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = admin_call(
+        &client,
+        &cookie,
+        Method::PUT,
+        &format!("{base}/api/v1/admin/streamers/1001/repertoire/settings"),
+        Some(json!({ "display_mode": "paginated", "page_size": 5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, saved_settings) = admin_call(
+        &client,
+        &cookie,
+        Method::PUT,
+        &format!("{base}/api/v1/admin/streamers/1001/repertoire/settings"),
+        Some(json!({ "display_mode": "paginated", "page_size": 25 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        saved_settings,
+        json!({ "streamer_uid": "1001", "display_mode": "paginated", "page_size": 25 })
+    );
+    let pub_after_settings =
+        get_json(&client, &format!("{base}/api/v1/streamers/1001/repertoire")).await;
+    assert_eq!(
+        pub_after_settings["settings"],
+        json!({ "display_mode": "paginated", "page_size": 25 })
+    );
 
     // 3. 手工新增 / 重复冲突 / 编辑 / 删除
     let (status, created) = admin_call(

@@ -8,9 +8,11 @@ import { createFileRoute } from "@tanstack/react-router"
 /**
  * 歌单页的接线：`/streamers/{uid}/songs`。
  *
- * - `q`：搜索词（输入停顿后写入 URL）；
- * - `sort`：count（默认，URL 上不写）/ recent / title；
- * - `song`：选中的曲库条目，展开「在哪些场唱过」。
+ * - `q`：搜索词；
+ * - `tag`：标签筛选；
+ * - `sort`：default（推荐，URL 上不写）/ count / recent / title；
+ * - `page`：分页展示模式下的页码（1 不写进 URL）；
+ * - `song`：点击歌曲后弹出的历史演唱记录弹窗。
  */
 function StreamerSongsRoute() {
   const { uid } = Route.useParams()
@@ -18,46 +20,34 @@ function StreamerSongsRoute() {
   const navigate = Route.useNavigate()
   const parsed = parseStreamerUid(uid)
 
-  // 路径里不是 UID：不用去问服务端，直接按找不到处理
   if (!parsed) return <InvalidStreamerUid nav={<SiteNav items={SITE_NAV} />} />
 
   return (
     <StreamerSongsPage
       key={parsed}
       uid={parsed}
-      view={search.view}
       query={search.q}
       tag={search.tag}
-      sort={search.sort ?? "count"}
-      selectedItem={search.item}
+      sort={search.sort ?? "default"}
+      page={search.page ?? 1}
       selectedSong={search.song}
-      onViewChange={(view) => {
-        void navigate({
-          search: (prev) => ({
-            ...prev,
-            view,
-            tag: view === "sung" ? undefined : prev.tag,
-            item: view === "sung" ? undefined : prev.item,
-            song: view === "repertoire" ? undefined : prev.song,
-          }),
-          resetScroll: false,
-        })
-      }}
       onQueryChange={(q) => {
-        void navigate({ search: (prev) => ({ ...prev, q }), replace: true, resetScroll: false })
+        void navigate({ search: (prev) => ({ ...prev, q, page: undefined }), replace: true, resetScroll: false })
       }}
       onTagChange={(tag) => {
-        void navigate({ search: (prev) => ({ ...prev, tag }), resetScroll: false })
+        void navigate({ search: (prev) => ({ ...prev, tag, page: undefined }), resetScroll: false })
       }}
       onSortChange={(sort) => {
-        // 「演唱最多」是默认值，不写进地址栏
         void navigate({
-          search: (prev) => ({ ...prev, sort: sort === "count" ? undefined : sort }),
+          search: (prev) => ({ ...prev, sort: sort === "default" ? undefined : sort, page: undefined }),
           resetScroll: false,
         })
       }}
-      onSelectItem={(item) => {
-        void navigate({ search: (prev) => ({ ...prev, item }), resetScroll: false })
+      onPageChange={(page) => {
+        void navigate({
+          search: (prev) => ({ ...prev, page: page > 1 ? page : undefined }),
+          resetScroll: true,
+        })
       }}
       onSelectSong={(song) => {
         void navigate({ search: (prev) => ({ ...prev, song }), resetScroll: false })
@@ -68,7 +58,6 @@ function StreamerSongsRoute() {
 }
 
 export const Route = createFileRoute("/streamers_/$uid_/songs")({
-  // 非法值由 schema 丢弃，不把访客挡在报错页外
   validateSearch: (search): SongbookSearch => songbookSearchSchema.parse(search),
   head: () => ({ meta: [{ title: "歌单 · 万象台" }] }),
   component: StreamerSongsRoute,

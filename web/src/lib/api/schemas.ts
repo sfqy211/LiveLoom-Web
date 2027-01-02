@@ -1032,6 +1032,25 @@ export const REPERTOIRE_SORTS = ["default", "count", "recent", "title"] as const
 export type RepertoireSort = (typeof REPERTOIRE_SORTS)[number]
 export const repertoireSortSchema = z.enum(REPERTOIRE_SORTS)
 
+export const REPERTOIRE_DISPLAY_MODES = ["all", "paginated"] as const
+export type RepertoireDisplayMode = (typeof REPERTOIRE_DISPLAY_MODES)[number]
+export const repertoireDisplayModeSchema = z.enum(REPERTOIRE_DISPLAY_MODES)
+
+export const repertoireSettingsSchema = z.object({
+  display_mode: repertoireDisplayModeSchema,
+  page_size: z.int(),
+})
+
+export type RepertoireSettings = z.output<typeof repertoireSettingsSchema>
+
+export const repertoireSettingsResponseSchema = repertoireSettingsSchema.extend({
+  streamer_uid: z.string(),
+})
+
+export type RepertoireSettingsResponse = z.output<typeof repertoireSettingsResponseSchema>
+
+const DEFAULT_REPERTOIRE_SETTINGS: RepertoireSettings = { display_mode: "all", page_size: 30 }
+
 export const repertoireSongSchema = z.object({
   id: uuidSchema,
   streamer_uid: z.string(),
@@ -1060,6 +1079,7 @@ export const repertoireListResponseSchema = z.object({
   tags: z.array(z.string()),
   languages: z.array(z.string()),
   updated_at_ms: z.nullable(z.int()),
+  settings: repertoireSettingsSchema.optional().default(DEFAULT_REPERTOIRE_SETTINGS),
   items: z.array(repertoireSongSchema),
 })
 
@@ -1080,6 +1100,7 @@ export const repertoireAdminListResponseSchema = z.object({
   manual_count: z.int(),
   import_count: z.int(),
   tags: z.array(z.string()),
+  settings: repertoireSettingsSchema.optional().default(DEFAULT_REPERTOIRE_SETTINGS),
   items: z.array(repertoireAdminSongSchema),
 })
 

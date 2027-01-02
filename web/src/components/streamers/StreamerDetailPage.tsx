@@ -2,7 +2,7 @@ import { ChromeButton, PageContainer, StateView } from "@/components/glass"
 import { useSessionPage, useStreamerProfile, SESSION_PAGE_SIZE } from "@/lib/api"
 import { formatCount, formatDayLabel } from "@/lib/format"
 import { ChevronLeft, ChevronRight } from "lucide-react"
-import { useRef, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { ActivityHeatmap } from "./ActivityHeatmap"
 import { describeStreamerError } from "./presenters"
 import { RangeFilter } from "./RangeFilter"
@@ -74,6 +74,7 @@ export function StreamerDetailPage({
   })
 
   const browser = useRef<HTMLDivElement>(null)
+  const [calendarOpen, setCalendarOpen] = useState(false)
   const list = sessions.data?.sessions ?? []
   const active = list.find((item) => item.session_id === sessionId) ?? list[0]
   const total = sessions.data?.total ?? 0
@@ -116,8 +117,10 @@ export function StreamerDetailPage({
               endDay={profile.data.end_day}
               days={profile.data.days}
               activity={profile.data.activity}
-              selectedDay={day}
-              onDayChange={value => onDatesChange(value ? { from: value, to: value } : undefined)}
+              dates={dates}
+              onDatesChange={onDatesChange}
+              expanded={calendarOpen}
+              onExpandedChange={setCalendarOpen}
             />
           </div>
 
@@ -136,6 +139,8 @@ export function StreamerDetailPage({
                 onRangeChange={onRangeChange}
                 dates={dates}
                 onDatesChange={onDatesChange}
+                calendarOpen={calendarOpen}
+                onToggleCalendar={() => setCalendarOpen((open) => !open)}
               />
             </div>
 

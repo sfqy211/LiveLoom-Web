@@ -22,13 +22,11 @@ import { STREAMER_TAB_TITLES, type StreamerTab } from "./streamer-tabs"
 const TAB_ROUTES = {
   sessions: "/streamers/$uid",
   songs: "/streamers/$uid/songs",
-  schedule: "/streamers/$uid/schedule",
 } as const
 
 const TABS: ReadonlyArray<{ value: StreamerTab; label: string }> = [
   { value: "sessions", label: "场次" },
   { value: "songs", label: "歌单" },
-  { value: "schedule", label: "日程" },
 ]
 
 /** 资料加载期间的骨架：保留这一页唯一的 h1，读屏软件在加载完成前就知道当前在哪一页。 */
@@ -161,7 +159,7 @@ function consumeTabFocusAfterNavigation(): boolean {
 }
 
 /**
- * 「场次 / 歌单 / 日程」页签。每一页都是独立的地址，可以深链；
+ * 「场次 / 歌单」页签。每一页都是独立的地址，可以深链；
  * 切换就是导航，浏览器的前进后退照常可用。
  */
 export function StreamerTabs({ uid, current }: { uid: string; current: StreamerTab }) {

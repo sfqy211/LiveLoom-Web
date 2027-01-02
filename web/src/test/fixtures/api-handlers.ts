@@ -34,6 +34,7 @@ export const API_PATH = {
   adminRepertoireItem: "*/api/v1/admin/streamers/:uid/repertoire/:id",
   adminRepertoireImport: "*/api/v1/admin/streamers/:uid/repertoire/import",
   adminRepertoireSync: "*/api/v1/admin/streamers/:uid/repertoire/sync",
+  adminRepertoireSettings: "*/api/v1/admin/streamers/:uid/repertoire/settings",
   adminSongbookStats: "*/api/v1/admin/songbook/stats",
   adminSongbookSongs: "*/api/v1/admin/songbook/songs",
   adminSongbookSong: "*/api/v1/admin/songbook/songs/:id",

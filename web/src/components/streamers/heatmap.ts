@@ -37,6 +37,129 @@ export interface HeatCell {
   level: 0 | 1 | 2 | 3 | 4
 }
 
+/** 月历里的一个格子。`inRange` 为 false 表示不在可筛选的活跃度时间段内。 */
+export interface MonthCell extends HeatCell {
+  dayNumber: number | null
+  inRange: boolean
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0")
+}
+
+/** `"YYYY-MM"` → `"YYYY年M月"`。 */
+export function formatMonthTitle(month: string): string {
+  const [year, monthNumber] = month.split("-").map(Number)
+  if (!Number.isFinite(year) || !Number.isFinite(monthNumber)) return month
+  return `${year}年${monthNumber}月`
+}
+
+/** `"YYYY-MM"` → 该月首尾闭区间。 */
+export function monthRange(month: string): { from: string; to: string } {
+  const [year, monthNumber] = month.split("-").map(Number)
+  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()
+  return {
+    from: `${year}-${pad2(monthNumber)}-01`,
+    to: `${year}-${pad2(monthNumber)}-${pad2(lastDay)}`,
+  }
+}
+
+/** 判断区间是否正好等于某个自然月的首尾；命中则返回 `"YYYY-MM"`。 */
+export function isFullMonthRange(dates?: { from: string; to: string }): string | undefined {
+  if (!dates) return undefined
+  const month = dates.from.slice(0, 7)
+  if (month.length !== 7 || dates.to.slice(0, 7) !== month) return undefined
+  const full = monthRange(month)
+  return dates.from === full.from && dates.to === full.to ? month : undefined
+}
+
+/** `"YYYY-MM"` 按月偏移，返回新的 `"YYYY-MM"`。 */
+export function shiftMonth(month: string, delta: number): string {
+  const [year, monthNumber] = month.split("-").map(Number)
+  const shifted = new Date(Date.UTC(year, monthNumber - 1 + delta, 1))
+  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}`
+}
+
+/** 把 `"YYYY-MM"` 限制在 `[minMonth, maxMonth]` 闭区间内。 */
+export function clampMonth(month: string, minMonth: string, maxMonth: string): string {
+  if (month < minMonth) return minMonth
+  if (month > maxMonth) return maxMonth
+  return month
+}
+
+/** 按周一…周日构建单月日历网格（补齐首尾空位至 7 的倍数）。 */
+export function buildMonthGrid(
+  month: string,
+  startDay: string,
+  endDay: string,
+  activity: readonly StreamerDay[],
+): MonthCell[] {
+  const [year, monthNumber] = month.split("-").map(Number)
+  if (!Number.isFinite(year) || !Number.isFinite(monthNumber) || monthNumber < 1 || monthNumber > 12) {
+    return []
+  }
+
+  const byDay = new Map(activity.map((entry) => [entry.day, entry]))
+  const { from, to } = monthRange(month)
+  const lastDay = Number(to.slice(8, 10))
+  const leadingEmpty = weekdayIndex(from)
+  const cells: MonthCell[] = []
+
+  for (let i = 0; i < leadingEmpty; i += 1) {
+    cells.push({
+      day: null,
+      dayNumber: null,
+      inRange: false,
+      sessions: 0,
+      events: 0,
+      watched: 0,
+      level: 0,
+    })
+  }
+
+  for (let dayNumber = 1; dayNumber <= lastDay; dayNumber += 1) {
+    const day = `${year}-${pad2(monthNumber)}-${pad2(dayNumber)}`
+    const inRange = day >= startDay && day <= endDay
+    const entry = inRange ? byDay.get(day) : undefined
+    const sessions = entry?.sessions ?? 0
+    cells.push({
+      day,
+      dayNumber,
+      inRange,
+      sessions,
+      events: entry?.events ?? 0,
+      watched: entry?.watched ?? 0,
+      level: inRange ? levels[sessions > 4 ? 4 : sessions] : 0,
+    })
+  }
+
+  const trailingEmpty = (7 - (cells.length % 7)) % 7
+  for (let i = 0; i < trailingEmpty; i += 1) {
+    cells.push({
+      day: null,
+      dayNumber: null,
+      inRange: false,
+      sessions: 0,
+      events: 0,
+      watched: 0,
+      level: 0,
+    })
+  }
+
+  return cells
+}
+
+/** 单月活跃度说明文字：有直播的天数与场次总数。 */
+export function describeMonthActivity(month: string, activity: readonly StreamerDay[]): string {
+  const prefix = `${month}-`
+  const entries = activity.filter((entry) => entry.day.startsWith(prefix))
+  const active = activeDayCount(entries)
+  const sessions = entries.reduce((sum, entry) => sum + entry.sessions, 0)
+  const title = formatMonthTitle(month)
+  if (active === 0) return `${title}没有直播记录。`
+  return `${title}有 ${active} 天在直播，共 ${sessions} 场。`
+}
+
 /**
  * 把活跃度按周排成列。
  *

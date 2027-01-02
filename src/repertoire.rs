@@ -38,6 +38,52 @@ const MAX_CLIP_URL_CHARS: usize = 500;
 const MAX_IMPORT_ITEMS: usize = 5000;
 const MAX_REPERTOIRE_PER_STREAMER: i64 = 5000;
 const MAX_IMPORT_ERRORS: usize = 20;
+const DEFAULT_PAGE_SIZE: i32 = 30;
+const MIN_PAGE_SIZE: i32 = 10;
+const MAX_PAGE_SIZE: i32 = 200;
+
+#[derive(Debug, Clone)]
+struct RepertoireSettings {
+    display_mode: String,
+    page_size: i32,
+}
+
+impl Default for RepertoireSettings {
+    fn default() -> Self {
+        Self {
+            display_mode: "all".to_string(),
+            page_size: DEFAULT_PAGE_SIZE,
+        }
+    }
+}
+
+impl RepertoireSettings {
+    fn json(&self) -> Value {
+        json!({
+            "display_mode": self.display_mode,
+            "page_size": self.page_size,
+        })
+    }
+}
+
+async fn load_settings(
+    db: &impl GenericClient,
+    uid: &str,
+) -> Result<RepertoireSettings, ApiError> {
+    let row = db
+        .query_opt(
+            "SELECT display_mode, page_size FROM ll_streamer_repertoire_settings WHERE streamer_uid=$1",
+            &[&uid],
+        )
+        .await?;
+    Ok(match row {
+        Some(r) => RepertoireSettings {
+            display_mode: r.get(0),
+            page_size: r.get(1),
+        },
+        None => RepertoireSettings::default(),
+    })
+}
 
 const PUBLIC_CACHE_CONTROL: &str = "public, max-age=60, stale-while-revalidate=300";
 
@@ -433,6 +479,7 @@ pub(crate) async fn public_list(
     let db = state.connect().await?;
     let all_rows = load_rows(&*db, &uid, false).await?;
     let stats = songbook::streamer_song_stats(&*db, &uid).await?;
+    let settings = load_settings(&*db, &uid).await?;
 
     let mut tags = BTreeSet::new();
     let mut languages = BTreeSet::new();
@@ -553,6 +600,7 @@ pub(crate) async fn public_list(
         "tags": tags.into_iter().collect::<Vec<_>>(),
         "languages": languages.into_iter().collect::<Vec<_>>(),
         "updated_at_ms": max_updated_at_ms,
+        "settings": settings.json(),
         "items": items,
     });
     let mut response = Json(body).into_response();
@@ -589,6 +637,7 @@ pub(crate) async fn admin_list(
     let db = state.connect().await?;
     let all_rows = load_rows(&*db, &uid, true).await?;
     let stats = songbook::streamer_song_stats(&*db, &uid).await?;
+    let settings = load_settings(&*db, &uid).await?;
 
     let mut active_count = 0i64;
     let mut hidden_count = 0i64;
@@ -657,6 +706,7 @@ pub(crate) async fn admin_list(
         "manual_count": manual_count,
         "import_count": import_count,
         "tags": tags.into_iter().collect::<Vec<_>>(),
+        "settings": settings.json(),
         "items": items,
     })))
 }
@@ -1284,5 +1334,64 @@ pub(crate) async fn admin_sync(
         "added": added,
         "linked": linked,
         "total": total,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsBody {
+    display_mode: String,
+    page_size: Option<i32>,
+}
+
+/// `PUT /api/v1/admin/streamers/{uid}/repertoire/settings`：配置公开页歌单的展示方式与每页数量。
+pub(crate) async fn admin_update_settings(
+    State(state): State<Arc<Archive>>,
+    Extension(actor): Extension<Account>,
+    Path(uid): Path<String>,
+    payload: Result<Json<Value>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let uid = valid_uid(&uid)?;
+    let body: SettingsBody = parse_body(payload)?;
+    let display_mode = body.display_mode.trim();
+    if !matches!(display_mode, "all" | "paginated") {
+        return Err(ApiError::invalid("invalid display_mode"));
+    }
+    if let Some(size) = body.page_size {
+        if !(MIN_PAGE_SIZE..=MAX_PAGE_SIZE).contains(&size) {
+            return Err(ApiError::invalid("invalid page_size"));
+        }
+    }
+
+    let mut db = state.connect().await?;
+    let tx = db.transaction().await?;
+    let existing = load_settings(&tx, &uid).await?;
+    let page_size = body.page_size.unwrap_or(existing.page_size);
+
+    tx.execute(
+        "INSERT INTO ll_streamer_repertoire_settings (streamer_uid, display_mode, page_size, updated_by, updated_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (streamer_uid) DO UPDATE
+            SET display_mode = EXCLUDED.display_mode,
+                page_size = EXCLUDED.page_size,
+                updated_by = EXCLUDED.updated_by,
+                updated_at = now()",
+        &[&uid, &display_mode, &page_size, &actor.id],
+    )
+    .await?;
+
+    audit(
+        &tx,
+        actor.id,
+        "update_repertoire_settings",
+        format!("{uid} {display_mode}:{page_size}"),
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(json!({
+        "streamer_uid": uid,
+        "display_mode": display_mode,
+        "page_size": page_size,
     })))
 }

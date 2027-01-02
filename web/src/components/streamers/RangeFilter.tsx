@@ -1,14 +1,24 @@
-import { DatePicker, SegmentedControl } from "@/components/glass"
-import { RANGE_OPTIONS, type RangeValue, type SessionDates } from "./range-values"
+import { ChromeButton, SegmentedControl } from "@/components/glass"
+import { CalendarDays, X } from "lucide-react"
+import { formatDateFilterLabel, RANGE_OPTIONS, type RangeValue, type SessionDates } from "./range-values"
 
 export interface RangeFilterProps {
   range: RangeValue
   onRangeChange: (range: RangeValue) => void
   dates?: SessionDates
   onDatesChange: (dates?: SessionDates) => void
+  calendarOpen: boolean
+  onToggleCalendar: () => void
 }
 
-export function RangeFilter({ range, onRangeChange, dates, onDatesChange }: RangeFilterProps) {
+export function RangeFilter({
+  range,
+  onRangeChange,
+  dates,
+  onDatesChange,
+  calendarOpen,
+  onToggleCalendar,
+}: RangeFilterProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <SegmentedControl
@@ -19,13 +29,36 @@ export function RangeFilter({ range, onRangeChange, dates, onDatesChange }: Rang
         value={dates ? undefined : range}
         onChange={onRangeChange}
       />
-      <DatePicker
-        range
-        value={dates?.from}
-        end={dates?.to}
-        onChange={(from, to) => onDatesChange(from && to ? { from, to } : undefined)}
-      />
-      {!dates && <span className="text-footnote text-label-tertiary">截至最后一场开播日</span>}
+      {dates ? (
+        <div className="flex items-center gap-1">
+          <ChromeButton
+            size="sm"
+            variant="filled"
+            icon={<CalendarDays />}
+            aria-expanded={calendarOpen}
+            onClick={onToggleCalendar}
+          >
+            {formatDateFilterLabel(dates)}
+          </ChromeButton>
+          <ChromeButton
+            size="sm"
+            variant="plain"
+            icon={<X />}
+            aria-label="清除日期筛选"
+            onClick={() => onDatesChange(undefined)}
+          />
+        </div>
+      ) : (
+        <ChromeButton
+          size="sm"
+          variant={calendarOpen ? "filled" : "plain"}
+          icon={<CalendarDays />}
+          aria-expanded={calendarOpen}
+          onClick={onToggleCalendar}
+        >
+          按日历筛选
+        </ChromeButton>
+      )}
     </div>
   )
 }

@@ -4,7 +4,7 @@
  */
 import { fromDateInput } from "@/lib/format"
 import { z } from "zod"
-import { categorySchema, songSortSchema, uuidSchema } from "./schemas"
+import { categorySchema, repertoireSortSchema, uuidSchema } from "./schemas"
 
 /**
  * 路由默认用 JSON.parse 读 search 值："433351" 会变成 number、"true" 变成 boolean。
@@ -85,21 +85,20 @@ export type SessionSearch = z.output<typeof sessionSearchSchema>
 const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/
 const monthSchema = searchScalar.refine((month) => MONTH_PATTERN.test(month))
 
-/** 歌单页的视图模式：会唱歌单 / 演唱记录。 */
-export const songbookViewSchema = z.enum(["repertoire", "sung"])
-export type SongbookView = z.output<typeof songbookViewSchema>
-
 /**
- * 歌单页的条件：`view` 视图、`q` 搜索词（最长 100 字符）、`tag` 标签筛选、
- * `sort` 排序、`item` 选中的会唱歌单项、`song` 选中的曲库条目。
+ * 歌单页的条件：`q` 搜索词（最长 100 字符）、`tag` 标签筛选、`sort` 排序、`page` 页码、`song` 选中的歌曲 ID。
  */
 export const songbookSearchSchema = z
   .object({
-    view: songbookViewSchema.optional().catch(undefined),
     q: searchScalar.refine((value) => value.length > 0 && value.length <= 100).optional().catch(undefined),
     tag: searchScalar.refine((value) => value.length > 0 && value.length <= 40).optional().catch(undefined),
-    sort: songSortSchema.optional().catch(undefined),
-    item: uuidSchema.optional().catch(undefined),
+    sort: repertoireSortSchema.optional().catch(undefined),
+    page: z
+      .union([z.string(), z.number()])
+      .transform((value) => Number(value))
+      .refine((value) => Number.isInteger(value) && value > 0)
+      .optional()
+      .catch(undefined),
     song: uuidSchema.optional().catch(undefined),
   })
   .catch({})

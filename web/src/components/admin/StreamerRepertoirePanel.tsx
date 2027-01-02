@@ -1,6 +1,6 @@
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { ChromeButton, MaterialCard, SearchField, StateView } from "@/components/glass"
+import { ChromeButton, MaterialCard, SearchField, SegmentedControl, StateView } from "@/components/glass"
 import {
   useAdminRepertoire,
   useCreateRepertoireSong,
@@ -10,7 +10,10 @@ import {
   useSongbookOccurrences,
   useStreamerList,
   useSyncRepertoire,
+  useUpdateRepertoireSettings,
   type RepertoireAdminSong,
+  type RepertoireDisplayMode,
+  type RepertoireSettings,
   type RepertoireSource,
 } from "@/lib/api"
 import { formatCount, formatDay, formatDayLabel, formatTime } from "@/lib/format"
@@ -72,6 +75,13 @@ const SOURCE_FILTERS: ReadonlyArray<{ value: "all" | RepertoireSource; label: st
   { value: "import", label: "批量导入" },
   { value: "recognized", label: "识别收录" },
 ]
+
+const DISPLAY_MODE_OPTIONS: ReadonlyArray<{ value: RepertoireDisplayMode; label: string }> = [
+  { value: "all", label: "全量展示" },
+  { value: "paginated", label: "分页展示" },
+]
+
+const DEFAULT_SETTINGS: RepertoireSettings = { display_mode: "all", page_size: 30 }
 
 /** 管理端「主播歌单」面板：按主播维护会唱歌单（手工增删改、文件导入、历史识别同步、查看演唱记录）。 */
 export function StreamerRepertoirePanel({
@@ -147,6 +157,7 @@ export function StreamerRepertoirePanel({
     ? undefined
     : streamers.data?.find((s) => s.streamer_uid === effectiveUid)
   const summary = repertoire.data
+  const currentSettings = summary?.settings ?? DEFAULT_SETTINGS
   const headingTitle = streamerTitle
     ? `${streamerTitle}的歌单`
     : currentStreamer
@@ -291,6 +302,12 @@ export function StreamerRepertoirePanel({
             </div>
           </div>
 
+          <RepertoireSettingsBar
+            key={`${effectiveUid}:${currentSettings.display_mode}:${currentSettings.page_size}`}
+            uid={effectiveUid}
+            settings={currentSettings}
+          />
+
           <div className="border-t border-separator">
             {repertoire.isPending ? (
               <StateView state="loading" rows={5} className="rounded-t-none border-0" />
@@ -371,6 +388,82 @@ export function StreamerRepertoirePanel({
         />
       )}
     </div>
+  )
+}
+
+function RepertoireSettingsBar({
+  uid,
+  settings,
+}: {
+  uid: string
+  settings: RepertoireSettings
+}) {
+  const [mode, setMode] = useState<RepertoireDisplayMode>(settings.display_mode)
+  const [pageSizeInput, setPageSizeInput] = useState(String(settings.page_size))
+  const updateSettings = useUpdateRepertoireSettings(uid)
+
+  const parsedSize = Number(pageSizeInput)
+  const validSize = Number.isInteger(parsedSize) && parsedSize >= 10 && parsedSize <= 200
+  const dirty = mode !== settings.display_mode || (mode === "paginated" && parsedSize !== settings.page_size)
+  const canSave = dirty && !updateSettings.isPending && (mode === "all" || validSize)
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canSave) return
+    updateSettings.mutate(
+      mode === "paginated"
+        ? { display_mode: "paginated", page_size: parsedSize }
+        : { display_mode: "all", page_size: settings.page_size },
+      {
+        onSuccess: () => toast.success("已保存歌单展示设置"),
+        onError: (error) => toast.error(describeRepertoireError(error)),
+      },
+    )
+  }
+
+  return (
+    <form
+      onSubmit={submit}
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-separator px-3 py-2.5 sm:px-4"
+    >
+      <span className="text-footnote text-label-secondary">公开页展示</span>
+      <SegmentedControl
+        aria-label="歌单展示方式"
+        mode="buttons"
+        size="sm"
+        options={DISPLAY_MODE_OPTIONS}
+        value={mode}
+        onChange={setMode}
+      />
+      {mode === "paginated" && (
+        <label className="flex items-center gap-1.5 text-footnote text-label-secondary">
+          <Input
+            type="number"
+            min={10}
+            max={200}
+            aria-label="每页数量"
+            value={pageSizeInput}
+            disabled={updateSettings.isPending}
+            onChange={(event) => setPageSizeInput(event.currentTarget.value)}
+            className="h-9 w-20 tabular-nums"
+          />
+          <span>首 / 页（10–200）</span>
+        </label>
+      )}
+      <ChromeButton type="submit" size="sm" variant="filled" disabled={!canSave}>
+        {updateSettings.isPending ? "保存中…" : "保存设置"}
+      </ChromeButton>
+      {mode === "paginated" && !validSize && (
+        <p role="alert" className="text-caption text-danger">
+          请输入 10 到 200 之间的整数
+        </p>
+      )}
+      {updateSettings.isError && (
+        <p role="alert" className="text-caption text-danger">
+          {describeRepertoireError(updateSettings.error)}
+        </p>
+      )}
+    </form>
   )
 }
 

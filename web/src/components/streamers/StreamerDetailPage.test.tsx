@@ -16,13 +16,20 @@ import { parseSearch, stringifySearch } from "@/lib/search-params"
 import {
   activeDayCount,
   buildHeatmap,
+  buildMonthGrid,
+  clampMonth,
   dayFromIndex,
   dayIndex,
   describeActivity,
   describeDay,
+  describeMonthActivity,
+  formatMonthTitle,
+  isFullMonthRange,
+  monthRange,
+  shiftMonth,
   weekdayIndex,
 } from "./heatmap"
-import { rangeFrom } from "./range-values"
+import { formatDateFilterLabel, rangeFrom } from "./range-values"
 import { newQueryClient } from "@/test/fixtures/query-client"
 
 const mock = createApiMock()
@@ -150,6 +157,37 @@ describe("heatmap · helpers", () => {
       "2 场",
     )
   })
+
+  it("月历网格按周一至周日补齐首尾，范围外标记不可选", () => {
+    expect(formatMonthTitle("2026-12")).toBe("2026年12月")
+    expect(monthRange("2026-02")).toEqual({ from: "2026-02-01", to: "2026-02-28" })
+    expect(monthRange("2024-02")).toEqual({ from: "2024-02-01", to: "2024-02-29" })
+    expect(isFullMonthRange({ from: "2026-12-01", to: "2026-12-31" })).toBe("2026-12")
+    expect(isFullMonthRange({ from: "2026-12-01", to: "2026-12-13" })).toBeUndefined()
+    expect(shiftMonth("2026-01", -1)).toBe("2025-12")
+    expect(shiftMonth("2026-12", 1)).toBe("2027-01")
+    expect(clampMonth("2025-10", "2025-12", "2026-12")).toBe("2025-12")
+    expect(clampMonth("2027-01", "2025-12", "2026-12")).toBe("2026-12")
+
+    // 2026-12-01 是周二，首格周一补白；共 31 天，末尾补白到 35 格
+    const cells = buildMonthGrid(
+      "2026-12",
+      "2026-12-01",
+      "2026-12-13",
+      [{ day: "2026-12-13", sessions: 2, events: 10, watched: 0 }],
+    )
+    expect(cells).toHaveLength(35)
+    expect(cells[0].day).toBeNull()
+    expect(cells[1]).toMatchObject({ day: "2026-12-01", dayNumber: 1, inRange: true, level: 0 })
+    expect(cells[13]).toMatchObject({ day: "2026-12-13", dayNumber: 13, inRange: true, level: 2 })
+    expect(cells[14]).toMatchObject({ day: "2026-12-14", dayNumber: 14, inRange: false, level: 0 })
+    expect(cells[34].day).toBeNull()
+
+    expect(describeMonthActivity("2026-12", [{ day: "2026-12-13", sessions: 2, events: 10, watched: 0 }]))
+      .toBe("2026年12月有 1 天在直播，共 2 场。")
+    expect(describeMonthActivity("2026-11", [{ day: "2026-12-13", sessions: 2, events: 10, watched: 0 }]))
+      .toBe("2026年11月没有直播记录。")
+  })
 })
 
 describe("rangeFrom", () => {
@@ -158,6 +196,11 @@ describe("rangeFrom", () => {
     expect(rangeFrom("2026-12-13", "30")).toBe("2026-11-14")
   })
 
+  it("筛选栏文案区分单日、整月与任意区间", () => {
+    expect(formatDateFilterLabel({ from: "2026-12-13", to: "2026-12-13" })).toBe("2026-12-13")
+    expect(formatDateFilterLabel({ from: "2026-12-01", to: "2026-12-31" })).toBe("2026年12月")
+    expect(formatDateFilterLabel({ from: "2026-11-10", to: "2026-11-18" })).toBe("2026-11-10 至 2026-11-18")
+  })
 })
 
 describe("StreamerDetailPage · normal", () => {
@@ -172,20 +215,36 @@ describe("StreamerDetailPage · normal", () => {
     expect(screen.getByText("场直播")).toBeInTheDocument()
   })
 
-  it("直播活跃度默认收起，展开后悬停显示日期、场次和事件数", async () => {
+  it("直播活跃度默认收起且默认月历，展开后可悬停预览并切换到年历", async () => {
     const user = userEvent.setup()
     await renderDetail()
     const toggle = await screen.findByRole("button", { name: "直播活跃度" })
+    const viewGroup = screen.getByRole("group", { name: "活跃度视图" })
     expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(within(viewGroup).getByRole("button", { name: "月历" })).toHaveAttribute("aria-pressed", "true")
+    expect(within(viewGroup).getByRole("button", { name: "年历" })).toHaveAttribute("aria-pressed", "false")
     expect(screen.queryByRole("group", { name: /直播活跃度，每天一格/ })).not.toBeInTheDocument()
+
     await user.click(toggle)
     expect(toggle).toHaveAttribute("aria-expanded", "true")
 
-    const heatmap = screen.getByRole("group", { name: /直播活跃度，每天一格/ })
+    const monthGrid = screen.getByRole("group", { name: "2026年12月直播活跃度，每天一格" })
+    const monthCells = within(monthGrid).getAllByRole("button")
+    expect(monthCells.length).toBe(13)
+    expect(screen.getByText("每日开播场次")).toHaveTextContent("每日开播场次01234+")
+
+    const activeMonthCell = monthCells.find((cell) => cell.getAttribute("aria-label")?.includes("场，"))
+    expect(activeMonthCell).toBeTruthy()
+    await user.hover(activeMonthCell as HTMLElement)
+    expect(
+      screen.getByText(activeMonthCell?.getAttribute("aria-label") ?? "", { selector: "p" }),
+    ).toBeInTheDocument()
+
+    await user.click(within(viewGroup).getByRole("button", { name: "年历" }))
+    const heatmap = screen.getByRole("group", { name: /最近 365 天的直播活跃度，每天一格/ })
     const cells = within(heatmap).getAllByRole("button")
     expect(cells.length).toBeGreaterThan(300)
     expect(heatmap.querySelector("[title]")).toBeNull()
-    expect(screen.getByText("每日开播场次")).toHaveTextContent("每日开播场次01234+")
 
     // 没有直播的日子：名称里写「没有直播」
     const empty = cells.find((cell) => cell.getAttribute("aria-label")?.includes("没有直播"))
@@ -200,12 +259,12 @@ describe("StreamerDetailPage · normal", () => {
     ).toBeInTheDocument()
   })
 
-  it("点击方格只看当天，方向键预览后可用 Enter 切换，再点选中日恢复时间段", async () => {
+  it("点击月历方格只看当天，方向键预览后可用 Enter 切换，再点选中日恢复时间段", async () => {
     const user = userEvent.setup()
     const { router } = await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}?range=7&session=${sessions[0].session_id}`)
     const toggle = await screen.findByRole("button", { name: "直播活跃度" })
     await user.click(toggle)
-    const grid = screen.getByRole("group", { name: /直播活跃度，每天一格/ })
+    const grid = screen.getByRole("group", { name: "2026年12月直播活跃度，每天一格" })
     const last = within(grid).getByRole("button", { name: /2026-12-13 周日/ })
     const previous = within(grid).getByRole("button", { name: /2026-12-12 周六/ })
     await user.click(last)
@@ -214,7 +273,7 @@ describe("StreamerDetailPage · normal", () => {
     expect(router.state.location.search.session).toBeUndefined()
     await user.unhover(last)
     expect(screen.getByText("2026-12-13 周日 · 2 场，341 条事件")).toBeInTheDocument()
-    await user.keyboard("{ArrowUp}")
+    await user.keyboard("{ArrowLeft}")
     expect(previous).toHaveFocus()
     expect(screen.getByText("2026-12-12 周六 · 1 场，341 条事件")).toBeInTheDocument()
     await user.keyboard("{Enter}")
@@ -350,7 +409,7 @@ describe("StreamerDetailPage · normal", () => {
 })
 
 describe("StreamerDetailPage · 页签", () => {
-  it("头部有「场次 / 歌单 / 日程」页签，当前页选中，切换后地址跟着变", async () => {
+  it("头部有「场次 / 歌单」页签，当前页选中，切换后地址跟着变", async () => {
     const user = userEvent.setup()
     const { router } = await renderDetail(undefined, [
       profileHandler(),
@@ -359,7 +418,7 @@ describe("StreamerDetailPage · 页签", () => {
     ])
 
     const tabs = await screen.findByRole("tablist", { name: "主播页面" })
-    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["场次", "歌单", "日程"])
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["场次", "歌单"])
     expect(within(tabs).getByRole("tab", { name: "场次" })).toHaveAttribute("aria-selected", "true")
     expect(within(tabs).getByRole("tab", { name: "歌单" })).toHaveAttribute("aria-selected", "false")
     // 只有选中的那格在 Tab 顺序里
@@ -434,62 +493,61 @@ describe("StreamerDetailPage · 时间段与日期", () => {
     },
   )
 
-  it("第一下不查询，第二下按日期先后提交闭区间，清除后恢复上次快捷范围", async () => {
+  it("点击按日历筛选展开月历，看整月与上个月联动请求，清除后恢复上次快捷范围", async () => {
     const user = userEvent.setup()
-    const { router } = await renderDetail(`/streamers/433351?range=7&day=2025-05-01&session=${sessions[0].session_id}`)
-    await user.click(await screen.findByRole("button", { name: /按日期筛选/ }))
-    const dialog = within(screen.getByRole("dialog"))
-    const calls = listRequests().length
-    await user.click(dialog.getByText("18", { selector: "button" }))
-    expect(screen.getByText(/请选择结束日期/)).toBeVisible()
-    expect(listRequests()).toHaveLength(calls)
-    expect(router.state.location.search.day).toBe("2025-05-01")
-    await user.click(dialog.getByText("12", { selector: "button" }))
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
-    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2025-05-12"))
-    expect(listRequests().at(-1)?.searchParams.get("to")).toBe("2025-05-18")
-    expect(listRequests().at(-1)?.searchParams.has("date")).toBe(false)
+    const { router } = await renderDetail(`/streamers/433351?range=7&session=${sessions[0].session_id}`)
+    const calendarBtn = await screen.findByRole("button", { name: "按日历筛选" })
+    expect(calendarBtn).toHaveAttribute("aria-expanded", "false")
+    await user.click(calendarBtn)
+    expect(calendarBtn).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByRole("group", { name: "2026年12月直播活跃度，每天一格" })).toBeVisible()
+
+    await user.click(screen.getByRole("button", { name: "看整月" }))
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2026-12-01"))
+    expect(listRequests().at(-1)?.searchParams.get("to")).toBe("2026-12-31")
     expect(router.state.location.search.session).toBeUndefined()
-    expect(router.state.location.search.day).toBeUndefined()
-    await user.click(screen.getByRole("button", { name: /按日期筛选/ }))
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "清除" }))
+    expect(screen.getByRole("button", { name: "2026年12月" })).toBeVisible()
+
+    await user.click(screen.getByRole("button", { name: "上个月" }))
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2026-11-01"))
+    expect(listRequests().at(-1)?.searchParams.get("to")).toBe("2026-11-30")
+    expect(screen.getByRole("button", { name: "2026年11月" })).toBeVisible()
+
+    await user.click(screen.getByRole("button", { name: "清除日期筛选" }))
     await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2026-12-07"))
     expect(router.state.location.search.to).toBeUndefined()
+    expect(screen.getByRole("button", { name: "按日历筛选" })).toBeVisible()
   })
 
-  it("跨月选择保留起点，重新选两次同一格改成单日", async () => {
-    const user = userEvent.setup()
-    await renderDetail("/streamers/433351?day=2025-05-01")
-    const open = () => user.click(screen.getByRole("button", { name: /按日期筛选/ }))
-    const pick = (name: RegExp) => user.click(within(screen.getByRole("dialog")).getByRole("button", { name }))
-    await screen.findByRole("button", { name: /按日期筛选/ })
-    await open()
-    await pick(/2025年5月31日/)
-    await pick(/下个月/)
-    await pick(/2025年6月2日/)
-    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("to")).toBe("2025-06-02"))
-    expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2025-05-31")
-    await open()
-    await pick(/2025年5月15日/)
-    await pick(/2025年5月15日/)
-    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("date")).toBe("2025-05-15"))
-    expect(listRequests().at(-1)?.searchParams.has("from")).toBe(false)
-  })
-
-  it("两次选同一天才查询单日，关闭日历丢弃未完成的选择", async () => {
+  it("未选整月时切换月份仅浏览不发请求，点击目标月日期按单日筛选", async () => {
     const user = userEvent.setup()
     await renderDetail()
-    await user.click(await screen.findByRole("button", { name: "按日期筛选" }))
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "昨天" }))
-    await user.keyboard("{Escape}")
-    await user.click(screen.getByRole("button", { name: "按日期筛选" }))
-    const today = within(screen.getByRole("dialog")).getByRole("button", { name: "今天" })
-    await user.click(today)
-    expect(today).toBeVisible()
-    await user.click(today)
-    await waitFor(() => expect(listRequests().at(-1)?.searchParams.has("date")).toBe(true))
+    await user.click(await screen.findByRole("button", { name: "按日历筛选" }))
+    await waitFor(() => expect(listRequests().length).toBeGreaterThan(0))
+    const calls = listRequests().length
+
+    await user.click(screen.getByRole("button", { name: "上个月" }))
+    const novGrid = screen.getByRole("group", { name: "2026年11月直播活跃度，每天一格" })
+    expect(novGrid).toBeVisible()
+    expect(listRequests()).toHaveLength(calls)
+
+    await user.click(within(novGrid).getByRole("button", { name: /2026-11-20/ }))
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("date")).toBe("2026-11-20"))
     expect(listRequests().at(-1)?.searchParams.has("from")).toBe(false)
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "2026-11-20" })).toBeVisible()
+  })
+
+  it("直接打开区间链接时筛选栏展示区间并支持一键清除", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderDetail("/streamers/433351?from=2026-11-10&to=2026-11-18")
+    expect(await screen.findByRole("button", { name: "2026-11-10 至 2026-11-18" })).toBeVisible()
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2026-11-10"))
+    expect(listRequests().at(-1)?.searchParams.get("to")).toBe("2026-11-18")
+
+    await user.click(screen.getByRole("button", { name: "清除日期筛选" }))
+    await waitFor(() => expect(router.state.location.search.from).toBeUndefined())
+    expect(router.state.location.search.to).toBeUndefined()
+    await waitFor(() => expect(listRequests().at(-1)?.searchParams.get("from")).toBe("2026-11-14"))
   })
 
   it("这一天没有直播时说明，并给回时间段的操作", async () => {

@@ -45,6 +45,7 @@ import {
   repertoireAdminSongSchema,
   repertoireImportResultSchema,
   repertoireListResponseSchema,
+  repertoireSettingsResponseSchema,
   repertoireSyncResultSchema,
   rescanResultSchema,
   reviewListResponseSchema,
@@ -71,8 +72,10 @@ import {
   type Overview,
   type RepertoireAdminListResponse,
   type RepertoireAdminSong,
+  type RepertoireDisplayMode,
   type RepertoireImportResult,
   type RepertoireListResponse,
+  type RepertoireSettingsResponse,
   type RepertoireSort,
   type RepertoireSource,
   type RepertoireSyncResult,
@@ -282,6 +285,11 @@ export interface RepertoireImportInput {
   items: RepertoireImportItem[]
 }
 
+export interface RepertoireSettingsInput {
+  display_mode: RepertoireDisplayMode
+  page_size?: number
+}
+
 export interface SongbookCalendarParams {
   /** 精确主播 UID；不传就是全站。 */
   streamerUid?: string
@@ -425,6 +433,10 @@ export interface ApiClient {
   deleteRepertoireSong(uid: string, id: string, options?: { hard?: boolean }): Promise<void>
   importRepertoire(uid: string, input: RepertoireImportInput): Promise<RepertoireImportResult>
   syncRepertoire(uid: string, options?: { restoreHidden?: boolean }): Promise<RepertoireSyncResult>
+  updateRepertoireSettings(
+    uid: string,
+    input: RepertoireSettingsInput,
+  ): Promise<RepertoireSettingsResponse>
   /** `month` 是北京时间的 YYYY-MM。 */
   fetchSongbookCalendar(
     month: string,
@@ -965,6 +977,19 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       )
     },
 
+    updateRepertoireSettings(uid, input) {
+      return request(
+        `/api/v1/admin/streamers/${encodeURIComponent(uid)}/repertoire/settings`,
+        repertoireSettingsResponseSchema,
+        undefined,
+        undefined,
+        {
+          method: "PUT",
+          body: input,
+        },
+      )
+    },
+
     fetchSongbookCalendar(month, params = {}, signal) {
       return request(
         "/api/v1/songbook/calendar",
@@ -1096,6 +1121,7 @@ export const patchRepertoireSong = defaultClient.patchRepertoireSong
 export const deleteRepertoireSong = defaultClient.deleteRepertoireSong
 export const importRepertoire = defaultClient.importRepertoire
 export const syncRepertoire = defaultClient.syncRepertoire
+export const updateRepertoireSettings = defaultClient.updateRepertoireSettings
 export const fetchSongbookStats = defaultClient.fetchSongbookStats
 export const fetchLibrarySongs = defaultClient.fetchLibrarySongs
 export const createLibrarySong = defaultClient.createLibrarySong

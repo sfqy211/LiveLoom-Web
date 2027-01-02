@@ -35,3 +35,12 @@ CREATE INDEX IF NOT EXISTS ll_streamer_repertoire_library
     ON ll_streamer_repertoire (streamer_uid, library_song_id) WHERE library_song_id IS NOT NULL;
 
 ALTER TABLE ll_streamer_repertoire ADD COLUMN IF NOT EXISTS clip_url text;
+
+-- 主播歌单的公开页展示设置：全量展示（all）或分页展示（paginated）及每页条数。
+CREATE TABLE IF NOT EXISTS ll_streamer_repertoire_settings (
+    streamer_uid text PRIMARY KEY,
+    display_mode text NOT NULL DEFAULT 'all' CHECK (display_mode IN ('all', 'paginated')),
+    page_size integer NOT NULL DEFAULT 30 CHECK (page_size BETWEEN 10 AND 200),
+    updated_by uuid REFERENCES ll_accounts(id),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);

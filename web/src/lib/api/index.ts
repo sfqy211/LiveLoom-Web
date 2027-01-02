@@ -30,6 +30,7 @@ export {
   deleteRepertoireSong,
   importRepertoire,
   syncRepertoire,
+  updateRepertoireSettings,
   fetchSongbookStats,
   fetchLibrarySongs,
   createLibrarySong,
@@ -76,6 +77,7 @@ export {
   useDeleteRepertoireSong,
   useImportRepertoire,
   useSyncRepertoire,
+  useUpdateRepertoireSettings,
   useSongbookStats,
   useLibrarySongs,
   useSongbookReviews,
@@ -108,6 +110,7 @@ export type {
   RepertoireSongPatch,
   RepertoireImportItem,
   RepertoireImportInput,
+  RepertoireSettingsInput,
   SongbookSongDetailParams,
   SongbookCalendarParams,
   SongbookCursorParams,
@@ -120,12 +123,8 @@ export type {
   ScheduleSearch,
   SessionSearch,
   SongbookSearch,
-  SongbookView,
   StreamerDetailSearch,
   StreamersSearch,
-} from "./search"
-export {
-  songbookViewSchema,
 } from "./search"
 export {
   danmakuMessageSchema,
@@ -166,6 +165,10 @@ export {
   repertoireSourceSchema,
   REPERTOIRE_SORTS,
   repertoireSortSchema,
+  REPERTOIRE_DISPLAY_MODES,
+  repertoireDisplayModeSchema,
+  repertoireSettingsSchema,
+  repertoireSettingsResponseSchema,
   repertoireSongSchema,
   repertoireListResponseSchema,
   repertoireAdminSongSchema,
@@ -176,6 +179,9 @@ export {
 export type {
   RepertoireSource,
   RepertoireSort,
+  RepertoireDisplayMode,
+  RepertoireSettings,
+  RepertoireSettingsResponse,
   RepertoireSong,
   RepertoireListResponse,
   RepertoireAdminSong,
