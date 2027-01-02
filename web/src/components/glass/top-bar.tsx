@@ -38,7 +38,12 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
         )}
       >
         {/* 左：站名 */}
-        <div className="flex min-w-0 items-center gap-2">
+        <div
+          className={cn(
+            "flex min-w-0 items-center gap-2",
+            hasNavAndControls && "col-start-1 row-start-1",
+          )}
+        >
           {leading ?? (
             <ChromeLink href="/" variant="bare" icon={<BrandMark className="size-6 text-tint" />}>
               <span className="text-body font-semibold">万象台</span>
@@ -46,13 +51,19 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
           )}
         </div>
         {nav && (
-          <div className={cn("flex min-w-0 justify-center", hasNavAndControls && "md:ml-1 md:justify-start")}>
+          <div
+            className={cn(
+              "flex min-w-0 justify-center",
+              hasNavAndControls && "col-start-2 row-start-1 md:ml-1 md:justify-start",
+            )}
+          >
             {nav}
           </div>
         )}
         {hasNavAndControls && (
-          <div className="col-span-full row-start-2 flex min-w-0 items-center justify-center md:col-span-1 md:row-start-1 md:px-2 lg:px-6">
-            <div className="w-full md:max-w-md">{controls}</div>
+          <div className="col-span-full row-start-2 flex min-w-0 items-center justify-center gap-3 md:col-span-1 md:col-start-3 md:row-start-1 md:justify-end">
+            {status && <NodeStatus className="hidden shrink-0 lg:flex" />}
+            <div className="w-full md:max-w-xs lg:max-w-sm">{controls}</div>
           </div>
         )}
         <div
@@ -62,8 +73,8 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
             status && "sm:min-w-max",
           )}
         >
-          {status && (
-            <NodeStatus className={cn("hidden shrink-0", hasNavAndControls ? "lg:flex" : "sm:flex")} />
+          {!hasNavAndControls && status && (
+            <NodeStatus className="hidden shrink-0 sm:flex" />
           )}
           <div className="flex shrink-0 items-center gap-1.5">
             {status && <Announcements />}

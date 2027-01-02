@@ -1,4 +1,6 @@
+import { QueryClientProvider } from "@tanstack/react-query"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
+import { newQueryClient } from "@/test/fixtures/query-client"
 import {
   RouterProvider,
   createMemoryHistory,
@@ -292,6 +294,30 @@ describe("TopBar", () => {
     expect(screen.queryByRole("link", { name: "万象台" })).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: "返回主播详情" })).toBeInTheDocument()
     expect(screen.getByRole("tablist", { name: "事件分类" })).toBeInTheDocument()
+  })
+
+  it("同时有导航与搜索栏时，搜索栏按网格定位在公告左侧", async () => {
+    await renderInRouter(
+      <QueryClientProvider client={newQueryClient()}>
+        <TopBar
+          nav={<nav aria-label="主导航">首页</nav>}
+          controls={<SearchField value="" onChange={() => {}} aria-label="搜索主播" />}
+          status
+        />
+      </QueryClientProvider>,
+      ["/"],
+    )
+
+    const brand = screen.getByRole("link", { name: "万象台" }).parentElement
+    const nav = screen.getByRole("navigation", { name: "主导航" }).parentElement
+    const searchSlot = screen.getByRole("searchbox", { name: "搜索主播" }).closest(".row-start-2")
+    const notice = screen.getByRole("button", { name: "公告" })
+
+    expect(brand).toHaveClass("col-start-1", "row-start-1")
+    expect(nav).toHaveClass("col-start-2", "row-start-1")
+    expect(searchSlot).toHaveClass("md:col-start-3", "md:row-start-1", "md:justify-end")
+    expect(searchSlot?.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(searchSlot).not.toContainElement(notice)
   })
 })
 
