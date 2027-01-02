@@ -260,14 +260,30 @@ describe("AdminDashboard · 已登录", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(STREAMERS.length)
   })
 
-  it("直接打开主播场次也能通过场次管理回到主播列表", async () => {
+  it("直接打开主播场次也能通过主播管理回到主播列表", async () => {
     const user = userEvent.setup()
     const { router } = await renderAdmin("/admin?scope=433351", { authenticated: true })
     await screen.findByText("1 场，其中 0 场已撤回")
     expect(screen.getByRole("button", { name: "选择主播" })).toHaveAttribute("aria-pressed", "false")
-    await user.click(screen.getByRole("button", { name: "场次管理" }))
+    const contentNav = screen.getByRole("group", { name: "主播内容导航" })
+    expect(within(contentNav).getByRole("button", { name: "场次" })).toHaveAttribute("aria-pressed", "true")
+    expect(within(contentNav).getByRole("button", { name: "歌单" })).toBeInTheDocument()
+    expect(within(contentNav).getByRole("button", { name: "演唱识别" })).toBeInTheDocument()
+    expect(within(contentNav).queryByRole("button", { name: "曲库" })).not.toBeInTheDocument()
+    expect(within(screen.getByRole("navigation", { name: "账号导航" })).getByRole("button", { name: "曲库" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "主播管理" }))
     expect(await screen.findByRole("heading", { name: "主播列表" })).toBeInTheDocument()
     expect(router.state.location.href).toBe("/admin")
+  })
+
+  it("在主播列表中输入未收录 UID 可直接进入该主播工作区", async () => {
+    const user = userEvent.setup()
+    const { router } = await renderAdmin("/admin", { authenticated: true })
+    await screen.findByText("夜航星")
+    await user.type(screen.getByLabelText("输入未收录主播 UID"), "999888")
+    await user.click(screen.getByRole("button", { name: "进入" }))
+    expect(await screen.findByRole("heading", { name: "UID 999888" })).toBeInTheDocument()
+    expect(router.state.location.search.scope).toBe("999888")
   })
 
   it("点选主播后按 UID 查场次，切到全部场次时移除 UID", async () => {

@@ -25,11 +25,29 @@ function StreamerSongsRoute() {
     <StreamerSongsPage
       key={parsed}
       uid={parsed}
+      view={search.view}
       query={search.q}
+      tag={search.tag}
       sort={search.sort ?? "count"}
+      selectedItem={search.item}
       selectedSong={search.song}
+      onViewChange={(view) => {
+        void navigate({
+          search: (prev) => ({
+            ...prev,
+            view,
+            tag: view === "sung" ? undefined : prev.tag,
+            item: view === "sung" ? undefined : prev.item,
+            song: view === "repertoire" ? undefined : prev.song,
+          }),
+          resetScroll: false,
+        })
+      }}
       onQueryChange={(q) => {
         void navigate({ search: (prev) => ({ ...prev, q }), replace: true, resetScroll: false })
+      }}
+      onTagChange={(tag) => {
+        void navigate({ search: (prev) => ({ ...prev, tag }), resetScroll: false })
       }}
       onSortChange={(sort) => {
         // 「演唱最多」是默认值，不写进地址栏
@@ -37,6 +55,9 @@ function StreamerSongsRoute() {
           search: (prev) => ({ ...prev, sort: sort === "count" ? undefined : sort }),
           resetScroll: false,
         })
+      }}
+      onSelectItem={(item) => {
+        void navigate({ search: (prev) => ({ ...prev, item }), resetScroll: false })
       }}
       onSelectSong={(song) => {
         void navigate({ search: (prev) => ({ ...prev, song }), resetScroll: false })

@@ -28,7 +28,12 @@ export const API_PATH = {
   songbookOccurrences: "*/api/v1/songbook/songs/:id/occurrences",
   songbookCalendar: "*/api/v1/songbook/calendar",
   songbookSessionSongs: "*/api/v1/songbook/sessions/:id/songs",
+  streamerRepertoire: "*/api/v1/streamers/:uid/repertoire",
   // 曲库与演唱识别（管理端）
+  adminRepertoire: "*/api/v1/admin/streamers/:uid/repertoire",
+  adminRepertoireItem: "*/api/v1/admin/streamers/:uid/repertoire/:id",
+  adminRepertoireImport: "*/api/v1/admin/streamers/:uid/repertoire/import",
+  adminRepertoireSync: "*/api/v1/admin/streamers/:uid/repertoire/sync",
   adminSongbookStats: "*/api/v1/admin/songbook/stats",
   adminSongbookSongs: "*/api/v1/admin/songbook/songs",
   adminSongbookSong: "*/api/v1/admin/songbook/songs/:id",
@@ -49,7 +54,17 @@ export interface ApiMock {
 
 export function createApiMock(...handlers: Array<AnyHandler>): ApiMock {
   const announcements = http.get("*/api/v1/announcements", () => HttpResponse.json([]))
-  const server = setupServer(...handlers, announcements)
+  const emptyRepertoire = http.get("*/api/v1/streamers/:uid/repertoire", ({ params }) =>
+    HttpResponse.json({
+      streamer_uid: String(params.uid),
+      total: 0,
+      tags: [],
+      languages: [],
+      updated_at_ms: null,
+      items: [],
+    }),
+  )
+  const server = setupServer(...handlers, announcements, emptyRepertoire)
   const requests: URL[] = []
   server.events.on("request:start", ({ request }) => {
     requests.push(new URL(request.url))
@@ -63,7 +78,7 @@ export function createApiMock(...handlers: Array<AnyHandler>): ApiMock {
     },
     reset(...next) {
       requests.length = 0
-      if (next.length) server.resetHandlers(...next, announcements)
+      if (next.length) server.resetHandlers(...next, announcements, emptyRepertoire)
       else server.resetHandlers()
     },
     close() {

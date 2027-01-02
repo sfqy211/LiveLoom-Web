@@ -322,6 +322,7 @@ pub(crate) async fn store_matches(
     revision: i64,
     results: &[Matched],
 ) -> Result<(), ApiError> {
+    let mut auto_ids: Vec<Uuid> = Vec::new();
     for m in results {
         db.execute(
             "INSERT INTO ll_song_matches(song_id,library_song_id,status,score,candidates,evidence,library_revision,matched_at)
@@ -342,6 +343,12 @@ pub(crate) async fn store_matches(
             ],
         )
         .await?;
+        if m.status == Status::Auto && m.library_song_id.is_some() {
+            auto_ids.push(m.song_id);
+        }
+    }
+    if !auto_ids.is_empty() {
+        crate::repertoire::sync_recognized_song_ids(db, &auto_ids).await?;
     }
     Ok(())
 }
@@ -363,6 +370,9 @@ async fn apply_decision(
         &[&affected, &library_song_id, &status, &revision, &actor],
     )
     .await?;
+    if status == "confirmed" && library_song_id.is_some() {
+        crate::repertoire::sync_recognized_song_ids(tx, affected).await?;
+    }
     Ok(())
 }
 

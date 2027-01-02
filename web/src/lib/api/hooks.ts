@@ -23,7 +23,10 @@ import {
   ApiError,
   EVENTS_PAGE_LIMIT,
   createLibrarySong,
+  createRepertoireSong,
   deleteLibrarySong,
+  deleteRepertoireSong,
+  fetchAdminRepertoire,
   fetchEventPage,
   fetchLibrarySongs,
   fetchOnline,
@@ -38,9 +41,13 @@ import {
   fetchSongbookSong,
   fetchSongbookSongs,
   fetchSongbookStats,
+  fetchStreamerRepertoire,
+  importRepertoire,
   lookupLyrics,
   patchLibrarySong,
+  patchRepertoireSong,
   rescanSongbook,
+  syncRepertoire,
   updateSongMatch,
   fetchAdminSession,
   fetchAdminSessionList,
@@ -59,6 +66,11 @@ import {
   type LibrarySongPatch,
   type LookupInput,
   type LoginInput,
+  type RepertoireAdminListParams,
+  type RepertoireImportInput,
+  type RepertoireListParams,
+  type RepertoireSongInput,
+  type RepertoireSongPatch,
   type ReviewListParams,
   type SessionPage,
   type StreamerListParams,
@@ -66,6 +78,11 @@ import {
 } from "./client"
 import type {
   MatchAction,
+  RepertoireAdminListResponse,
+  RepertoireAdminSong,
+  RepertoireImportResult,
+  RepertoireListResponse,
+  RepertoireSyncResult,
   RescanScope,
   SongSort,
 } from "./schemas"
@@ -161,12 +178,25 @@ export const sessionKeys = {
 export const songbookKeys = {
   songs: (uid: string, params: { q?: string; sort: SongSort }) =>
     ["streamers", uid, "songbook", "songs", params.q?.trim() || null, params.sort] as const,
-  /** 单曲摘要与「在哪些场唱过」不属于任何一位主播，单独成根。 */
-  song: (librarySongId: string) => ["songbook", "songs", librarySongId] as const,
-  occurrences: (librarySongId: string) =>
-    ["songbook", "songs", librarySongId, "occurrences"] as const,
+  /** 单曲摘要与「在哪些场唱过」：不带 streamerUid 时维持原键，带时按主播隔离缓存。 */
+  song: (librarySongId: string, streamerUid?: string) =>
+    streamerUid
+      ? (["songbook", "songs", librarySongId, streamerUid] as const)
+      : (["songbook", "songs", librarySongId] as const),
+  occurrences: (librarySongId: string, streamerUid?: string) =>
+    streamerUid
+      ? (["songbook", "songs", librarySongId, "occurrences", streamerUid] as const)
+      : (["songbook", "songs", librarySongId, "occurrences"] as const),
   calendar: (uid: string, month: string) => ["streamers", uid, "songbook", "calendar", month] as const,
   sessionSongs: (sessionId: string) => ["sessions", sessionId, "songbook-songs"] as const,
+}
+
+/** 主播「会唱歌单」缓存键。 */
+export const repertoireKeys = {
+  public: (uid: string) => ["streamers", uid, "repertoire"] as const,
+  admin: (uid: string, params?: RepertoireAdminListParams) =>
+    ["admin", "repertoire", uid, params?.q?.trim() || null, params?.source ?? null, params?.includeHidden ?? false] as const,
+  adminPrefix: (uid?: string) => (uid ? (["admin", "repertoire", uid] as const) : (["admin", "repertoire"] as const)),
 }
 
 /** 管理端曲库与演唱识别的缓存键。都在 `["admin", …]` 之下，换账号时随管理端一起清掉。 */
@@ -658,11 +688,12 @@ const libraryKey = (song: { library_song_id: string }) => song.library_song_id
 /** 单曲摘要。`enabled` 由页面决定：没有选中歌曲时不发请求。 */
 export function useSongbookSong(
   librarySongId: string,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; streamerUid?: string } = {},
 ): UseQueryResult<SongbookSongDetail, ApiError> {
+  const streamerUid = options.streamerUid?.trim() || undefined
   return useQuery<SongbookSongDetail, ApiError>({
-    queryKey: songbookKeys.song(librarySongId),
-    queryFn: ({ signal }) => fetchSongbookSong(librarySongId, signal),
+    queryKey: songbookKeys.song(librarySongId, streamerUid),
+    queryFn: ({ signal }) => fetchSongbookSong(librarySongId, streamerUid ? { streamerUid } : undefined, signal),
     enabled: options.enabled ?? true,
     retry,
   })
@@ -671,16 +702,107 @@ export function useSongbookSong(
 /** 这首歌在哪些场唱过：按直播时间降序，游标分页。 */
 export function useSongbookOccurrences(
   librarySongId: string,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; streamerUid?: string } = {},
 ): CursorResult<SongbookOccurrence, SongbookOccurrencesResponse> {
   const enabled = options.enabled ?? true
+  const streamerUid = options.streamerUid?.trim() || undefined
   return useCursorQuery<SongbookOccurrence, SongbookOccurrencesResponse>(
-    songbookKeys.occurrences(librarySongId),
-    (cursor, signal) => fetchSongbookOccurrences(librarySongId, { cursor }, signal),
+    songbookKeys.occurrences(librarySongId, streamerUid),
+    (cursor, signal) => fetchSongbookOccurrences(librarySongId, { cursor, streamerUid }, signal),
     occurrenceKey,
     false,
     enabled,
   )
+}
+
+/* ---- 主播「会唱歌单」 ---- */
+
+export function useStreamerRepertoire(
+  uid: string,
+  params?: RepertoireListParams,
+  options: { enabled?: boolean } = {},
+): UseQueryResult<RepertoireListResponse, ApiError> {
+  return useQuery<RepertoireListResponse, ApiError>({
+    queryKey: params ? [...repertoireKeys.public(uid), params] : repertoireKeys.public(uid),
+    queryFn: ({ signal }) => fetchStreamerRepertoire(uid, params, signal),
+    enabled: options.enabled ?? true,
+    placeholderData: keepPreviousData,
+    retry,
+  })
+}
+
+export function useAdminRepertoire(
+  uid: string | undefined,
+  params: RepertoireAdminListParams = {},
+): UseQueryResult<RepertoireAdminListResponse, ApiError> {
+  return useQuery<RepertoireAdminListResponse, ApiError>({
+    queryKey: repertoireKeys.admin(uid ?? "", params),
+    queryFn: ({ signal }) => fetchAdminRepertoire(uid!, params, signal),
+    enabled: Boolean(uid),
+    placeholderData: keepPreviousData,
+    retry,
+  })
+}
+
+function invalidateRepertoire(queryClient: QueryClient, uid: string) {
+  void queryClient.invalidateQueries({ queryKey: repertoireKeys.public(uid) })
+  void queryClient.invalidateQueries({ queryKey: repertoireKeys.adminPrefix(uid) })
+}
+
+export function useCreateRepertoireSong(uid: string): UseMutationResult<RepertoireAdminSong, ApiError, RepertoireSongInput> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input) => createRepertoireSong(uid, input),
+    onSuccess: () => invalidateRepertoire(queryClient, uid),
+  })
+}
+
+export function usePatchRepertoireSong(uid: string): UseMutationResult<
+  RepertoireAdminSong,
+  ApiError,
+  { id: string; patch: RepertoireSongPatch }
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, patch }) => patchRepertoireSong(uid, id, patch),
+    onSuccess: () => invalidateRepertoire(queryClient, uid),
+  })
+}
+
+export function useDeleteRepertoireSong(uid: string): UseMutationResult<
+  void,
+  ApiError,
+  { id: string; hard?: boolean }
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, hard }) => deleteRepertoireSong(uid, id, { hard }),
+    onSuccess: () => invalidateRepertoire(queryClient, uid),
+  })
+}
+
+export function useImportRepertoire(uid: string): UseMutationResult<
+  RepertoireImportResult,
+  ApiError,
+  RepertoireImportInput
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input) => importRepertoire(uid, input),
+    onSuccess: () => invalidateRepertoire(queryClient, uid),
+  })
+}
+
+export function useSyncRepertoire(uid: string): UseMutationResult<
+  RepertoireSyncResult,
+  ApiError,
+  { restoreHidden?: boolean } | undefined
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (options) => syncRepertoire(uid, options),
+    onSuccess: () => invalidateRepertoire(queryClient, uid),
+  })
 }
 
 function occurrenceKey(item: SongbookOccurrence): string {
@@ -750,10 +872,12 @@ export function useLookupLyrics(): UseMutationResult<LookupResponse, ApiError, L
  */
 function invalidateSongbook(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: ["admin", "songbook"] })
+  void queryClient.invalidateQueries({ queryKey: ["admin", "repertoire"] })
   void queryClient.invalidateQueries({ queryKey: ["songbook"] })
   void queryClient.invalidateQueries({ queryKey: ["sessions"] })
   void queryClient.invalidateQueries({
-    predicate: (query) => query.queryKey[0] === "streamers" && query.queryKey[2] === "songbook",
+    predicate: (query) =>
+      query.queryKey[0] === "streamers" && (query.queryKey[2] === "songbook" || query.queryKey[2] === "repertoire"),
   })
 }
 

@@ -647,24 +647,85 @@ fn occurrence_summary(items: &[IntervalItem]) -> (Option<i64>, Option<i64>, usiz
     )
 }
 
+/// 某位主播在公开场次里对一首曲库歌曲的演唱汇总。
+#[derive(Debug, Clone)]
+pub(crate) struct StreamerSongStat {
+    pub sing_count: i64,
+    pub session_count: usize,
+    pub first_sung_at_ms: i64,
+    pub last_sung_at_ms: i64,
+}
+
+/// 计算某位主播在所有公开场次里，每首已识别（auto / confirmed）曲库歌曲的演唱汇总。
+pub(crate) async fn streamer_song_stats(
+    db: &impl GenericClient,
+    streamer_uid: &str,
+) -> Result<HashMap<Uuid, StreamerSongStat>, ApiError> {
+    let filter = format!(
+        "{VISIBLE} AND ss.streamer_uid=$1 AND ({} OR {})",
+        identified_sessions("auto", None),
+        identified_sessions("confirmed", None)
+    );
+    let items = load_intervals(db, &filter, &[&streamer_uid]).await?;
+    let mut sessions_by_song: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+    let mut stats: HashMap<Uuid, StreamerSongStat> = HashMap::new();
+    for item in &items {
+        let Some(rep) = item.representative() else {
+            continue;
+        };
+        if !item.trusted() {
+            continue;
+        }
+        let Some(id) = rep.library_song_id else {
+            continue;
+        };
+        let stat = stats.entry(id).or_insert(StreamerSongStat {
+            sing_count: 0,
+            session_count: 0,
+            first_sung_at_ms: i64::MAX,
+            last_sung_at_ms: i64::MIN,
+        });
+        stat.sing_count += 1;
+        stat.first_sung_at_ms = stat.first_sung_at_ms.min(item.group.start_ms);
+        stat.last_sung_at_ms = stat.last_sung_at_ms.max(item.group.start_ms);
+        sessions_by_song
+            .entry(id)
+            .or_default()
+            .insert(item.session.session_id);
+    }
+    for (id, stat) in &mut stats {
+        stat.session_count = sessions_by_song.get(id).map_or(0, HashSet::len);
+    }
+    Ok(stats)
+}
+
 /// 某首歌的全部出现记录：代表行为 `auto` / `confirmed` 且指向这首歌的公开合并区间，
 /// 按 `live_start_ms` 降序、`start_ms` 升序。
-async fn occurrences_of(db: &impl GenericClient, id: Uuid) -> Result<Vec<IntervalItem>, ApiError> {
-    let filter = format!(
+async fn occurrences_of(
+    db: &impl GenericClient,
+    id: Uuid,
+    streamer_uid: Option<&str>,
+) -> Result<Vec<IntervalItem>, ApiError> {
+    let base = format!(
         "({VISIBLE} AND {}) OR ({VISIBLE} AND {})",
         identified_sessions("auto", Some("$1")),
         identified_sessions("confirmed", Some("$1"))
     );
-    let mut items: Vec<IntervalItem> = load_intervals(db, &filter, &[&id])
-        .await?
-        .into_iter()
-        .filter(|item| {
-            item.trusted()
-                && item
-                    .representative()
-                    .is_some_and(|r| r.library_song_id == Some(id))
-        })
-        .collect();
+    let mut items: Vec<IntervalItem> = match streamer_uid {
+        Some(uid) => {
+            let filter = format!("({base}) AND ss.streamer_uid=$2");
+            load_intervals(db, &filter, &[&id, &uid]).await?
+        }
+        None => load_intervals(db, &base, &[&id]).await?,
+    }
+    .into_iter()
+    .filter(|item| {
+        item.trusted()
+            && item
+                .representative()
+                .is_some_and(|r| r.library_song_id == Some(id))
+    })
+    .collect();
     items.sort_by(|a, b| {
         b.session
             .live_start_ms
@@ -675,12 +736,23 @@ async fn occurrences_of(db: &impl GenericClient, id: Uuid) -> Result<Vec<Interva
     Ok(items)
 }
 
+#[derive(Deserialize)]
+pub(crate) struct SongDetailQuery {
+    streamer_uid: Option<String>,
+}
+
 /// `GET /api/v1/songbook/songs/{library_song_id}`：一首歌的演唱统计。不含歌词。
 pub(crate) async fn song_detail(
     State(state): State<Arc<Archive>>,
     Path(id): Path<String>,
+    Query(query): Query<SongDetailQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let id = parse_uuid(&id, "unknown song")?;
+    let streamer = query
+        .streamer_uid
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let db = state.connect().await?;
     let row = db
         .query_opt(
@@ -689,7 +761,7 @@ pub(crate) async fn song_detail(
         )
         .await?
         .ok_or_else(|| ApiError::not_found("unknown song"))?;
-    let items = occurrences_of(&*db, id).await?;
+    let items = occurrences_of(&*db, id, streamer).await?;
     let (first_ms, last_ms, sessions) = occurrence_summary(&items);
     Ok(Json(json!({
         "library_song_id": id,
@@ -707,6 +779,7 @@ pub(crate) async fn song_detail(
 pub(crate) struct PageQuery {
     limit: Option<i64>,
     cursor: Option<String>,
+    streamer_uid: Option<String>,
 }
 
 fn occurrence_key(item: &IntervalItem) -> (i64, i64, Uuid) {
@@ -725,6 +798,11 @@ pub(crate) async fn occurrences(
 ) -> Result<Json<Value>, ApiError> {
     let id = parse_uuid(&id, "unknown song")?;
     let limit = limit_of(page.limit, 30);
+    let streamer = page
+        .streamer_uid
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let db = state.connect().await?;
     let known = db
         .query_opt(
@@ -736,7 +814,7 @@ pub(crate) async fn occurrences(
     if !known {
         return Err(ApiError::not_found("unknown song"));
     }
-    let items = occurrences_of(&*db, id).await?;
+    let items = occurrences_of(&*db, id, streamer).await?;
     let cursor = match page.cursor.as_deref() {
         Some(raw) => {
             let text = decode_cursor(raw)?;
@@ -1263,6 +1341,9 @@ pub(crate) async fn library_create(
     let mut db = state.connect().await?;
     let tx = db.transaction().await?;
     insert_library(&tx, id, &fields, disabled.unwrap_or(false), actor.id).await?;
+    if !disabled.unwrap_or(false) {
+        crate::repertoire::link_library_song(&tx, id, &fields.title, &fields.artist).await?;
+    }
     songbook_worker::bump_revision(&tx).await?;
     audit(&tx, actor.id, "create_library_song", id).await?;
     let row = library_row(&tx, id).await?;
@@ -1326,6 +1407,9 @@ pub(crate) async fn library_edit(
             return Err(ApiError::conflict("song already exists"))
         }
         Err(error) => return Err(error.into()),
+    }
+    if !disabled {
+        crate::repertoire::link_library_song(&tx, id, &fields.title, &fields.artist).await?;
     }
     songbook_worker::bump_revision(&tx).await?;
     audit(&tx, actor.id, "edit_library_song", id).await?;

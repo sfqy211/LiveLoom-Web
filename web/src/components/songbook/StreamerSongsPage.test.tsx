@@ -366,3 +366,85 @@ describe("StreamerSongsPage · 歌曲明细", () => {
     expect(await within(detail).findByText("周三杂谈")).toBeInTheDocument()
   })
 })
+
+describe("StreamerSongsPage · 会唱歌单", () => {
+  it("有会唱歌单时默认展示会唱歌单，支持标签筛选、查看历史演唱与切回演唱记录", async () => {
+    const user = userEvent.setup()
+    await renderSongs(PATH, [
+      profileHandler(),
+      songsHandler(),
+      ...occurrenceHandlers(),
+      http.get(API_PATH.streamerRepertoire, () =>
+        responses.ok({
+          streamer_uid: UID,
+          total: 2,
+          tags: ["华语", "原创"],
+          languages: ["zh"],
+          updated_at_ms: OCCURRENCES[0].live_start_ms,
+          items: [
+            {
+              id: "30000000-0000-4000-8000-000000000001",
+              streamer_uid: UID,
+              library_song_id: librarySongId(1),
+              title: "夜曲",
+              artist: "周杰伦",
+              language: "zh",
+              tags: ["华语"],
+              remark: "原调可唱",
+              clip_url: "https://www.bilibili.com/video/BV1xx411c7mD",
+              featured: true,
+              source: "recognized",
+              sing_count: 12,
+              session_count: 5,
+              first_sung_at_ms: OCCURRENCES[1].live_start_ms,
+              last_sung_at_ms: OCCURRENCES[0].live_start_ms,
+              created_at_ms: OCCURRENCES[0].live_start_ms,
+              updated_at_ms: OCCURRENCES[0].live_start_ms,
+            },
+            {
+              id: "30000000-0000-4000-8000-000000000002",
+              streamer_uid: UID,
+              library_song_id: null,
+              title: "独家新歌",
+              artist: "原创歌手",
+              language: "zh",
+              tags: ["原创"],
+              remark: "仅限舰长点歌",
+              clip_url: null,
+              featured: false,
+              source: "manual",
+              sing_count: 0,
+              session_count: 0,
+              first_sung_at_ms: null,
+              last_sung_at_ms: null,
+              created_at_ms: OCCURRENCES[0].live_start_ms,
+              updated_at_ms: OCCURRENCES[0].live_start_ms,
+            },
+          ],
+        }),
+      ),
+    ])
+
+    expect(await screen.findByRole("heading", { level: 2, name: "会唱歌单" })).toBeInTheDocument()
+    expect(screen.getByText("独家新歌")).toBeInTheDocument()
+    expect(screen.getByText("暂未识别到演唱记录")).toBeInTheDocument()
+
+    // 点击已关联曲库歌曲，拉取该主播的历史演唱记录
+    await user.click(screen.getByRole("button", { name: /夜曲/ }))
+    const detail = screen.getByRole("complementary", { name: "歌曲明细" })
+    expect(await within(detail).findByText(OCCURRENCES[0].session_title)).toBeInTheDocument()
+    const occReq = requestsTo(mock.requests, "/occurrences").at(-1)
+    expect(occReq?.searchParams.get("streamer_uid")).toBe(UID)
+
+    // 标签筛选
+    const tagGroup = screen.getByRole("group", { name: "标签筛选" })
+    await user.click(within(tagGroup).getByRole("button", { name: "原创" }))
+    expect(screen.getByText("独家新歌")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /夜曲/ })).not.toBeInTheDocument()
+
+    // 切回演唱记录视图
+    const viewGroup = screen.getByRole("group", { name: "歌单视图" })
+    await user.click(within(viewGroup).getByRole("button", { name: "演唱记录" }))
+    expect(await screen.findByRole("heading", { level: 2, name: "演唱过的歌曲" })).toBeInTheDocument()
+  })
+})

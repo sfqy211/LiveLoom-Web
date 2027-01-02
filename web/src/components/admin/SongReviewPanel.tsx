@@ -37,15 +37,21 @@ import { useDebouncedValue } from "./use-debounced"
 /** 筛选框停顿这么久才真正去请求。 */
 const FILTER_DELAY_MS = 250
 
+export interface SongReviewPanelProps {
+  /** 锁定某位主播 UID（在主播管理工作区中使用，隐藏手动 UID 输入框）。 */
+  lockedUid?: string
+}
+
 /**
  * 演唱识别的复核面板：统计、筛选、每段演唱一张卡片。
  * 确认 / 纠正 / 驳回 / 重置之后刷新列表与统计；顶部可以按范围重新识别。
  */
-export function SongReviewPanel() {
+export function SongReviewPanel({ lockedUid }: SongReviewPanelProps = {}) {
   const [status, setStatus] = useState<ReviewStatus>("review")
   const [uidInput, setUidInput] = useState("")
   const [keywordInput, setKeywordInput] = useState("")
-  const streamerUid = useDebouncedValue(uidInput.trim(), FILTER_DELAY_MS) || undefined
+  const debouncedUid = useDebouncedValue(uidInput.trim(), FILTER_DELAY_MS) || undefined
+  const streamerUid = lockedUid || debouncedUid
   const q = useDebouncedValue(keywordInput.trim(), FILTER_DELAY_MS) || undefined
   const reviews = useSongbookReviews({ status, streamerUid, q })
   const [rescanOpen, setRescanOpen] = useState(false)
@@ -66,14 +72,16 @@ export function SongReviewPanel() {
               <option key={option.value} value={option.value}>{option.label}</option>
             ))}
           </select>
-          <Input
-            aria-label="主播 UID"
-            className="w-40"
-            placeholder="主播 UID"
-            inputMode="numeric"
-            value={uidInput}
-            onChange={(event) => setUidInput(event.target.value)}
-          />
+          {!lockedUid && (
+            <Input
+              aria-label="主播 UID"
+              className="w-40"
+              placeholder="主播 UID"
+              inputMode="numeric"
+              value={uidInput}
+              onChange={(event) => setUidInput(event.target.value)}
+            />
+          )}
           <Input
             aria-label="关键词"
             className="min-w-48 flex-1"
@@ -128,7 +136,7 @@ export function SongReviewPanel() {
         </>
       )}
 
-      {rescanOpen && <RescanDialog onClose={() => setRescanOpen(false)} />}
+      {rescanOpen && <RescanDialog defaultUid={lockedUid} onClose={() => setRescanOpen(false)} />}
     </div>
   )
 }
@@ -301,9 +309,9 @@ function LibrarySearch({ busy, onPick }: { busy: boolean; onPick: (librarySongId
 }
 
 /** 重新识别：选范围（某一场 / 某位主播 / 全部），结果用提示条展示。 */
-function RescanDialog({ onClose }: { onClose: () => void }) {
+function RescanDialog({ defaultUid, onClose }: { defaultUid?: string; onClose: () => void }) {
   const [scope, setScope] = useState<RescanScopeKind>("streamer")
-  const [target, setTarget] = useState("")
+  const [target, setTarget] = useState(defaultUid ?? "")
   const [attempted, setAttempted] = useState(false)
   const rescan = useSongbookRescan()
   const problem = validateRescan(scope, target)

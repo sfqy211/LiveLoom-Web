@@ -104,15 +104,32 @@ const openLibrary = async (user: ReturnType<typeof userEvent.setup>) => {
 }
 
 const openReviews = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole("button", { name: "全部场次" }))
   await user.click(await screen.findByRole("button", { name: "演唱识别" }))
   await screen.findByRole("heading", { level: 2, name: "演唱识别" })
 }
 
 describe("管理面板 · 页签", () => {
-  it("管理员能看到「曲库」与「演唱识别」，贡献者看不到", async () => {
+  it("顶层保留共享「曲库」，不平铺「演唱识别」与「主播歌单」；进入主播工作区后可见主播级页签", async () => {
+    const user = userEvent.setup()
     await renderAdmin({ role: "admin" })
-    expect(await screen.findByRole("button", { name: "曲库" })).toHaveAttribute("aria-pressed", "false")
-    expect(screen.getByRole("button", { name: "演唱识别" })).toHaveAttribute("aria-pressed", "false")
+    const topNav = await screen.findByRole("navigation", { name: "账号导航" })
+    expect(within(topNav).getByRole("button", { name: "主播管理" })).toHaveAttribute("aria-pressed", "true")
+    expect(within(topNav).getByRole("button", { name: "曲库" })).toHaveAttribute("aria-pressed", "false")
+    expect(screen.queryByRole("button", { name: "演唱识别" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "主播歌单" })).not.toBeInTheDocument()
+
+    await user.click(await screen.findByRole("button", { name: /夜航星/ }))
+    const nav = await screen.findByRole("group", { name: "主播内容导航" })
+    expect(within(nav).queryByRole("button", { name: "曲库" })).not.toBeInTheDocument()
+    expect(within(nav).getByRole("button", { name: "演唱识别" })).toBeInTheDocument()
+    expect(within(nav).getByRole("button", { name: "歌单" })).toBeInTheDocument()
+
+    await user.click(within(nav).getByRole("button", { name: "演唱识别" }))
+    await waitFor(() =>
+      expect(reviewRequests().at(-1)?.searchParams.get("streamer_uid")).toBe(STREAMERS[0].streamer_uid),
+    )
+    expect(screen.queryByLabelText("主播 UID")).not.toBeInTheDocument()
   })
 
   it("贡献者不显示这两个页签，也不请求曲库接口", async () => {

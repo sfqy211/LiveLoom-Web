@@ -1,7 +1,9 @@
-import { AdminDashboard, AdminLogin } from "@/components/admin"
+import { AdminDashboard, AdminLogin, type AdminScopeTab } from "@/components/admin"
 import { PageContainer, StateView } from "@/components/glass"
 import { parseStreamerUid, useAdminLogout, useAdminSession } from "@/lib/api"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
+
+const SCOPE_TABS = new Set<string>(["sessions", "repertoire", "reviews"])
 
 /**
  * 管理入口。
@@ -14,7 +16,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router"
  * 页面上不放「管理」链接：知道 `/admin` 这个地址的人才用得到它。
  */
 function AdminRoute() {
-  const { scope } = Route.useSearch()
+  const { scope, tab } = Route.useSearch()
   const session = useAdminSession()
   const logout = useAdminLogout()
   const navigate = useNavigate()
@@ -36,7 +38,16 @@ function AdminRoute() {
         key={session.data.account.id + session.data.account.role}
         account={session.data.account}
         scope={scope}
-        onSelect={(next) => void navigate({ to: "/admin", search: { scope: next } })}
+        tab={tab}
+        onSelect={(nextScope, nextTab) =>
+          void navigate({
+            to: "/admin",
+            search: {
+              ...(nextScope ? { scope: nextScope } : {}),
+              ...(nextScope && nextTab && nextTab !== "sessions" ? { tab: nextTab } : {}),
+            },
+          })
+        }
         onLogout={() => {
           logout.mutate(undefined, {
             // 不管服务端是不是成功，本地都回到登录态；cookie 由服务端清
@@ -60,10 +71,20 @@ function AdminRoute() {
 }
 
 export const Route = createFileRoute("/admin")({
-  validateSearch: (search): { scope?: string } => {
-    const scope = search.scope
-    if (typeof scope !== "string") return {}
-    return scope === "all" || parseStreamerUid(scope) ? { scope } : {}
+  validateSearch: (search): { scope?: string; tab?: AdminScopeTab } => {
+    const rawScope = search.scope
+    const scope = typeof rawScope === "string" && (rawScope === "all" || parseStreamerUid(rawScope))
+      ? rawScope
+      : undefined
+    if (!scope) return {}
+    const rawTab = search.tab
+    const tab = typeof rawTab === "string" && SCOPE_TABS.has(rawTab)
+      ? (rawTab as AdminScopeTab)
+      : undefined
+    if (!tab || tab === "sessions" || (scope === "all" && tab === "repertoire")) {
+      return { scope }
+    }
+    return { scope, tab }
   },
   head: () => ({
     meta: [

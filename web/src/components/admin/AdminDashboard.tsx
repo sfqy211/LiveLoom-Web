@@ -4,9 +4,11 @@ import {
   GlassLayer,
   MaterialCard,
   PageContainer,
+  SegmentedControl,
   StateView,
   TopBar,
 } from "@/components/glass"
+import { Input } from "@/components/ui/input"
 import {
   useAdminSessionList,
   useRestoreSession,
@@ -20,8 +22,8 @@ import {
 import { formatCount, formatDayLabel, formatTime } from "@/lib/format"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
 import { cn } from "@/lib/utils"
-import { ChevronLeft, ChevronRight, House, LogOut, RotateCcw, Undo2 } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { ArrowUpRight, ChevronLeft, ChevronRight, House, LogOut, RotateCcw, Undo2 } from "lucide-react"
+import { useState, type FormEvent, type ReactNode } from "react"
 import type { Account } from "@/lib/api/schemas"
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { AnnouncementsPanel } from "./AnnouncementsPanel"
@@ -30,32 +32,48 @@ import { AccountsPanel, AuditPanel, DevicesPanel, PasswordPanel, AccountLabel } 
 import { SubmissionList } from "./SubmissionList"
 import { SongbookLibraryPanel } from "./SongbookLibraryPanel"
 import { SongReviewPanel } from "./SongReviewPanel"
+import { StreamerRepertoirePanel } from "./StreamerRepertoirePanel"
 import { Classification } from "@/components/streamers/Classification"
 import { StreamerSearch } from "@/components/overview/StreamerSearch"
 import { StreamerAvatar } from "@/components/streamers/StreamerAvatar"
 import { ClassificationDialog } from "@/components/streamers/ClassificationDialog"
 import { describeStreamerError, streamerName } from "@/components/streamers/presenters"
 
-/** 管理面板的各个页签。曲库与演唱识别只对管理员开放，和「场次管理」同一档权限。 */
+/** 管理面板的顶层页签。全站共享歌词库（曲库）独立置于顶层，主播相关内容收口在「主播管理」之下。 */
 type Panel =
-  | "archive" | "songbook" | "reviews" | "submissions" | "devices" | "rooms" | "announcements" | "accounts" | "audit" | "password"
+  | "archive" | "songbook" | "submissions" | "devices" | "rooms" | "announcements" | "accounts" | "audit" | "password"
+
+/** 主播工作区（及全站视图）内的子页签。 */
+export type AdminScopeTab = "sessions" | "repertoire" | "reviews"
+
+const STREAMER_TABS: ReadonlyArray<{ value: AdminScopeTab; label: string }> = [
+  { value: "sessions", label: "场次" },
+  { value: "repertoire", label: "歌单" },
+  { value: "reviews", label: "演唱识别" },
+]
+
+const ALL_ARCHIVE_TABS: ReadonlyArray<{ value: AdminScopeTab; label: string }> = [
+  { value: "sessions", label: "场次" },
+  { value: "reviews", label: "演唱识别" },
+]
 
 export interface AdminDashboardProps {
   account: Account
-  /** 空值展示名录，all 展示全部场次，其余为精确的主播 UID。 */
+  /** 空值展示主播列表，all 展示全站内容管理，其余为精确的主播 UID。 */
   scope?: string
-  onSelect: (scope?: string) => void
+  /** 当前工作区内的子页签。 */
+  tab?: AdminScopeTab
+  onSelect: (scope?: string, tab?: AdminScopeTab) => void
   onLogout: () => void
 }
 
-export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDashboardProps) {
+export function AdminDashboard({ account, scope, tab, onSelect, onLogout }: AdminDashboardProps) {
   const canManage = account.role !== "contributor"
   const isSuper = account.role === "super_admin"
   const [panel, setPanel] = useState<Panel>(canManage ? "archive" : "submissions")
   const tabs: { id: Panel; label: string; visible: boolean }[] = [
-    { id: "archive", label: "场次管理", visible: canManage },
+    { id: "archive", label: "主播管理", visible: canManage },
     { id: "songbook", label: "曲库", visible: canManage },
-    { id: "reviews", label: "演唱识别", visible: canManage },
     { id: "submissions", label: canManage ? "提交记录" : "我的提交", visible: true },
     { id: "devices", label: isSuper ? "录制设备" : "我的设备", visible: true },
     { id: "announcements", label: "公告管理", visible: isSuper },
@@ -64,12 +82,14 @@ export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDash
     { id: "audit", label: "操作日志", visible: isSuper },
     { id: "password", label: "修改密码", visible: true },
   ]
-  function selectArchive(next?: string) {
+  function selectArchive(nextScope?: string, nextTab?: AdminScopeTab) {
     setPanel("archive")
-    onSelect(next)
+    onSelect(nextScope, nextTab)
   }
   const showingDirectory = panel === "archive" && scope === undefined
   const uid = scope === "all" ? undefined : scope
+  const activeTab: AdminScopeTab =
+    scope === "all" && tab === "repertoire" ? "sessions" : (tab ?? "sessions")
   const [editing, setEditing] = useState<StreamerSummary | null>(null)
 
   return (
@@ -144,13 +164,24 @@ export function AdminDashboard({ account, scope, onSelect, onLogout }: AdminDash
         {panel === "archive" &&
           canManage &&
           (scope === undefined ? (
-            <StreamerAdmin onSelect={selectArchive} onEdit={setEditing} />
+            <StreamerAdmin onSelect={(targetUid) => selectArchive(targetUid)} onEdit={setEditing} />
+          ) : uid ? (
+            <StreamerWorkspace
+              key={uid}
+              uid={uid}
+              tab={activeTab}
+              onTabChange={(nextTab) => selectArchive(uid, nextTab)}
+              onEdit={setEditing}
+            />
           ) : (
-            <SessionAdmin key={scope} uid={uid} onEdit={setEditing} />
+            <AllArchiveWorkspace
+              tab={activeTab}
+              onTabChange={(nextTab) => selectArchive("all", nextTab)}
+              onEdit={setEditing}
+            />
           ))}
+        {panel === "songbook" && canManage && <SongbookLibraryPanel sharedHint />}
         {panel === "submissions" && <SubmissionList canManage={canManage} />}
-        {panel === "songbook" && canManage && <SongbookLibraryPanel />}
-        {panel === "reviews" && canManage && <SongReviewPanel />}
         {panel === "devices" && <DevicesPanel />}
         {panel === "announcements" && isSuper && <AnnouncementsPanel />}
         {panel === "rooms" && isSuper && <DefaultRoomsPanel />}
@@ -175,6 +206,19 @@ interface StreamerAdminProps {
 
 function StreamerAdmin({ onSelect, onEdit }: StreamerAdminProps) {
   const list = useStreamerList({ admin: true })
+  const [customUid, setCustomUid] = useState("")
+  const [uidError, setUidError] = useState<string | null>(null)
+
+  function enterByUid(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const trimmed = customUid.trim()
+    if (!/^\d{1,20}$/.test(trimmed)) {
+      setUidError("请输入有效的 B 站数字 UID。")
+      return
+    }
+    setUidError(null)
+    onSelect(trimmed)
+  }
 
   let content: ReactNode
   if (list.isPending) {
@@ -244,21 +288,148 @@ function StreamerAdmin({ onSelect, onEdit }: StreamerAdminProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-baseline gap-2">
-        <h2 className="text-body font-semibold text-label">主播列表</h2>
-        {list.data ? (
-          <span className="text-footnote text-label-secondary">{formatCount(list.data.length)} 位</span>
-        ) : null}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex items-baseline gap-2">
+          <h2 className="text-body font-semibold text-label">主播列表</h2>
+          {list.data ? (
+            <span className="text-footnote text-label-secondary">{formatCount(list.data.length)} 位</span>
+          ) : null}
+        </div>
+        <form onSubmit={enterByUid} className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          <Input
+            aria-label="输入未收录主播 UID"
+            placeholder="输入未收录主播 UID"
+            inputMode="numeric"
+            value={customUid}
+            onChange={(event) => {
+              setCustomUid(event.currentTarget.value)
+              if (uidError) setUidError(null)
+            }}
+            className="h-9 w-44 tabular-nums"
+          />
+          <ChromeButton type="submit" size="sm" variant="filled">
+            进入
+          </ChromeButton>
+        </form>
       </div>
+      {uidError && <p role="alert" className="text-footnote text-danger">{uidError}</p>}
+      <p className="text-caption text-label-secondary">
+        点击任意主播进入其管理工作区，统一管理该主播的场次、歌单与演唱识别。
+      </p>
       {content}
     </div>
   )
 }
 
+/** 单个主播的内容管理工作区：统一头部 + 场次 / 歌单 / 演唱识别 / 曲库。 */
+function StreamerWorkspace({
+  uid,
+  tab,
+  onTabChange,
+  onEdit,
+}: {
+  uid: string
+  tab: AdminScopeTab
+  onTabChange: (next: AdminScopeTab) => void
+  onEdit: (streamer: StreamerSummary) => void
+}) {
+  const directory = useStreamerList({ admin: true, q: uid })
+  const streamer = directory.data?.find((item) => item.streamer_uid === uid)
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <ChromeLink href="/admin" icon={<ChevronLeft />} size="sm">
+          返回主播列表
+        </ChromeLink>
+        {streamer ? <StreamerAvatar src={streamer.avatar_url} /> : null}
+        <h2 className="min-w-0 break-all text-body font-semibold text-label">
+          {streamer ? streamerName(streamer) : "UID " + uid}
+        </h2>
+        <span className="text-footnote tabular-nums text-label-secondary">UID {uid}</span>
+        {streamer ? (
+          <>
+            <Classification org={streamer.org} division={streamer.division} className="overflow-hidden" />
+            <ChromeButton size="sm" variant="filled" onClick={() => onEdit(streamer)}>
+              编辑归属
+            </ChromeButton>
+          </>
+        ) : null}
+        <ChromeLink
+          href={`/streamers/${uid}`}
+          variant="bare"
+          size="sm"
+          icon={<ArrowUpRight />}
+          className="sm:ml-auto !text-tint"
+        >
+          公开站主页
+        </ChromeLink>
+      </div>
+
+      <SegmentedControl
+        aria-label="主播内容导航"
+        mode="buttons"
+        size="sm"
+        options={STREAMER_TABS}
+        value={tab}
+        onChange={onTabChange}
+      />
+
+      {tab === "sessions" && <SessionAdmin uid={uid} embedded onEdit={onEdit} />}
+      {tab === "repertoire" && (
+        <StreamerRepertoirePanel
+          key={uid}
+          lockedUid={uid}
+          streamerTitle={streamer ? streamerName(streamer) : undefined}
+        />
+      )}
+      {tab === "reviews" && <SongReviewPanel key={uid} lockedUid={uid} />}
+    </div>
+  )
+}
+
+/** 全站内容管理工作区（TopBar「全部场次」进入）：场次 / 演唱识别 / 曲库。 */
+function AllArchiveWorkspace({
+  tab,
+  onTabChange,
+  onEdit,
+}: {
+  tab: AdminScopeTab
+  onTabChange: (next: AdminScopeTab) => void
+  onEdit: (streamer: StreamerSummary) => void
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 className="text-body font-semibold text-label">全部场次</h2>
+        <SegmentedControl
+          aria-label="全站内容导航"
+          mode="buttons"
+          size="sm"
+          options={ALL_ARCHIVE_TABS}
+          value={tab}
+          onChange={onTabChange}
+        />
+      </div>
+
+      {tab === "sessions" && <SessionAdmin embedded onEdit={onEdit} />}
+      {tab === "reviews" && <SongReviewPanel />}
+    </div>
+  )
+}
+
 /** 场次撤回 / 恢复。 */
-function SessionAdmin({ uid, onEdit }: { uid?: string; onEdit: (streamer: StreamerSummary) => void }) {
+function SessionAdmin({
+  uid,
+  embedded,
+  onEdit,
+}: {
+  uid?: string
+  embedded?: boolean
+  onEdit: (streamer: StreamerSummary) => void
+}) {
   // 用最近的主播档案作为标题，翻到旧场次时仍保持同一个名字。
-  const directory = useStreamerList({ admin: true, q: uid }, { enabled: Boolean(uid) })
+  const directory = useStreamerList({ admin: true, q: uid }, { enabled: Boolean(uid) && !embedded })
   const streamer = directory.data?.find((item) => item.streamer_uid === uid)
   const [page, setPage] = useState(0)
   const list = useAdminSessionList({
@@ -284,31 +455,39 @@ function SessionAdmin({ uid, onEdit }: { uid?: string; onEdit: (streamer: Stream
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        {uid && (
-          <ChromeLink href="/admin" icon={<ChevronLeft />} size="sm">
-            返回主播列表
-          </ChromeLink>
-        )}
-        {streamer ? <StreamerAvatar src={streamer.avatar_url} /> : null}
-        <h2 className="min-w-0 break-all text-body font-semibold text-label">
-          {streamer ? streamerName(streamer) : uid ? "UID " + uid : "全部场次"}
-        </h2>
-        {streamer ? (
-          <>
-            <span className="text-footnote tabular-nums text-label-secondary">UID {uid}</span>
-            <Classification org={streamer.org} division={streamer.division} className="overflow-hidden" />
-            <ChromeButton size="sm" variant="filled" onClick={() => onEdit(streamer)}>
-              编辑归属
-            </ChromeButton>
-          </>
-        ) : null}
-        {list.data ? (
-          <span className="text-footnote tabular-nums text-label-secondary sm:ml-auto">
+      {embedded ? (
+        list.data ? (
+          <p className="text-footnote tabular-nums text-label-secondary">
             {formatCount(total)} 场，其中 {formatCount(withdrawn)} 场已撤回
-          </span>
-        ) : null}
-      </div>
+          </p>
+        ) : null
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {uid && (
+            <ChromeLink href="/admin" icon={<ChevronLeft />} size="sm">
+              返回主播列表
+            </ChromeLink>
+          )}
+          {streamer ? <StreamerAvatar src={streamer.avatar_url} /> : null}
+          <h2 className="min-w-0 break-all text-body font-semibold text-label">
+            {streamer ? streamerName(streamer) : uid ? "UID " + uid : "全部场次"}
+          </h2>
+          {streamer ? (
+            <>
+              <span className="text-footnote tabular-nums text-label-secondary">UID {uid}</span>
+              <Classification org={streamer.org} division={streamer.division} className="overflow-hidden" />
+              <ChromeButton size="sm" variant="filled" onClick={() => onEdit(streamer)}>
+                编辑归属
+              </ChromeButton>
+            </>
+          ) : null}
+          {list.data ? (
+            <span className="text-footnote tabular-nums text-label-secondary sm:ml-auto">
+              {formatCount(total)} 场，其中 {formatCount(withdrawn)} 场已撤回
+            </span>
+          ) : null}
+        </div>
+      )}
 
       {reviewing && (
         <Dialog

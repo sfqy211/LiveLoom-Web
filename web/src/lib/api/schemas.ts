@@ -760,8 +760,13 @@ export const songbookListResponseSchema = z.object({
 
 export type SongbookListResponse = z.output<typeof songbookListResponseSchema>
 
-/** GET /songbook/songs/{id}：单曲摘要，不带主播列表。 */
-export const songbookSongDetailSchema = songbookSongSummarySchema.omit({ streamers: true })
+/** GET /songbook/songs/{id}：单曲摘要，不带主播列表。没有演唱记录时首/末时间为 null。 */
+export const songbookSongDetailSchema = songbookSongSummarySchema
+  .omit({ streamers: true })
+  .extend({
+    first_sung_at_ms: z.nullable(z.int()),
+    last_sung_at_ms: z.nullable(z.int()),
+  })
 
 export type SongbookSongDetail = z.output<typeof songbookSongDetailSchema>
 
@@ -1014,3 +1019,87 @@ export const rescanResultSchema = z.object({
 })
 
 export type RescanResult = z.output<typeof rescanResultSchema>
+
+/* ==========================================================================
+ * 主播「会唱歌单」（/api/v1/streamers/{uid}/repertoire 与管理接口）
+ * ========================================================================== */
+
+export const REPERTOIRE_SOURCES = ["manual", "import", "recognized"] as const
+export type RepertoireSource = (typeof REPERTOIRE_SOURCES)[number]
+export const repertoireSourceSchema = z.enum(REPERTOIRE_SOURCES)
+
+export const REPERTOIRE_SORTS = ["default", "count", "recent", "title"] as const
+export type RepertoireSort = (typeof REPERTOIRE_SORTS)[number]
+export const repertoireSortSchema = z.enum(REPERTOIRE_SORTS)
+
+export const repertoireSongSchema = z.object({
+  id: uuidSchema,
+  streamer_uid: z.string(),
+  library_song_id: uuidSchema.nullable(),
+  title: z.string(),
+  artist: z.string(),
+  language: z.string().nullable(),
+  tags: z.array(z.string()),
+  remark: z.string(),
+  clip_url: z.nullable(z.string()),
+  featured: z.boolean(),
+  source: repertoireSourceSchema,
+  sing_count: z.int(),
+  session_count: z.int(),
+  first_sung_at_ms: z.nullable(z.int()),
+  last_sung_at_ms: z.nullable(z.int()),
+  created_at_ms: z.int(),
+  updated_at_ms: z.int(),
+})
+
+export type RepertoireSong = z.output<typeof repertoireSongSchema>
+
+export const repertoireListResponseSchema = z.object({
+  streamer_uid: z.string(),
+  total: z.int(),
+  tags: z.array(z.string()),
+  languages: z.array(z.string()),
+  updated_at_ms: z.nullable(z.int()),
+  items: z.array(repertoireSongSchema),
+})
+
+export type RepertoireListResponse = z.output<typeof repertoireListResponseSchema>
+
+export const repertoireAdminSongSchema = repertoireSongSchema.extend({
+  hidden: z.boolean(),
+})
+
+export type RepertoireAdminSong = z.output<typeof repertoireAdminSongSchema>
+
+export const repertoireAdminListResponseSchema = z.object({
+  streamer_uid: z.string(),
+  total: z.int(),
+  active_count: z.int(),
+  hidden_count: z.int(),
+  recognized_count: z.int(),
+  manual_count: z.int(),
+  import_count: z.int(),
+  tags: z.array(z.string()),
+  items: z.array(repertoireAdminSongSchema),
+})
+
+export type RepertoireAdminListResponse = z.output<typeof repertoireAdminListResponseSchema>
+
+export const repertoireImportResultSchema = z.object({
+  imported: z.int(),
+  updated: z.int(),
+  skipped: z.int(),
+  invalid: z.int(),
+  errors: z.array(z.string()),
+  total: z.int(),
+})
+
+export type RepertoireImportResult = z.output<typeof repertoireImportResultSchema>
+
+export const repertoireSyncResultSchema = z.object({
+  added: z.int(),
+  linked: z.int(),
+  total: z.int(),
+})
+
+export type RepertoireSyncResult = z.output<typeof repertoireSyncResultSchema>

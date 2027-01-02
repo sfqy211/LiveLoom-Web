@@ -1,2 +1,2 @@
 export { AdminLogin } from "./AdminLogin"
-export { AdminDashboard } from "./AdminDashboard"
+export { AdminDashboard, type AdminScopeTab } from "./AdminDashboard"

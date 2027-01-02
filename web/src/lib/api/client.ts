@@ -41,6 +41,11 @@ import {
   librarySongListResponseSchema,
   lookupResponseSchema,
   matchResultSchema,
+  repertoireAdminListResponseSchema,
+  repertoireAdminSongSchema,
+  repertoireImportResultSchema,
+  repertoireListResponseSchema,
+  repertoireSyncResultSchema,
   rescanResultSchema,
   reviewListResponseSchema,
   songbookCalendarResponseSchema,
@@ -64,6 +69,13 @@ import {
   type MatchResult,
   type OnlineSample,
   type Overview,
+  type RepertoireAdminListResponse,
+  type RepertoireAdminSong,
+  type RepertoireImportResult,
+  type RepertoireListResponse,
+  type RepertoireSort,
+  type RepertoireSource,
+  type RepertoireSyncResult,
   type RescanResult,
   type RescanScope,
   type ReviewListResponse,
@@ -215,6 +227,59 @@ export interface SongbookSongsParams {
 export interface SongbookCursorParams {
   limit?: number
   cursor?: string | null
+  /** 仅查询某位主播的演唱记录；不传表示全站。 */
+  streamerUid?: string
+}
+
+export interface SongbookSongDetailParams {
+  /** 仅统计某位主播的演唱记录；不传表示全站。 */
+  streamerUid?: string
+}
+
+export interface RepertoireListParams {
+  q?: string
+  tag?: string
+  language?: string
+  source?: RepertoireSource
+  featured?: boolean
+  sort?: RepertoireSort
+}
+
+export interface RepertoireAdminListParams {
+  q?: string
+  source?: RepertoireSource
+  includeDisabled?: boolean
+  includeHidden?: boolean
+}
+
+export interface RepertoireSongInput {
+  title: string
+  artist?: string
+  language?: string
+  tags?: string[]
+  remark?: string
+  clip_url?: string
+  featured?: boolean
+  library_song_id?: string | null
+}
+
+export interface RepertoireSongPatch extends Partial<RepertoireSongInput> {
+  hidden?: boolean
+}
+
+export interface RepertoireImportItem {
+  title: string
+  artist?: string
+  language?: string
+  tags?: string[]
+  remark?: string
+  clip_url?: string
+  featured?: boolean
+}
+
+export interface RepertoireImportInput {
+  mode?: "merge" | "overwrite"
+  items: RepertoireImportItem[]
 }
 
 export interface SongbookCalendarParams {
@@ -331,12 +396,35 @@ export interface ApiClient {
 
   // ---- 歌单 / 日程（公开）----
   fetchSongbookSongs(params: SongbookSongsParams, signal?: AbortSignal): Promise<SongbookListResponse>
-  fetchSongbookSong(librarySongId: string, signal?: AbortSignal): Promise<SongbookSongDetail>
+  fetchSongbookSong(
+    librarySongId: string,
+    paramsOrSignal?: SongbookSongDetailParams | AbortSignal,
+    signal?: AbortSignal,
+  ): Promise<SongbookSongDetail>
   fetchSongbookOccurrences(
     librarySongId: string,
     params?: SongbookCursorParams,
     signal?: AbortSignal,
   ): Promise<SongbookOccurrencesResponse>
+  fetchStreamerRepertoire(
+    uid: string,
+    params?: RepertoireListParams,
+    signal?: AbortSignal,
+  ): Promise<RepertoireListResponse>
+  fetchAdminRepertoire(
+    uid: string,
+    params?: RepertoireAdminListParams,
+    signal?: AbortSignal,
+  ): Promise<RepertoireAdminListResponse>
+  createRepertoireSong(uid: string, input: RepertoireSongInput): Promise<RepertoireAdminSong>
+  patchRepertoireSong(
+    uid: string,
+    id: string,
+    patch: RepertoireSongPatch,
+  ): Promise<RepertoireAdminSong>
+  deleteRepertoireSong(uid: string, id: string, options?: { hard?: boolean }): Promise<void>
+  importRepertoire(uid: string, input: RepertoireImportInput): Promise<RepertoireImportResult>
+  syncRepertoire(uid: string, options?: { restoreHidden?: boolean }): Promise<RepertoireSyncResult>
   /** `month` 是北京时间的 YYYY-MM。 */
   fetchSongbookCalendar(
     month: string,
@@ -774,8 +862,16 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       )
     },
 
-    fetchSongbookSong(librarySongId, signal) {
-      return request(songbookSongPath(librarySongId), songbookSongDetailSchema, undefined, signal)
+    fetchSongbookSong(librarySongId, paramsOrSignal, maybeSignal) {
+      const isSignal = paramsOrSignal instanceof AbortSignal
+      const params = isSignal ? undefined : paramsOrSignal
+      const signal = isSignal ? paramsOrSignal : maybeSignal
+      return request(
+        songbookSongPath(librarySongId),
+        songbookSongDetailSchema,
+        { streamer_uid: params?.streamerUid?.trim() || undefined },
+        signal,
+      )
     },
 
     fetchSongbookOccurrences(librarySongId, params = {}, signal) {
@@ -785,8 +881,87 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         {
           limit: clampLimit(params.limit, SONGBOOK_PAGE_SIZE, SONGBOOK_PAGE_LIMIT),
           cursor: params.cursor || undefined,
+          streamer_uid: params.streamerUid?.trim() || undefined,
         },
         signal,
+      )
+    },
+
+    fetchStreamerRepertoire(uid, params = {}, signal) {
+      return request(
+        `/api/v1/streamers/${encodeURIComponent(uid)}/repertoire`,
+        repertoireListResponseSchema,
+        {
+          q: params.q?.trim() || undefined,
+          tag: params.tag?.trim() || undefined,
+          language: params.language?.trim() || undefined,
+          source: params.source,
+          featured: params.featured,
+          sort: params.sort,
+        },
+        signal,
+      )
+    },
+
+    fetchAdminRepertoire(uid, params = {}, signal) {
+      return request(
+        `/api/v1/admin/streamers/${encodeURIComponent(uid)}/repertoire`,
+        repertoireAdminListResponseSchema,
+        {
+          q: params.q?.trim() || undefined,
+          source: params.source,
+          include_hidden: params.includeHidden || undefined,
+        },
+        signal,
+      )
+    },
+
+    createRepertoireSong(uid, input) {
+      return request(
+        `/api/v1/admin/streamers/${encodeURIComponent(uid)}/repertoire`,
+        repertoireAdminSongSchema,
+        undefined,
+        undefined,
+        { method: "POST", body: input },
+      )
+    },
+
+    patchRepertoireSong(uid, id, patch) {
+      return request(
+        `/api/v1/admin/streamers/${encodeURIComponent(uid)}/repertoire/${encodeURIComponent(id)}`,
+        repertoireAdminSongSchema,
+        undefined,
+        undefined,
+        { method: "PATCH", body: patch },
+      )
+    },
+
+    deleteRepertoireSong(uid, id, options) {
+      const path = `/api/v1/admin/streamers/${encodeURIComponent(uid)}/repertoire/${encodeURIComponent(id)}`
+      const url = options?.hard ? `${path}?hard=true` : path
+      return writeRequest(url, "DELETE", undefined, undefined)
+    },
+
+    importRepertoire(uid, input) {
+      return request(
+        `/api/v1/admin/streamers/${encodeURIComponent(uid)}/repertoire/import`,
+        repertoireImportResultSchema,
+        undefined,
+        undefined,
+        { method: "POST", body: input },
+      )
+    },
+
+    syncRepertoire(uid, options) {
+      return request(
+        `/api/v1/admin/streamers/${encodeURIComponent(uid)}/repertoire/sync`,
+        repertoireSyncResultSchema,
+        undefined,
+        undefined,
+        {
+          method: "POST",
+          body: options?.restoreHidden ? { restore_hidden: true } : {},
+        },
       )
     },
 
@@ -914,6 +1089,13 @@ export const fetchSongbookSong = defaultClient.fetchSongbookSong
 export const fetchSongbookOccurrences = defaultClient.fetchSongbookOccurrences
 export const fetchSongbookCalendar = defaultClient.fetchSongbookCalendar
 export const fetchSongbookSessionSongs = defaultClient.fetchSongbookSessionSongs
+export const fetchStreamerRepertoire = defaultClient.fetchStreamerRepertoire
+export const fetchAdminRepertoire = defaultClient.fetchAdminRepertoire
+export const createRepertoireSong = defaultClient.createRepertoireSong
+export const patchRepertoireSong = defaultClient.patchRepertoireSong
+export const deleteRepertoireSong = defaultClient.deleteRepertoireSong
+export const importRepertoire = defaultClient.importRepertoire
+export const syncRepertoire = defaultClient.syncRepertoire
 export const fetchSongbookStats = defaultClient.fetchSongbookStats
 export const fetchLibrarySongs = defaultClient.fetchLibrarySongs
 export const createLibrarySong = defaultClient.createLibrarySong

@@ -39,11 +39,16 @@ type DialogState = { kind: "create" } | { kind: "edit" | "delete"; song: Library
 /** 输入框停顿这么久才真正去搜。 */
 const SEARCH_DELAY_MS = 250
 
+export interface SongbookLibraryPanelProps {
+  /** 在主播工作区内展示时提示该曲库为全站共享。 */
+  sharedHint?: boolean
+}
+
 /**
  * 曲库面板：统计、列表（搜索、加载更多）、添加 / 编辑 / 删除 / 停用。
  * 添加时可以用在线歌词源搜索候选，选中后把歌名、歌手、歌词填进表单再提交。
  */
-export function SongbookLibraryPanel() {
+export function SongbookLibraryPanel({ sharedHint }: SongbookLibraryPanelProps = {}) {
   const [input, setInput] = useState("")
   const query = useDebouncedValue(input.trim(), SEARCH_DELAY_MS) || undefined
   const [includeDisabled, setIncludeDisabled] = useState(false)
@@ -65,7 +70,14 @@ export function SongbookLibraryPanel() {
       <SongbookStatsBar />
       <MaterialCard className="min-w-0 p-0 sm:p-0">
         <div className="flex flex-wrap items-center gap-2 p-3 sm:p-4">
-          <h2 className="text-body font-semibold text-label">曲库</h2>
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <h2 className="text-body font-semibold text-label">曲库</h2>
+            {sharedHint && (
+              <span className="text-caption text-label-tertiary">
+                全站共享歌词库，用于将直播字幕匹配为具体曲目。
+              </span>
+            )}
+          </div>
           <div className="min-w-0 flex-1 basis-48 sm:max-w-sm">
             <SearchField
               aria-label="搜索曲库"

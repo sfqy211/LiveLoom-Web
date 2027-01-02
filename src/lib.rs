@@ -9,6 +9,7 @@ mod nodes;
 mod profiles;
 mod query;
 mod recognition;
+mod repertoire;
 mod rooms;
 mod songbook;
 mod songbook_lyrics;
@@ -198,6 +199,7 @@ impl Archive {
         tx.batch_execute(include_str!("subtitles.sql")).await?;
         tx.batch_execute(include_str!("recognition.sql")).await?;
         tx.batch_execute(include_str!("songbook.sql")).await?;
+        tx.batch_execute(include_str!("repertoire.sql")).await?;
         let namespace: String = tx
             .query_one(
                 "SELECT current_database() || ':' || current_schema() || ':' ||
@@ -375,6 +377,22 @@ pub fn router(state: Arc<Archive>) -> Router {
             "/api/v1/admin/songbook/matches/{song_id}",
             put(songbook::decide),
         )
+        .route(
+            "/api/v1/admin/streamers/{uid}/repertoire",
+            get(repertoire::admin_list).post(repertoire::admin_create),
+        )
+        .route(
+            "/api/v1/admin/streamers/{uid}/repertoire/import",
+            post(repertoire::admin_import).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route(
+            "/api/v1/admin/streamers/{uid}/repertoire/sync",
+            post(repertoire::admin_sync),
+        )
+        .route(
+            "/api/v1/admin/streamers/{uid}/repertoire/{id}",
+            axum::routing::patch(repertoire::admin_edit).delete(repertoire::admin_delete),
+        )
         .route_layer(middleware::from_fn(auth::require_admin))
         .route("/api/v1/admin/submissions", get(submissions::list))
         .route(
@@ -433,6 +451,10 @@ pub fn router(state: Arc<Archive>) -> Router {
         .route("/api/v1/streamers", get(query::list_streamers))
         .route("/api/v1/streamers/taxonomy", get(query::streamer_taxonomy))
         .route("/api/v1/streamers/{uid}", get(query::streamer_profile))
+        .route(
+            "/api/v1/streamers/{uid}/repertoire",
+            get(repertoire::public_list),
+        )
         .route("/api/v1/sessions", get(query::list_sessions))
         .route("/api/v1/sessions/{id}", get(query::session_detail))
         .route(
