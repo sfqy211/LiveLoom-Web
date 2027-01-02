@@ -1,7 +1,5 @@
-import { SiteNav } from "@/components/glass"
 import { StreamerSongsPage } from "@/components/songbook"
 import { InvalidStreamerUid } from "@/components/streamers"
-import { SITE_NAV } from "@/lib/nav"
 import { parseStreamerUid, songbookSearchSchema, type SongbookSearch } from "@/lib/api"
 import { createFileRoute } from "@tanstack/react-router"
 
@@ -20,7 +18,7 @@ function StreamerSongsRoute() {
   const navigate = Route.useNavigate()
   const parsed = parseStreamerUid(uid)
 
-  if (!parsed) return <InvalidStreamerUid nav={<SiteNav items={SITE_NAV} />} />
+  if (!parsed) return <InvalidStreamerUid />
 
   return (
     <StreamerSongsPage
@@ -52,7 +50,6 @@ function StreamerSongsRoute() {
       onSelectSong={(song) => {
         void navigate({ search: (prev) => ({ ...prev, song }), resetScroll: false })
       }}
-      nav={<SiteNav items={SITE_NAV} />}
     />
   )
 }

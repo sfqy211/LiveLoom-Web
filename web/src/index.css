@@ -299,9 +299,9 @@
   top: 3.75rem;
   background: var(--material-fill-raised);
 }
-@media (max-width: 39.999rem) {
-  main:has(.site-bar__controls) .session-track {
-    top: 6.5rem;
+@media (max-width: 47.999rem) {
+  .session-track {
+    top: 6.25rem;
   }
 }
 .site-bar__controls {

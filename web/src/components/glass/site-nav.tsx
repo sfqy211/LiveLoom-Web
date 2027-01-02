@@ -16,7 +16,7 @@ export interface SiteNavProps {
 /** 主导航保留原生链接行为，主播详情与主播名录共用同一选中项。 */
 export function SiteNav({ items, className }: SiteNavProps) {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
-  const section = pathname.startsWith("/streamers/") ? "/streamers" : pathname
+  const section = pathname.startsWith("/streamers/") || pathname.startsWith("/sessions/") ? "/streamers" : pathname
   const activeIndex = Math.max(
     0,
     items.findIndex((item) => section === item.href),

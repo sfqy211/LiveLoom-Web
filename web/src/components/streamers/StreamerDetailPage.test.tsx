@@ -208,6 +208,9 @@ describe("StreamerDetailPage · normal", () => {
     await renderDetail()
 
     expect(await screen.findByRole("heading", { level: 1, name: "夜航星" })).toBeInTheDocument()
+    expect(screen.getByRole("navigation", { name: "主导航" })).toBeVisible()
+    expect(screen.getByRole("combobox", { name: "搜索主播" })).toBeVisible()
+    expect(screen.getByRole("link", { name: "主播名录" })).toHaveAttribute("href", "/streamers")
     expect(screen.getByText("UID 433351")).toBeInTheDocument()
     expect(screen.getByText("房间 5050")).toBeInTheDocument()
     // 42 场、5.1 万条事件（formatCount 压缩过万）

@@ -8,14 +8,12 @@ import {
 } from "@/lib/api"
 import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react"
 import {
-  BackButton,
   ChromeButton,
   MaterialCard,
   PageContainer,
   SegmentedControl,
   StateView,
   StatusBadge,
-  TopBar,
 } from "@/components/glass"
 import { Link } from "@tanstack/react-router"
 import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react"
@@ -66,43 +64,37 @@ export interface SessionDetailPageProps {
   at?: number
 }
 
-function LoadingPage({ topBar }: { topBar: ReactNode }) {
+function LoadingPage() {
   return (
-    <>
-      {topBar}
-      <PageContainer>
-        {/* 骨架阶段也保留这一页唯一的 h1：读屏软件在加载完成前就能知道当前在哪一页 */}
-        <h1 className="sr-only">直播归档</h1>
-        <StateView state="loading" rows={HEADER_SKELETON_ROWS} />
-        <StateView state="loading" rows={TIMELINE_SKELETON_ROWS} className="mt-6" />
-      </PageContainer>
-    </>
+    <PageContainer>
+      {/* 骨架阶段也保留这一页唯一的 h1：读屏软件在加载完成前就能知道当前在哪一页 */}
+      <h1 className="sr-only">直播归档</h1>
+      <StateView state="loading" rows={HEADER_SKELETON_ROWS} />
+      <StateView state="loading" rows={TIMELINE_SKELETON_ROWS} className="mt-6" />
+    </PageContainer>
   )
 }
 
-function ErrorPage({ topBar, copy, onRetry }: { topBar: ReactNode; copy: SessionErrorCopy; onRetry: () => void }) {
+function ErrorPage({ copy, onRetry }: { copy: SessionErrorCopy; onRetry: () => void }) {
   return (
-    <>
-      {topBar}
-      <PageContainer>
-        <StateView
-          state="error"
-          headingLevel={1}
-          title={copy.title}
-          description={
-            <>
-              {copy.description}
-              <span className="mt-2 block text-footnote text-label-tertiary">{copy.detail}</span>
-            </>
-          }
-          action={
-            <ChromeButton variant="filled" onClick={onRetry}>
-              重试
-            </ChromeButton>
-          }
-        />
-      </PageContainer>
-    </>
+    <PageContainer>
+      <StateView
+        state="error"
+        headingLevel={1}
+        title={copy.title}
+        description={
+          <>
+            {copy.description}
+            <span className="mt-2 block text-footnote text-label-tertiary">{copy.detail}</span>
+          </>
+        }
+        action={
+          <ChromeButton variant="filled" onClick={onRetry}>
+            重试
+          </ChromeButton>
+        }
+      />
+    </PageContainer>
   )
 }
 
@@ -246,7 +238,7 @@ function SessionReader({
     ? "flex min-w-0 flex-col gap-3 border-0 bg-transparent p-0"
     : "mt-3 flex min-w-0 flex-col gap-3"
   const tabCounts = hasInteractionStats(session) ? undefined : summary
-  const tabs = <CategoryTabs compact={embedded} counts={embedded ? undefined : tabCounts} category={category} onCategoryChange={onCategoryChange} />
+  const tabs = <CategoryTabs compact counts={embedded ? undefined : tabCounts} category={category} onCategoryChange={onCategoryChange} />
 
   const linked = session.recognition_version && (session.subtitle_batches || session.songs?.length || session.analysis_reports)
   const Reader = linked ? ReadingTimeline : TimelineSection
@@ -274,7 +266,7 @@ function SessionReader({
           range={range}
           onSearch={changeSearch}
           onClearTime={() => changeRange()}
-          categoryTabs={embedded ? tabs : undefined}
+          categoryTabs={tabs}
           actions={actions}
         />
         {atMs !== undefined && (
@@ -403,7 +395,6 @@ function SessionReader({
   if (embedded) return panel
   return (
     <>
-      <TopBar leading={<BackButton />} controls={tabs} />
       <section
         className={cn(
           "immersive-stage immersive-stage--session",
@@ -497,16 +488,14 @@ export function SessionDetailPage({ sessionId, category, onCategoryChange, at }:
     if (visitedUid) recordRecentStreamer(visitedUid)
   }, [visitedUid])
 
-  const topBar = <TopBar leading={<BackButton />} />
-
-  if (session.isPending) return <LoadingPage topBar={topBar} />
+  if (session.isPending) return <LoadingPage />
 
   if (session.isError) {
     const copy = describeSessionError(session.error ?? UNKNOWN_ERROR)
     // 找不到（不存在、已撤回）和参数无效：重试多少次都一样。页面开着的时候被撤回也走这里。
     if (!copy.canRetry) return <SessionNotFound />
     // 已经有数据、只是后台刷新失败：保留内容，不打断正在读的人
-    if (!data) return <ErrorPage topBar={topBar} copy={copy} onRetry={() => void session.refetch()} />
+    if (!data) return <ErrorPage copy={copy} onRetry={() => void session.refetch()} />
   }
 
   // 不是加载中、也没报错却没有数据，按理不会发生；兜底成「找不到」，好过白屏

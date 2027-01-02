@@ -3,14 +3,13 @@ import {
   ChromeLink,
   PageContainer,
   StateView,
-  TopBar,
 } from "@/components/glass"
 import { ApiError, type StreamerProfile } from "@/lib/api"
 import { formatCount, formatDayLabel } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
 import { ChevronLeft, RotateCcw, Star } from "lucide-react"
-import { useNavigate } from "@tanstack/react-router"
+import { Link, useNavigate } from "@tanstack/react-router"
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { toggleFavorite, useFavorites } from "@/lib/favorites"
 import { Classification } from "./Classification"
@@ -240,7 +239,14 @@ export function StreamerHeader({ streamer, tab, backdropUrl }: StreamerHeaderPro
         </div>
       ) : null}
       <div className="immersive-stage__veil" aria-hidden="true" />
-      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 pt-6 sm:gap-6 sm:px-6 sm:pt-8">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 pt-4 sm:gap-5 sm:px-6 sm:pt-5">
+        <Link
+          to="/streamers"
+          className="inline-flex w-fit items-center gap-0.5 text-caption font-medium text-label-secondary transition-colors hover:text-tint"
+        >
+          <ChevronLeft className="size-3.5" aria-hidden="true" />
+          <span>主播名录</span>
+        </Link>
         <ProfileHeader streamer={streamer} backdropUrl={bg} />
         <StreamerTabs uid={streamer.streamer_uid} current={tab} />
       </div>
@@ -278,35 +284,17 @@ export function StreamerUnavailable({ uid, error, onRetry }: { uid: string; erro
   )
 }
 
-/** 主播页三个路由共用的顶栏：返回主播名录 + 站内导航 + 节点状态。 */
-export function StreamerTopBar({ nav }: { nav: ReactNode }) {
-  return (
-    <TopBar
-      nav={nav}
-      status
-      leading={
-        <ChromeLink href="/streamers" variant="bare" icon={<ChevronLeft />} aria-label="返回主播名录">
-          主播
-        </ChromeLink>
-      }
-    />
-  )
-}
-
 /** 路径里不是合法的 UID：不用去问服务端，直接按找不到处理。 */
-export function InvalidStreamerUid({ nav }: { nav: ReactNode }) {
+export function InvalidStreamerUid() {
   return (
-    <>
-      <TopBar nav={nav} />
-      <PageContainer>
-        <StateView
-          state="empty"
-          headingLevel={1}
-          title="找不到这位主播"
-          description="链接里的 UID 不像一个有效的 B 站 UID。"
-          action={<ChromeLink href="/streamers">回到主播名录</ChromeLink>}
-        />
-      </PageContainer>
-    </>
+    <PageContainer>
+      <StateView
+        state="empty"
+        headingLevel={1}
+        title="找不到这位主播"
+        description="链接里的 UID 不像一个有效的 B 站 UID。"
+        action={<ChromeLink href="/streamers">回到主播名录</ChromeLink>}
+      />
+    </PageContainer>
   )
 }

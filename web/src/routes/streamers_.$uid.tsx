@@ -1,7 +1,5 @@
-import { SiteNav } from "@/components/glass"
 import { StreamerDetailPage, InvalidStreamerUid } from "@/components/streamers"
 import { toCategoryFilter, toSearchCategory } from "@/components/session"
-import { SITE_NAV } from "@/lib/nav"
 import {
   parseStreamerUid,
   streamerDetailSearchSchema,
@@ -16,7 +14,7 @@ function StreamerDetailRoute() {
   const parsed = parseStreamerUid(uid)
 
   // 路径里不是 UID（被人手改成别的）：不用去问服务端，直接按找不到处理
-  if (!parsed) return <InvalidStreamerUid nav={<SiteNav items={SITE_NAV} />} />
+  if (!parsed) return <InvalidStreamerUid />
 
   // 兼容旧单日链接。自定义区间必须两端齐全，避免发出无界查询。
   const { day, from, to } = search
@@ -63,7 +61,6 @@ function StreamerDetailRoute() {
         // 页码从 0 开始，URL 上写 1 起，读起来更自然
         void navigate({ resetScroll: false, search: (prev) => ({ ...prev, session: undefined, page: page + 1 }) })
       }}
-      nav={<SiteNav items={SITE_NAV} />}
     />
   )
 }

@@ -60,24 +60,23 @@ function SiteFooter() {
   )
 }
 
-/** 首页与名录共用顶栏，切换时保留导航滑块、焦点和节点状态。 */
+/** 公开页面共用同一套全局顶栏；管理台和开发展示页自带独立顶栏。 */
 function SiteOutlet() {
-  const page = useMatches({
-    select: (matches) => {
-      const id = matches.at(-1)?.routeId
-      return id === "/" || id === "/streamers" ? id : null
-    },
+  const routeId = useMatches({
+    select: (matches) => matches.at(-1)?.routeId ?? null,
   })
-  const previous = useRef(page)
+  const slidePage = routeId === "/" || routeId === "/streamers" ? routeId : null
+  const isStandaloneShell = routeId === "/admin" || routeId === "/showcase"
+  const previous = useRef(slidePage)
   const content = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
     const from = previous.current
-    previous.current = page
-    if (content.current && from && from !== page) {
+    previous.current = slidePage
+    if (content.current && from && from !== slidePage) {
       content.current.dataset.enterFrom = from === "/" ? "right" : "left"
     }
-  }, [page])
+  }, [slidePage])
 
   const navigate = useNavigate()
   const onOpenStreamer = useCallback(
@@ -91,7 +90,7 @@ function SiteOutlet() {
     [navigate],
   )
 
-  if (!page) return <Outlet />
+  if (isStandaloneShell) return <Outlet />
 
   return (
     <>
@@ -100,9 +99,13 @@ function SiteOutlet() {
         controls={<StreamerSearch size="sm" onOpenStreamer={onOpenStreamer} />}
         status
       />
-      <div key={page} ref={content} className="site-page">
+      {slidePage ? (
+        <div key={slidePage} ref={content} className="site-page">
+          <Outlet />
+        </div>
+      ) : (
         <Outlet />
-      </div>
+      )}
     </>
   )
 }
@@ -133,18 +136,15 @@ function AppShell() {
 
 function NotFoundView() {
   return (
-    <>
-      <TopBar nav={<SiteNav items={SITE_NAV} />} />
-      <PageContainer>
-        <StateView
-          state="empty"
-          headingLevel={1}
-          title="找不到这个页面"
-          description="链接可能写错了，或者这一页已经不在了。"
-          action={<ChromeLink href="/">回到首页</ChromeLink>}
-        />
-      </PageContainer>
-    </>
+    <PageContainer>
+      <StateView
+        state="empty"
+        headingLevel={1}
+        title="找不到这个页面"
+        description="链接可能写错了，或者这一页已经不在了。"
+        action={<ChromeLink href="/">回到首页</ChromeLink>}
+      />
+    </PageContainer>
   )
 }
 

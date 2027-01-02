@@ -20,7 +20,7 @@ import {
 } from "@/lib/api"
 import { formatCount, formatDay, formatDayLabel, formatTime } from "@/lib/format"
 import { recordRecentStreamer } from "@/lib/recent-visits"
-import { StreamerHeader, StreamerLoading, StreamerTopBar, StreamerUnavailable } from "@/components/streamers/StreamerHeader"
+import { StreamerHeader, StreamerLoading, StreamerUnavailable } from "@/components/streamers/StreamerHeader"
 import { InlineError } from "@/components/session/InlineError"
 import { IdentificationBadge } from "./IdentificationBadge"
 import {
@@ -75,7 +75,6 @@ export interface StreamerSongsPageProps {
   onSortChange: (sort: RepertoireSort) => void
   onPageChange: (page: number) => void
   onSelectSong: (songId: string | undefined) => void
-  nav: ReactNode
 }
 
 /**
@@ -94,7 +93,6 @@ export function StreamerSongsPage({
   onSortChange,
   onPageChange,
   onSelectSong,
-  nav,
 }: StreamerSongsPageProps) {
   const profile = useStreamerProfile(uid, { days: PROFILE_DAYS })
   const streamer = profile.data?.streamer
@@ -238,23 +236,17 @@ export function StreamerSongsPage({
 
   if (profile.isError && profile.error) {
     return (
-      <>
-        <StreamerTopBar nav={nav} />
-        <PageContainer>
-          <StreamerUnavailable uid={uid} error={profile.error} onRetry={() => void profile.refetch()} />
-        </PageContainer>
-      </>
+      <PageContainer>
+        <StreamerUnavailable uid={uid} error={profile.error} onRetry={() => void profile.refetch()} />
+      </PageContainer>
     )
   }
 
   if (profile.isPending || !streamer) {
     return (
-      <>
-        <StreamerTopBar nav={nav} />
-        <PageContainer>
-          <StreamerLoading tab="songs" />
-        </PageContainer>
-      </>
+      <PageContainer>
+        <StreamerLoading tab="songs" />
+      </PageContainer>
     )
   }
 
@@ -363,7 +355,6 @@ export function StreamerSongsPage({
 
   return (
     <>
-      <StreamerTopBar nav={nav} />
       <StreamerHeader streamer={streamer} tab="songs" />
       <PageContainer className="pt-4 sm:pt-5">
         <section aria-labelledby="songbook-heading" className="min-w-0">

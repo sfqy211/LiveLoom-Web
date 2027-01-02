@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router"
+import { ChevronLeft } from "lucide-react"
 import { PageHeader, StatusBadge } from "@/components/glass"
 import type { SessionDetail } from "@/lib/api"
 import { formatDuration } from "@/lib/format"
@@ -33,11 +35,25 @@ export function SessionCover({ session }: { session: SessionDetail }) {
 
 export function SessionHeader({ session }: { session: SessionDetail }): ReactElement {
   const times = describeSessionTimes(session)
+  const streamerLabel = session.streamer_name || `UID ${session.streamer_uid}`
+  const eyebrow = session.streamer_uid ? (
+    <Link
+      to="/streamers/$uid"
+      params={{ uid: session.streamer_uid }}
+      search={{ range: "30" }}
+      className="inline-flex items-center gap-0.5 text-footnote font-medium text-label-secondary transition-colors hover:text-tint"
+    >
+      <ChevronLeft className="size-3.5" aria-hidden="true" />
+      <span>{streamerLabel}</span>
+    </Link>
+  ) : (
+    session.streamer_name || undefined
+  )
 
   return (
     <PageHeader
       className="mb-0 sm:mb-0"
-      eyebrow={session.streamer_name || undefined}
+      eyebrow={eyebrow}
       title={session.title || "这场直播没有标题"}
       description={
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5">

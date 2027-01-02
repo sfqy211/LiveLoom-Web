@@ -2,7 +2,7 @@ import { ChromeButton, PageContainer, StateView } from "@/components/glass"
 import { useSessionPage, useStreamerProfile, SESSION_PAGE_SIZE } from "@/lib/api"
 import { formatCount, formatDayLabel } from "@/lib/format"
 import { ChevronLeft, ChevronRight } from "lucide-react"
-import { useRef, useState, useEffect, type ReactNode } from "react"
+import { useRef, useState, useEffect } from "react"
 import { recordRecentStreamer } from "@/lib/recent-visits"
 import { ActivityHeatmap } from "./ActivityHeatmap"
 import { describeStreamerError } from "./presenters"
@@ -11,7 +11,7 @@ import { rangeFrom, type RangeValue, type SessionDates } from "./range-values"
 import { SessionPreview } from "@/components/session/SessionDetailPage"
 import type { CategoryFilter } from "@/components/session/session-format"
 import { SessionCard } from "./SessionCard"
-import { StreamerHeader, StreamerTopBar, StreamerUnavailable } from "./StreamerHeader"
+import { StreamerHeader, StreamerUnavailable } from "./StreamerHeader"
 
 /** 点阵覆盖的天数，固定一年。 */
 const HEATMAP_DAYS = 365
@@ -30,8 +30,6 @@ export interface StreamerDetailPageProps {
   /** 场次列表的页码，从 0 开始。 */
   page: number
   onPageChange: (page: number) => void
-  /** 站内导航。 */
-  nav: ReactNode
 }
 
 /**
@@ -52,7 +50,6 @@ export function StreamerDetailPage({
   onDatesChange,
   page,
   onPageChange,
-  nav,
 }: StreamerDetailPageProps) {
   // 点阵固定画一年（和 GitHub 的贡献图一致）：它回答「这个人一年里什么时候来过」，
   // 和下面列表选的时间段是两回事——列表可以缩到 7 天，点阵不该跟着只剩 7 列。
@@ -89,23 +86,17 @@ export function StreamerDetailPage({
 
   if (profile.isError && profile.error) {
     return (
-      <>
-        <StreamerTopBar nav={nav} />
-        <PageContainer>
-          <StreamerUnavailable uid={uid} error={profile.error} onRetry={() => void profile.refetch()} />
-        </PageContainer>
-      </>
+      <PageContainer>
+        <StreamerUnavailable uid={uid} error={profile.error} onRetry={() => void profile.refetch()} />
+      </PageContainer>
     )
   }
 
   if (profile.isPending || !streamer || !profile.data) {
     return (
-      <>
-        <StreamerTopBar nav={nav} />
-        <PageContainer>
-          <StateView state="loading" headingLevel={1} rows={5} />
-        </PageContainer>
-      </>
+      <PageContainer>
+        <StateView state="loading" headingLevel={1} rows={5} />
+      </PageContainer>
     )
   }
 
@@ -113,7 +104,6 @@ export function StreamerDetailPage({
 
   return (
     <>
-      <StreamerTopBar nav={nav} />
       <StreamerHeader streamer={streamer} tab="sessions" backdropUrl={backdropUrl} />
       <PageContainer className="pt-4 sm:pt-5">
         <div className="flex flex-col gap-5">

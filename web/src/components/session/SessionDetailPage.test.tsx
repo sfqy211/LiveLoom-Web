@@ -415,7 +415,13 @@ describe("场次详情页 · 正常", () => {
     expect(toolbar.getByRole("searchbox")).toBeVisible()
     expect(toolbar.getByRole("button", { name: "字幕" })).toBeVisible()
     expect(toolbar.getByRole("button", { name: "紧凑行距" })).toBeVisible()
-    expect(toolbar.queryByRole("tablist")).not.toBeInTheDocument()
+    expect(toolbar.getByRole("tablist", { name: "事件分类" })).toBeVisible()
+    expect(screen.getByRole("navigation", { name: "主导航" })).toBeVisible()
+    expect(screen.getByRole("combobox", { name: "搜索主播" })).toBeVisible()
+    expect(screen.getByRole("link", { name: sessions[0].streamer_name })).toHaveAttribute(
+      "href",
+      expect.stringContaining(`/streamers/${sessions[0].streamer_uid}`),
+    )
     fireEvent.click(toolbar.getByRole("button", { name: "收起演唱" }))
     expect(screen.queryByText("测试歌词")).not.toBeInTheDocument()
     expect(screen.getByText("演唱结束")).toBeInTheDocument()
@@ -776,7 +782,7 @@ describe("场次详情页 · 找不到与错误", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "找不到这场直播" })).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "浏览归档目录" })).toBeInTheDocument()
-    expect(mock.requests.filter((url) => url.pathname !== "/api/v1/ping")).toHaveLength(0)
+    expect(mock.requests.filter((url) => url.pathname !== "/api/v1/ping" && url.pathname !== "/api/v1/announcements")).toHaveLength(0)
   })
 
   it("服务端 404 时显示找不到，并且不再去请求事件、在线、分区", async () => {
