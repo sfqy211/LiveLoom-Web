@@ -1,5 +1,7 @@
 import { ChromeButton, PageContainer, StateView } from "@/components/glass"
 import { useOverview, useSessionPage, useStreamerList, type OverviewRange } from "@/lib/api"
+import { useFavorites } from "@/lib/favorites"
+import { clearRecentStreamers, useRecentStreamers } from "@/lib/recent-visits"
 import { RotateCcw } from "lucide-react"
 import { ActiveStreamersList } from "./ActiveStreamersList"
 import { HeroSpotlight } from "./HeroSpotlight"
@@ -23,6 +25,8 @@ export function OverviewPage({ range }: OverviewPageProps) {
   const overview = useOverview(range)
   const streamerList = useStreamerList({})
   const sessionPage = useSessionPage({ limit: 12 })
+  const recentUids = useRecentStreamers()
+  const favoriteUids = useFavorites()
 
   const streamers = streamerList.data ?? []
   const sessions = sessionPage.data?.sessions ?? []
@@ -63,7 +67,7 @@ export function OverviewPage({ range }: OverviewPageProps) {
     )
   }
 
-  const heroItems = buildHeroItems(streamers, sessions)
+  const heroItems = buildHeroItems(streamers, sessions, { recentUids, favoriteUids })
   const heroPending = overview.isPending && streamerList.isPending && sessionPage.isPending
 
   return (
@@ -72,6 +76,8 @@ export function OverviewPage({ range }: OverviewPageProps) {
         items={heroItems}
         overview={overview.data}
         isPending={heroPending}
+        hasRecent={recentUids.length > 0}
+        onClearRecent={clearRecentStreamers}
       />
 
       <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-10 px-4 pb-16 pt-4 sm:px-6 sm:pt-6">

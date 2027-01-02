@@ -25,7 +25,7 @@ function shiftDay(day: string, offset: number): string | undefined {
 }
 
 const quickButton =
-  "inline-flex min-h-11 items-center rounded-full px-2 sm:px-3 text-subhead font-medium text-tint " +
+  "inline-flex min-h-9 items-center rounded-md px-2 sm:px-2.5 text-subhead font-medium text-tint " +
   "transition-colors hover:bg-row-hover active:bg-row-active disabled:text-label-disabled " +
   "disabled:hover:bg-transparent"
 
@@ -113,7 +113,7 @@ export function DatePicker({ value, range = false, end, onChange, className }: D
           collisionPadding={12}
           aria-label="选择日期"
         >
-          <div className="chrome-surface relative z-50 w-auto max-w-[calc(100vw-24px)] rounded-3xl">
+          <div className="chrome-surface relative z-50 w-auto max-w-[calc(100vw-24px)] rounded-xl">
             <GlassLayer frosted />
             <div className="flex max-h-[var(--radix-popover-content-available-height)] flex-col gap-1 overflow-auto p-2.5">
               <div className="flex items-center gap-1 px-1 pt-0.5">

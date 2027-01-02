@@ -3,7 +3,7 @@ import { useTimelineVirtualizer } from "./timeline/useTimelineVirtualizer"
 import { useTimelineEnd } from "./timeline/useTimelineEnd"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AudioLines, CircleHelp, Music2, Sparkles } from "lucide-react"
-import { ChromeButton } from "@/components/glass"
+import { ChromeButton, ChromeSelect } from "@/components/glass"
 import { useAdminSession, type EventSearch } from "@/lib/api"
 import { defaultClient } from "@/lib/api/client"
 import type { SessionDetail, Source, Sources } from "@/lib/api/schemas"
@@ -282,7 +282,6 @@ function Reader({ viewer, sources, session, events, total, interval, range, revi
       setMessage("版本已更新")
     } catch { setMessage("操作失败，请检查版本状态和权限。") }
   }
-  const style = "max-w-full rounded-lg border border-separator bg-card px-2 py-1 text-footnote text-label transition-colors hover:bg-row-hover focus-visible:border-tint"
   const controls = (
     <div className="session-actions ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
       {!searching && hasCaptions && <ChromeButton size="sm" icon={<AudioLines aria-hidden="true" />} variant={captions ? "filled" : "plain"} onClick={() => flip("captions")} aria-pressed={captions}>字幕</ChromeButton>}
@@ -296,25 +295,51 @@ function Reader({ viewer, sources, session, events, total, interval, range, revi
           ].filter(Boolean).join(" · ")}
         </span>
       )}
-      {runs.length > 0 && <select aria-label="字幕版本" className={style} value={current && preferred && (selected || pref.model || pref.contributor) ? current.run_id : ""}
-        onChange={e => choose(runs.find(r => r.run_id === e.target.value))}>
-        <option value="">自动推荐</option>
-        {runs.map(r => <option key={r.run_id} value={r.run_id}>{label(r)}</option>)}
-      </select>}
-      {ai && analyses.length > 0 && <select className={style} aria-label="总结模型" value={analysis?.run_id ?? ""} onChange={e => {
-        setAiRun(e.target.value)
-        const model = analyses.find(r => r.run_id === e.target.value)?.model ?? ""
-        setAiModel(model)
-        save(channelKey + ".ai", model)
-      }}>
-        {analyses.map(r => <option key={r.run_id} value={r.run_id}>{label(r)}</option>)}
-      </select>}
+      {runs.length > 0 && (
+        <ChromeSelect
+          aria-label="字幕版本"
+          size="sm"
+          className="max-w-full"
+          value={current && preferred && (selected || pref.model || pref.contributor) ? current.run_id : ""}
+          onValueChange={(val) => choose(runs.find((r) => r.run_id === val))}
+          options={[
+            { value: "", label: "自动推荐" },
+            ...runs.map((r) => ({ value: r.run_id, label: label(r) })),
+          ]}
+        />
+      )}
+      {ai && analyses.length > 0 && (
+        <ChromeSelect
+          aria-label="总结模型"
+          size="sm"
+          className="max-w-full"
+          value={analysis?.run_id ?? ""}
+          onValueChange={(val) => {
+            setAiRun(val)
+            const model = analyses.find((r) => r.run_id === val)?.model ?? ""
+            setAiModel(model)
+            save(channelKey + ".ai", model)
+          }}
+          options={analyses.map((r) => ({ value: r.run_id, label: label(r) }))}
+        />
+      )}
       {runs.length > 1 && <ChromeButton size="sm" onClick={() => setCompare(compare === undefined ? Math.max(anchor.current ?? from, current?.start_ms ?? from) : undefined)}>对比版本</ChromeButton>}
-      {!searching && songSources.length > 1 && <select aria-label="演唱来源" className={style} value={songRun ?? ""}
-        onChange={e => { setSongRun(e.target.value); setFolded(new Set()) }}>
-        <option value="">演唱 · 多来源合并</option>
-        {songSources.map(r => <option key={r.run_id} value={r.run_id}>{label(r)}</option>)}
-      </select>}
+      {!searching && songSources.length > 1 && (
+        <ChromeSelect
+          aria-label="演唱来源"
+          size="sm"
+          className="max-w-full"
+          value={songRun ?? ""}
+          onValueChange={(val) => {
+            setSongRun(val)
+            setFolded(new Set())
+          }}
+          options={[
+            { value: "", label: "演唱 · 多来源合并" },
+            ...songSources.map((r) => ({ value: r.run_id, label: label(r) })),
+          ]}
+        />
+      )}
       {!searching && songs.length > 0 && <ChromeButton size="sm" icon={<Music2 aria-hidden="true" />} onClick={() => setFolded(folded.size === songs.length ? new Set() : new Set(songs.map(s => s.start_ms)))}>
         {folded.size === songs.length ? "展开演唱" : "收起演唱"}
       </ChromeButton>}
@@ -332,12 +357,28 @@ function Reader({ viewer, sources, session, events, total, interval, range, revi
           {current.gaps != null && " · 间隔 " + current.gaps + " 处"}
         </summary>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <select aria-label="记忆范围" value={scope} className={style} onChange={e => setScope(e.target.value)}>
-            <option value="channel">对此 UP 主记住</option><option value="once">仅本次</option><option value="global">全局默认</option>
-          </select>
-          <select aria-label="记忆内容" value={mode} className={style} onChange={e => setMode(e.target.value)}>
-            <option value="both">上传者和模型</option><option value="contributor">仅上传者</option><option value="model">仅模型</option>
-          </select>
+          <ChromeSelect
+            aria-label="记忆范围"
+            size="sm"
+            value={scope}
+            onValueChange={setScope}
+            options={[
+              { value: "channel", label: "对此 UP 主记住" },
+              { value: "once", label: "仅本次" },
+              { value: "global", label: "全局默认" },
+            ]}
+          />
+          <ChromeSelect
+            aria-label="记忆内容"
+            size="sm"
+            value={mode}
+            onValueChange={setMode}
+            options={[
+              { value: "both", label: "上传者和模型" },
+              { value: "contributor", label: "仅上传者" },
+              { value: "model", label: "仅模型" },
+            ]}
+          />
           <ChromeButton size="sm" onClick={() => choose(current)}>记住当前版本</ChromeButton>
           <ChromeButton size="sm" onClick={() => choose()}>恢复自动推荐</ChromeButton>
           {sources?.moderator && <ChromeButton size="sm" onClick={() => void moderate(current.pinned ? "unpin" : "pin")}>{current.pinned ? "取消置顶" : "复核置顶"}</ChromeButton>}

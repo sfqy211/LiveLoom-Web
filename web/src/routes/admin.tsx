@@ -73,15 +73,13 @@ function AdminRoute() {
 export const Route = createFileRoute("/admin")({
   validateSearch: (search): { scope?: string; tab?: AdminScopeTab } => {
     const rawScope = search.scope
-    const scope = typeof rawScope === "string" && (rawScope === "all" || parseStreamerUid(rawScope))
-      ? rawScope
-      : undefined
+    const scope = typeof rawScope === "string" ? parseStreamerUid(rawScope) ?? undefined : undefined
     if (!scope) return {}
     const rawTab = search.tab
     const tab = typeof rawTab === "string" && SCOPE_TABS.has(rawTab)
       ? (rawTab as AdminScopeTab)
       : undefined
-    if (!tab || tab === "sessions" || (scope === "all" && tab === "repertoire")) {
+    if (!tab || tab === "sessions") {
       return { scope }
     }
     return { scope, tab }

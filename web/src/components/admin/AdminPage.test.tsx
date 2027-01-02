@@ -236,14 +236,12 @@ describe("AdminDashboard · 已登录", () => {
     expect(items).toHaveLength(0)
   })
 
-  it("默认先选择主播，保留编辑归属入口", async () => {
+  it("默认展示主播列表与编辑归属入口，顶栏不再放选择主播和全部场次", async () => {
     await renderAdmin("/admin", { authenticated: true })
 
-    // 等页签本身出现：它只在面板真正渲染后才有（骨架里的 h1 是 sr-only 的）
-    expect(await screen.findByRole("button", { name: "选择主播" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    )
+    expect(await screen.findByRole("heading", { name: "主播列表" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "选择主播" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "全部场次" })).not.toBeInTheDocument()
     expect(await screen.findByText("夜航星")).toBeInTheDocument()
     expect(screen.getAllByRole("button", { name: "编辑归属" }).length).toBeGreaterThan(0)
   })
@@ -264,7 +262,6 @@ describe("AdminDashboard · 已登录", () => {
     const user = userEvent.setup()
     const { router } = await renderAdmin("/admin?scope=433351", { authenticated: true })
     await screen.findByText("1 场，其中 0 场已撤回")
-    expect(screen.getByRole("button", { name: "选择主播" })).toHaveAttribute("aria-pressed", "false")
     const contentNav = screen.getByRole("group", { name: "主播内容导航" })
     expect(within(contentNav).getByRole("button", { name: "场次" })).toHaveAttribute("aria-pressed", "true")
     expect(within(contentNav).getByRole("button", { name: "歌单" })).toBeInTheDocument()
@@ -286,9 +283,10 @@ describe("AdminDashboard · 已登录", () => {
     expect(router.state.location.search.scope).toBe("999888")
   })
 
-  it("点选主播后按 UID 查场次，切到全部场次时移除 UID", async () => {
+  it("点选主播后按 UID 查场次，旧 ?scope=all 链接降级回主播列表", async () => {
     const user = userEvent.setup()
-    const { router } = await renderAdmin("/admin", { authenticated: true })
+    const { router } = await renderAdmin("/admin?scope=all", { authenticated: true })
+    expect(await screen.findByRole("heading", { name: "主播列表" })).toBeInTheDocument()
     const row = await screen.findByRole("button", { name: /夜航星/ })
     expect(adminSessionRequests()).toHaveLength(0)
     await user.click(row)
@@ -296,14 +294,11 @@ describe("AdminDashboard · 已登录", () => {
     expect(adminSessionRequests().at(-1)?.searchParams.get("uid")).toBe("433351")
     expect(router.state.location.search.scope).toBe("433351")
     expect(screen.getAllByRole("listitem")).toHaveLength(1)
-    await user.click(screen.getByRole("button", { name: "全部场次" }))
-    expect(await screen.findByText("3 场，其中 1 场已撤回")).toBeInTheDocument()
-    expect(adminSessionRequests().at(-1)?.searchParams.has("uid")).toBe(false)
   })
 
-  it("用首页搜索框选择主播，可以恢复已撤回的场次并返回名录", async () => {
+  it("用搜索框选择主播，可以恢复已撤回的场次并返回列表", async () => {
     const user = userEvent.setup()
-    await renderAdmin("/admin?scope=all", { authenticated: true })
+    await renderAdmin("/admin", { authenticated: true })
     await user.type(await screen.findByRole("combobox", { name: "搜索主播" }), "小梦")
     await screen.findByRole("option", { name: /小梦不睡觉/ })
     await user.keyboard("{Enter}")
@@ -314,24 +309,21 @@ describe("AdminDashboard · 已登录", () => {
     await user.click(screen.getByRole("button", { name: "编辑归属" }))
     expect(await screen.findByRole("dialog")).toHaveTextContent("小梦不睡觉")
     await user.keyboard("{Escape}")
-    await user.click(screen.getByRole("button", { name: "选择主播" }))
+    await user.click(screen.getByRole("link", { name: "返回主播列表" }))
     expect(await screen.findByText("夜航星")).toBeInTheDocument()
   })
 
-  it("切到「全部场次」页签：列出场次、标出已撤回的那一场", async () => {
+  it("进入主播工作区查看场次：标出已撤回的那一场", async () => {
     const user = userEvent.setup()
     await renderAdmin("/admin", { authenticated: true })
 
-    await user.click(await screen.findByRole("button", { name: "全部场次" }))
+    await user.click(await screen.findByRole("button", { name: /小梦不睡觉/ }))
 
-    // 三场都在（含撤回），其中一场带标记
     expect(await screen.findByText("已撤回")).toBeInTheDocument()
     const rows = screen.getAllByRole("listitem")
-    expect(rows).toHaveLength(3)
-    // 撤回的那一场给的是「恢复」，其余给「撤回」
+    expect(rows).toHaveLength(1)
     const restore = screen.getByRole("button", { name: "恢复" })
     expect(within(restore.closest("li") as HTMLElement).getByText("已撤回")).toBeInTheDocument()
-    expect(screen.getAllByRole("button", { name: "撤回" })).toHaveLength(2)
   })
 
   it("撤回一场：调用 DELETE，并把已撤回数刷新", async () => {
@@ -345,7 +337,7 @@ describe("AdminDashboard · 已登录", () => {
       }),
     })
 
-    await user.click(await screen.findByRole("button", { name: "全部场次" }))
+    await user.click(await screen.findByRole("button", { name: /夜航星/ }))
     const withdrawButtons = await screen.findAllByRole("button", { name: "撤回" })
     await user.click(withdrawButtons[0])
 
@@ -369,7 +361,7 @@ describe("AdminDashboard · 已登录", () => {
       }),
     })
 
-    await user.click(await screen.findByRole("button", { name: "全部场次" }))
+    await user.click(await screen.findByRole("button", { name: /小梦不睡觉/ }))
     await user.click(await screen.findByRole("button", { name: "恢复" }))
 
     await waitFor(() => expect(calls).toHaveLength(1))
@@ -383,7 +375,7 @@ describe("AdminDashboard · 已登录", () => {
       withdrawResponder: http.delete("*/api/v1/admin/sessions/:id", () => responses.notFound()),
     })
 
-    await user.click(await screen.findByRole("button", { name: "全部场次" }))
+    await user.click(await screen.findByRole("button", { name: /夜航星/ }))
     const withdrawButtons = await screen.findAllByRole("button", { name: "撤回" })
     await user.click(withdrawButtons[0])
 

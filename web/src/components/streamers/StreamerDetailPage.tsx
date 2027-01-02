@@ -2,7 +2,8 @@ import { ChromeButton, PageContainer, StateView } from "@/components/glass"
 import { useSessionPage, useStreamerProfile, SESSION_PAGE_SIZE } from "@/lib/api"
 import { formatCount, formatDayLabel } from "@/lib/format"
 import { ChevronLeft, ChevronRight } from "lucide-react"
-import { useRef, useState, type ReactNode } from "react"
+import { useRef, useState, useEffect, type ReactNode } from "react"
+import { recordRecentStreamer } from "@/lib/recent-visits"
 import { ActivityHeatmap } from "./ActivityHeatmap"
 import { describeStreamerError } from "./presenters"
 import { RangeFilter } from "./RangeFilter"
@@ -58,6 +59,11 @@ export function StreamerDetailPage({
   // 三个页签共用同一份资料缓存：切到歌单或日程时头部不用重新加载。
   const profile = useStreamerProfile(uid, { days: HEATMAP_DAYS })
   const streamer = profile.data?.streamer
+  const visitedUid = streamer?.streamer_uid
+
+  useEffect(() => {
+    if (visitedUid) recordRecentStreamer(visitedUid)
+  }, [visitedUid])
 
   const day = dates && dates.from === dates.to ? dates.from : undefined
   const to = dates?.to ?? profile.data?.end_day

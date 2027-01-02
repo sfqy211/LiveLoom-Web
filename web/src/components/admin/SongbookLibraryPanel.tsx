@@ -1,6 +1,6 @@
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { ChromeButton, MaterialCard, SearchField, StateView } from "@/components/glass"
+import { ChromeButton, ChromeSelect, MaterialCard, SearchField, StateView } from "@/components/glass"
 import {
   useCreateLibrarySong,
   useDeleteLibrarySong,
@@ -32,7 +32,7 @@ import {
 } from "./songbook-copy"
 import { SongbookStatsBar } from "./SongbookStatsBar"
 import { useDebouncedValue } from "./use-debounced"
-import { Field, SELECT_CLASS, TEXTAREA_CLASS } from "./Field"
+import { Field, TEXTAREA_CLASS } from "./Field"
 
 type DialogState = { kind: "create" } | { kind: "edit" | "delete"; song: LibrarySongAdmin }
 
@@ -293,17 +293,14 @@ function LibrarySongDialog({ song, onClose }: { song?: LibrarySongAdmin; onClose
           <fieldset className="grid min-w-0 gap-2 rounded-xl border border-separator p-3">
             <legend className="px-1 text-footnote font-medium text-label">搜索歌词（可选）</legend>
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <ChromeSelect
                 aria-label="歌词源"
-                className={SELECT_CLASS}
                 value={provider}
                 disabled={saving || lookup.isPending}
-                onChange={(event) => setProvider(event.target.value as LookupProvider)}
-              >
-                {LOOKUP_PROVIDERS.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
+                onValueChange={(next) => setProvider(next as LookupProvider)}
+                options={LOOKUP_PROVIDERS}
+                className="min-w-36"
+              />
               <div className="min-w-0 flex-1 basis-40">
                 <Input
                   aria-label="搜索用的歌手"

@@ -14,6 +14,7 @@ import {
   StatusBadge,
   TopBar,
 } from "@/components/glass"
+import { StyleCompare } from "./style-compare"
 import { cn } from "@/lib/utils"
 
 type Category = "all" | "chat" | "gift" | "activity"
@@ -38,6 +39,7 @@ function Section(props: { title: string; children: React.ReactNode }) {
 
 /** 开发时对照用的组件总览。只在开发服务器里存在，不会进生产构建。 */
 export default function Showcase() {
+  const [tab, setTab] = useState<"compare" | "legacy">("compare")
   const [category, setCategory] = useState<Category>("all")
   const [query, setQuery] = useState("")
   const [day, setDay] = useState<string | undefined>()
@@ -58,10 +60,30 @@ export default function Showcase() {
         }
       />
       <PageContainer>
-        <PageHeader
-          title="组件总览"
-          description="开发时对照用的组件清单，只在开发服务器里存在。"
-        />
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+          <PageHeader
+            className="mb-0 sm:mb-0"
+            title={tab === "compare" ? "组件库与样式对比" : "组件总览"}
+            description={
+              tab === "compare"
+                ? "开发预览页：并排对比当前大圆角风格与其他主流组件库风格（表格、下拉框、滚动条、表单）。不会打进生产构建。"
+                : "开发时对照用的组件清单，只在开发服务器里存在。"
+            }
+          />
+          <SegmentedControl
+            options={[
+              { value: "compare", label: "样式与组件库对比" },
+              { value: "legacy", label: "原有组件总览" },
+            ]}
+            value={tab}
+            onChange={setTab}
+            aria-label="预览页视图"
+            size="sm"
+          />
+        </div>
+        {tab === "compare" ? (
+          <StyleCompare />
+        ) : (
         <div className="flex flex-col gap-6">
           <Section title="按钮">
             <ChromeButton>默认</ChromeButton>
@@ -155,6 +177,7 @@ export default function Showcase() {
             </ol>
           </MaterialCard>
         </div>
+        )}
       </PageContainer>
     </>
   )

@@ -40,7 +40,7 @@ function SiteFooter() {
           <DialogTrigger className="min-h-11 hover:text-tint">
             关于
           </DialogTrigger>
-          <DialogContent className="rounded-2xl">
+          <DialogContent className="rounded-xl">
             <DialogTitle className="flex items-center gap-2">
               <BrandMark className="size-5 text-tint" />
               关于万象台

@@ -12,6 +12,8 @@ export interface HeroSpotlightProps {
   items: readonly HeroItem[]
   overview: Overview | undefined
   isPending: boolean
+  hasRecent?: boolean
+  onClearRecent?: () => void
 }
 
 function HeroDestination({
@@ -54,6 +56,8 @@ export function HeroSpotlight({
   items,
   overview,
   isPending,
+  hasRecent = false,
+  onClearRecent,
 }: HeroSpotlightProps) {
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [failedUrls, setFailedUrls] = useState<Readonly<Record<string, boolean>>>({})
@@ -97,21 +101,46 @@ export function HeroSpotlight({
 
             {active ? (
               <div className="flex min-w-0 flex-col gap-2">
-                <p className="eyebrow inline-flex items-center gap-2 text-label-secondary">
-                  {active.live ? (
-                    <>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <p className="eyebrow inline-flex items-center gap-2 text-label-secondary">
+                    {active.live ? (
                       <span className="size-1.5 rounded-full bg-tint-fill" aria-hidden="true" />
+                    ) : null}
+                    {active.reason === "recent" ? (
+                      <span>
+                        最近看过
+                        {active.live
+                          ? ` · 直播中${active.onlinePeak !== null && active.onlinePeak > 0 ? ` · ${formatCount(active.onlinePeak)} 在看` : ""}`
+                          : ""}
+                      </span>
+                    ) : active.reason === "favorite" ? (
+                      <span>
+                        已收藏
+                        {active.live
+                          ? ` · 直播中${active.onlinePeak !== null && active.onlinePeak > 0 ? ` · ${formatCount(active.onlinePeak)} 在看` : ""}`
+                          : ""}
+                      </span>
+                    ) : active.live ? (
                       <span>
                         此刻最热
-                        {active.onlinePeak !== null
+                        {active.onlinePeak !== null && active.onlinePeak > 0
                           ? ` · ${formatCount(active.onlinePeak)} 在看`
                           : ""}
                       </span>
-                    </>
-                  ) : (
-                    <span>近期热门场次</span>
-                  )}
-                </p>
+                    ) : (
+                      <span>近期热门场次</span>
+                    )}
+                  </p>
+                  {active.reason === "recent" && hasRecent && onClearRecent ? (
+                    <button
+                      type="button"
+                      onClick={onClearRecent}
+                      className="cursor-pointer rounded-sm text-caption text-label-tertiary transition-colors hover:text-label focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    >
+                      清除记录
+                    </button>
+                  ) : null}
+                </div>
 
                 <HeroDestination
                   item={active}
@@ -124,7 +153,7 @@ export function HeroSpotlight({
               </div>
             ) : isPending ? (
               <div className="flex flex-col gap-2.5" aria-hidden="true">
-                <div className="h-4 w-32 animate-pulse rounded-full bg-label/10" />
+                <div className="h-4 w-32 animate-pulse rounded-md bg-label/10" />
                 <div className="h-9 w-4/5 animate-pulse rounded-lg bg-label/10 sm:h-11" />
                 <div className="h-9 w-3/5 animate-pulse rounded-lg bg-label/10 sm:hidden" />
               </div>
@@ -144,20 +173,20 @@ export function HeroSpotlight({
                   to="/streamers/$uid"
                   params={{ uid: active.streamerUid }}
                   search={{ range: "30" }}
-                  className="inline-flex min-w-0 items-center gap-2 rounded-full pr-1 text-subhead font-medium text-label transition-colors hover:text-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="inline-flex min-w-0 items-center gap-2 rounded-md pr-1 text-subhead font-medium text-label transition-colors hover:text-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <StreamerAvatar src={active.avatarUrl} className="size-6 rounded-full" />
                   <span className="truncate">{active.streamerName}</span>
                 </Link>
                 <HeroDestination
                   item={active}
-                  className="inline-flex items-center rounded-full border border-separator bg-card/70 px-3.5 py-1 text-footnote font-medium text-label transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="inline-flex items-center rounded-md bg-tint-fill px-4 py-1.5 text-footnote font-medium text-tint-foreground shadow-xs transition hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   {active.sessionId ? "查看场次" : "进入主页"}
                 </HeroDestination>
               </div>
             ) : isPending ? (
-              <div className="h-8 w-44 animate-pulse rounded-full bg-label/10" aria-hidden="true" />
+              <div className="h-8 w-44 animate-pulse rounded-md bg-label/10" aria-hidden="true" />
             ) : null}
 
             {/* 单行静默遥测条 */}
@@ -172,7 +201,7 @@ export function HeroSpotlight({
                 ) : null}
               </div>
             ) : isPending ? (
-              <div className="h-4 w-56 animate-pulse rounded-full bg-label/10" aria-hidden="true" />
+              <div className="h-4 w-56 animate-pulse rounded-md bg-label/10" aria-hidden="true" />
             ) : null}
           </div>
 
@@ -219,7 +248,7 @@ export function HeroSpotlight({
                         直播中
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-black/58 px-2.5 py-0.5 text-caption font-medium text-white backdrop-blur-md">
+                      <span className="inline-flex items-center gap-1.5 rounded-md bg-black/58 px-2 py-0.5 text-caption font-medium text-white backdrop-blur-md">
                         <Radio className="size-3" aria-hidden="true" />
                         近期归档
                       </span>
@@ -239,7 +268,7 @@ export function HeroSpotlight({
                         </span>
                       </div>
                       <span className="shrink-0 text-caption tabular-nums text-white/80">
-                        {active.live && active.onlinePeak !== null
+                        {active.live && active.onlinePeak !== null && active.onlinePeak > 0
                           ? `${formatCount(active.onlinePeak)} 在看`
                           : `${formatCount(active.eventCount)} 事件`}
                       </span>
@@ -263,7 +292,7 @@ export function HeroSpotlight({
                           aria-pressed={isActive}
                           onClick={() => setSelectedIndex(index)}
                           className={cn(
-                            "h-1.5 rounded-full transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                            "h-1.5 rounded-sm transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                             isActive
                               ? "w-7 bg-tint-fill"
                               : "w-3.5 bg-label/25 hover:bg-label/45",

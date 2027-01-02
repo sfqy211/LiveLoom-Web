@@ -4,6 +4,7 @@ import { Star } from "lucide-react"
 import { Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { formatCount, formatDayLabel } from "@/lib/format"
+import { toggleFavorite } from "@/lib/favorites"
 import { formatArchiveDay } from "@danmaku-kit/ui/display"
 import { Classification } from "./Classification"
 import { streamerName } from "./presenters"
@@ -82,13 +83,13 @@ export function StreamerTile({ streamer, saved }: StreamerTileProps) {
       : clockSpan(sinceLast)
 
   return (
-    <li className="w-full">
+    <li className="relative w-full">
       <Link
         to="/streamers/$uid"
         params={{ uid: streamer.streamer_uid }}
         title={name}
         className={cn(
-          "flex h-full flex-col rounded-xl border bg-card transition-colors",
+          "flex h-full flex-col rounded-lg border bg-card transition-colors",
           "hover:border-tint/50",
           streamer.live ? "border-tint/40" : "border-border",
         )}
@@ -100,18 +101,13 @@ export function StreamerTile({ streamer, saved }: StreamerTileProps) {
             className={cn("self-start", streamer.live && "ring-1 ring-primary-fill/50")}
           />
           <div className="flex min-w-0 flex-1 flex-col">
-            {/* 名字一行；直播状态放这一行的最右 */}
-            <p className="flex items-start gap-1.5">
+            {/* 名字一行；直播状态放这一行的最右，右侧预留收藏按钮位置 */}
+            <p className="flex items-start gap-1.5 pr-6">
               <span className="min-w-0 flex-1 truncate text-footnote font-semibold leading-tight text-label">
                 {name}
               </span>
-              <Star
-                role="img"
-                aria-label={saved ? "已收藏" : "未收藏"}
-                className={cn("mt-px size-3.5 shrink-0", saved ? "fill-current text-tint" : "text-label-tertiary")}
-              />
               {streamer.live ? (
-                <span className="mt-px inline-flex shrink-0 items-center gap-1 rounded-full bg-tint/12 px-1.5 py-px text-[10px] font-medium leading-tight text-tint">
+                <span className="mt-px inline-flex shrink-0 items-center gap-1 rounded-md bg-tint/12 px-1.5 py-px text-[10px] font-medium leading-tight text-tint">
                   <span aria-hidden="true" className="size-1.5 rounded-full bg-primary-fill" />
                   直播中
                 </span>
@@ -161,6 +157,19 @@ export function StreamerTile({ streamer, saved }: StreamerTileProps) {
           </div>
         </dl>
       </Link>
+      <button
+        type="button"
+        onClick={() => toggleFavorite(streamer.streamer_uid)}
+        aria-pressed={saved}
+        aria-label={saved ? `取消收藏 ${name}` : `收藏 ${name}`}
+        title={saved ? "取消收藏（只保存在此浏览器）" : "收藏主播（只保存在此浏览器）"}
+        className={cn(
+          "absolute top-[7px] right-1.5 z-10 inline-flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          saved ? "text-tint" : "text-label-tertiary hover:text-label",
+        )}
+      >
+        <Star aria-hidden="true" className={cn("size-3.5", saved && "fill-current")} />
+      </button>
     </li>
   )
 }

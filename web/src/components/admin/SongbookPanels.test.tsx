@@ -104,7 +104,7 @@ const openLibrary = async (user: ReturnType<typeof userEvent.setup>) => {
 }
 
 const openReviews = async (user: ReturnType<typeof userEvent.setup>) => {
-  await user.click(await screen.findByRole("button", { name: "全部场次" }))
+  await user.click(await screen.findByRole("button", { name: /夜航星/ }))
   await user.click(await screen.findByRole("button", { name: "演唱识别" }))
   await screen.findByRole("heading", { level: 2, name: "演唱识别" })
 }
@@ -412,7 +412,7 @@ describe("演唱识别面板", () => {
     await user.click(within(card).getByRole("button", { name: "查看区间内字幕（14 字）" }))
     expect(within(card).getByText("故事的小黄花 从出生那年就飘着")).toBeInTheDocument()
 
-    expect(screen.getByRole("combobox", { name: "识别状态" })).toHaveValue("review")
+    expect(screen.getByRole("combobox", { name: "识别状态" })).toHaveTextContent("待确认")
   })
 
   it("确认、选这个、都不是、重置：各自 PUT 到 matches/{song_id}，body 不同，之后刷新列表与统计", async () => {
@@ -482,19 +482,21 @@ describe("演唱识别面板", () => {
     await waitFor(() => expect(within(card).queryByRole("group", { name: "搜索曲库纠正" })).not.toBeInTheDocument())
   })
 
-  it("筛选：状态下拉与主播 UID 写进请求", async () => {
+  it("筛选：状态下拉、关键词与锁定的主播 UID 写进请求", async () => {
     const user = userEvent.setup()
     await renderAdmin()
     await openReviews(user)
     await screen.findByRole("article")
 
-    await user.selectOptions(screen.getByRole("combobox", { name: "识别状态" }), "none")
-    await user.type(screen.getByRole("textbox", { name: "主播 UID" }), "433351")
+    await user.click(screen.getByRole("combobox", { name: "识别状态" }))
+    await user.click(await screen.findByRole("option", { name: "未识别" }))
+    await user.type(screen.getByRole("textbox", { name: "关键词" }), "晴天")
 
     await waitFor(() => {
       const url = reviewRequests().at(-1)
       expect(url?.searchParams.get("status")).toBe("none")
       expect(url?.searchParams.get("streamer_uid")).toBe("433351")
+      expect(url?.searchParams.get("q")).toBe("晴天")
     })
   })
 
@@ -538,7 +540,8 @@ describe("演唱识别面板", () => {
     // 换成某一场
     await user.click(screen.getByRole("button", { name: "重新识别" }))
     const again = await screen.findByRole("dialog")
-    await user.selectOptions(within(again).getByRole("combobox", { name: "重扫范围" }), "session")
+    await user.click(within(again).getByRole("combobox", { name: "重扫范围" }))
+    await user.click(await screen.findByRole("option", { name: "某一场" }))
     await user.type(within(again).getByRole("textbox", { name: "场次 ID" }), sessions[0].session_id.toUpperCase())
     await user.click(within(again).getByRole("button", { name: "开始重扫" }))
     await waitFor(() => expect(rescans.calls).toHaveLength(2))
@@ -553,7 +556,8 @@ describe("演唱识别面板", () => {
     await user.click(screen.getByRole("button", { name: "重新识别" }))
     const dialog = await screen.findByRole("dialog")
 
-    await user.selectOptions(within(dialog).getByRole("combobox", { name: "重扫范围" }), "all")
+    await user.click(within(dialog).getByRole("combobox", { name: "重扫范围" }))
+    await user.click(await screen.findByRole("option", { name: "全部" }))
     expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "开始重扫" }))
 

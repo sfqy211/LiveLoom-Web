@@ -41,7 +41,7 @@ export function SiteNav({ items, className }: SiteNavProps) {
             to={item.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "relative z-10 inline-flex h-8 items-center justify-center rounded-full px-3 text-footnote transition-colors sm:px-5",
+              "relative z-10 inline-flex h-8 items-center justify-center rounded-md px-3 text-footnote transition-colors sm:px-5",
               active ? "font-semibold text-label" : "text-label-secondary hover:text-label",
             )}
           >

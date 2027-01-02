@@ -1,6 +1,6 @@
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { ChromeButton, MaterialCard, SearchField, SegmentedControl, StateView } from "@/components/glass"
+import { ChromeButton, ChromeSelect, MaterialCard, SearchField, SegmentedControl, StateView } from "@/components/glass"
 import {
   useAdminRepertoire,
   useCreateRepertoireSong,
@@ -35,7 +35,7 @@ import {
 } from "lucide-react"
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react"
 import { toast } from "sonner"
-import { Field, SELECT_CLASS, TEXTAREA_CLASS } from "./Field"
+import { Field, TEXTAREA_CLASS } from "./Field"
 import {
   describeRepertoireError,
   normalizeClipUrl,
@@ -172,22 +172,23 @@ export function StreamerRepertoirePanel({
             <div className="min-w-0 flex-1 basis-56">
               <label className="grid gap-1">
                 <span className="text-footnote text-label-secondary">选择主播</span>
-                <select
+                <ChromeSelect
                   aria-label="选择主播"
-                  className={SELECT_CLASS}
                   value={currentStreamer ? effectiveUid : ""}
-                  onChange={(event) => chooseUid(event.currentTarget.value)}
-                >
-                  {!currentStreamer && effectiveUid && (
-                    <option value="">自定义 UID：{effectiveUid}</option>
-                  )}
-                  {(streamers.data ?? []).map((s) => (
-                    <option key={s.streamer_uid} value={s.streamer_uid}>
-                      {streamerName(s)}（UID {s.streamer_uid}）
-                    </option>
-                  ))}
-                  {!streamers.data?.length && <option value="">暂无已收录主播</option>}
-                </select>
+                  onValueChange={chooseUid}
+                  placeholder="暂无已收录主播"
+                  className="w-full"
+                  options={[
+                    ...(!currentStreamer && effectiveUid
+                      ? [{ value: "", label: `自定义 UID：${effectiveUid}` }]
+                      : []),
+                    ...(streamers.data ?? []).map((s) => ({
+                      value: s.streamer_uid,
+                      label: `${streamerName(s)}（UID ${s.streamer_uid}）`,
+                    })),
+                    ...(!streamers.data?.length ? [{ value: "", label: "暂无已收录主播", disabled: true }] : []),
+                  ]}
+                />
               </label>
             </div>
             <form onSubmit={applyCustomUid} className="flex flex-wrap items-end gap-2">
@@ -254,18 +255,14 @@ export function StreamerRepertoirePanel({
                 onChange={setInput}
               />
             </div>
-            <select
+            <ChromeSelect
               aria-label="来源筛选"
-              className={`${SELECT_CLASS} h-9 min-w-28 text-footnote`}
+              size="sm"
+              className="min-w-28"
               value={sourceFilter}
-              onChange={(event) => setSourceFilter(event.currentTarget.value as "all" | RepertoireSource)}
-            >
-              {SOURCE_FILTERS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              onValueChange={(next) => setSourceFilter(next as "all" | RepertoireSource)}
+              options={SOURCE_FILTERS}
+            />
             <ChromeButton
               size="sm"
               aria-pressed={includeHidden}
@@ -888,16 +885,18 @@ function ImportRepertoireDialog({ uid, onClose }: { uid: string; onClose: () => 
             )}
             <div className="ml-auto flex items-center gap-2">
               <span className="text-caption text-label-secondary">冲突处理</span>
-              <select
+              <ChromeSelect
                 aria-label="冲突处理"
-                className={`${SELECT_CLASS} h-9 min-w-28 text-footnote`}
+                size="sm"
+                className="min-w-28"
                 value={mode}
                 disabled={importer.isPending}
-                onChange={(event) => setMode(event.currentTarget.value as "merge" | "overwrite")}
-              >
-                <option value="merge">跳过已有</option>
-                <option value="overwrite">覆盖已有</option>
-              </select>
+                onValueChange={(next) => setMode(next as "merge" | "overwrite")}
+                options={[
+                  { value: "merge", label: "跳过已有" },
+                  { value: "overwrite", label: "覆盖已有" },
+                ]}
+              />
             </div>
           </div>
 

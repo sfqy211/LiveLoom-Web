@@ -18,7 +18,7 @@ function BigNumber({ value, unit }: { value: string; unit?: string }) {
 /** 右上角的类别图标。装饰性质，不承载数值。 */
 function CornerIcon({ Icon }: { Icon: LucideIcon }) {
   return (
-    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-tint/10 text-tint">
+    <span className="grid size-8 shrink-0 place-items-center rounded-md bg-tint/10 text-tint">
       <Icon className="size-4" aria-hidden="true" />
     </span>
   )
@@ -93,7 +93,7 @@ export function StatCards({ overview, className }: StatCardsProps) {
       {cards.map((card) => (
         <div
           key={card.label}
-          className="material flex min-w-0 flex-col gap-1 rounded-2xl px-3 py-3 sm:px-4"
+          className="material flex min-w-0 flex-col gap-1 rounded-lg px-3 py-3 sm:px-4"
         >
           <div className="flex items-start justify-between gap-2">
             <p className="flex items-center gap-1.5 text-footnote text-label-secondary">

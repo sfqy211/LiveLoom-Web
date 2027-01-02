@@ -43,6 +43,7 @@ export function describeOverviewError(error: ApiError): { title: string; descrip
 
 export interface HeroItem {
   key: string
+  reason: "recent" | "favorite" | "hot" | "archive"
   live: boolean
   title: string
   streamerUid: string
@@ -136,15 +137,64 @@ export function buildLatestSessionByUid(
 
 /**
  * 组装焦点舞台的 1–4 条候选项：
- * - 有人在播：优先取在播主播，按 `online_peak`、`event_count` 降序，并匹配其最新场次；
- * - 无人开播：回退到最新 4 条归档场次。
+ * - 有本地访问记录或收藏且匹配当前收录名录时优先展示（在播排前，其余按访问/收藏顺序）；
+ * - 否则有人在播时取在播主播（按 `online_peak`、`event_count` 降序）；
+ * - 无人开播时回退到最新 4 条归档场次。
  */
 export function buildHeroItems(
   streamers: readonly StreamerSummary[],
   sessions: readonly SessionSummary[],
+  options?: {
+    recentUids?: readonly string[]
+    favoriteUids?: readonly string[]
+  },
 ): HeroItem[] {
   const streamerByUid = new Map(streamers.map((streamer) => [streamer.streamer_uid, streamer]))
   const latestSessionByUid = buildLatestSessionByUid(sessions)
+
+  const personalCandidates: Array<{ streamer: StreamerSummary; reason: "recent" | "favorite" }> = []
+  const seen = new Set<string>()
+  for (const uid of options?.recentUids ?? []) {
+    if (seen.has(uid)) continue
+    const streamer = streamerByUid.get(uid)
+    if (!streamer) continue
+    seen.add(uid)
+    personalCandidates.push({ streamer, reason: "recent" })
+  }
+  for (const uid of options?.favoriteUids ?? []) {
+    if (seen.has(uid)) continue
+    const streamer = streamerByUid.get(uid)
+    if (!streamer) continue
+    seen.add(uid)
+    personalCandidates.push({ streamer, reason: "favorite" })
+  }
+
+  if (personalCandidates.length > 0) {
+    // 个人列表里正在直播的置顶，其余保持原有访问 / 收藏顺序
+    const ordered = [
+      ...personalCandidates.filter((item) => item.streamer.live),
+      ...personalCandidates.filter((item) => !item.streamer.live),
+    ].slice(0, 4)
+    return ordered.map(({ streamer, reason }) => {
+      const matched = latestSessionByUid.get(streamer.streamer_uid)
+      return {
+        key: `${reason}-${streamer.streamer_uid}`,
+        reason,
+        live: streamer.live,
+        title: matched?.title.trim() || streamer.title.trim() || `${displayStreamerName(streamer.streamer_name, streamer.streamer_uid)} 的直播间`,
+        streamerUid: streamer.streamer_uid,
+        streamerName: displayStreamerName(streamer.streamer_name, streamer.streamer_uid),
+        avatarUrl: streamer.avatar_url,
+        coverUrl: matched?.cover_url ?? null,
+        org: streamer.org,
+        division: streamer.division,
+        onlinePeak: streamer.online_peak,
+        eventCount: matched?.event_count ?? streamer.event_count,
+        sessionId: matched?.session_id ?? null,
+      }
+    })
+  }
+
   const liveStreamers = sortLiveStreamers(streamers)
 
   if (liveStreamers.length > 0) {
@@ -152,6 +202,7 @@ export function buildHeroItems(
       const matched = latestSessionByUid.get(streamer.streamer_uid)
       return {
         key: `live-${streamer.streamer_uid}`,
+        reason: "hot",
         live: true,
         title: matched?.title.trim() || streamer.title.trim() || `${displayStreamerName(streamer.streamer_name, streamer.streamer_uid)} 的直播间`,
         streamerUid: streamer.streamer_uid,
@@ -171,6 +222,7 @@ export function buildHeroItems(
     const streamer = streamerByUid.get(session.streamer_uid)
     return {
       key: `session-${session.session_id}`,
+      reason: "archive",
       live: !session.ended,
       title: session.title.trim() || `${displayStreamerName(session.streamer_name, session.streamer_uid)} 的直播归档`,
       streamerUid: session.streamer_uid,
@@ -183,31 +235,5 @@ export function buildHeroItems(
       eventCount: session.event_count,
       sessionId: session.session_id,
     }
-  })
-}
-
-/**
- * 基于主播自身标识与归档指标生成稳定的 8 点节奏曲线，零随机性，
- * 只用作活跃主播行的轻量视觉韵律。
- */
-export function streamerSparklineValues(
-  seed: string,
-  eventCount: number,
-  sessionCount: number,
-  live: boolean,
-): number[] {
-  let hash = 2166136261
-  for (let i = 0; i < seed.length; i += 1) {
-    hash ^= seed.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
-
-  const base = Math.max(1, Math.log10(Math.max(10, eventCount)))
-  const density = Math.min(1.6, 0.75 + Math.log10(Math.max(1, sessionCount) + 1) * 0.45)
-
-  return Array.from({ length: 8 }, (_, index) => {
-    const wave = Math.sin(((hash >>> (index % 16)) & 0xff) / 40 + index * 0.95) * 0.35 + 0.65
-    const tailBoost = live && index >= 5 ? 0.25 + (index - 5) * 0.16 : 0
-    return Number((base * density * (wave + tailBoost)).toFixed(2))
   })
 }

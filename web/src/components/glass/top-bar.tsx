@@ -13,6 +13,8 @@ export interface TopBarProps {
   nav?: ReactNode
   /** 页面自己的控件：搜索、日期、分段控件。 */
   controls?: ReactNode
+  /** 贴在右侧主题切换旁的操作按钮（如管理台的退出登录）。 */
+  actions?: ReactNode
   /**
    * 是否在默认品牌图标右下角显示节点状态圆点并显示公告入口。
    * 默认关：它要读 TanStack Query 的上下文，由外壳（`__root`）显式打开。
@@ -22,7 +24,7 @@ export interface TopBarProps {
 }
 
 /** 通栏以轻磨砂遮住滚过的正文，窄屏下将场次分类移到第二行。 */
-export function TopBar({ leading, nav, controls, status = false, className }: TopBarProps) {
+export function TopBar({ leading, nav, controls, actions, status = false, className }: TopBarProps) {
   const hasNavAndControls = Boolean(nav && controls)
 
   return (
@@ -85,6 +87,7 @@ export function TopBar({ leading, nav, controls, status = false, className }: To
           )}
         >
           <div className="flex shrink-0 items-center gap-1.5">
+            {actions}
             {status && <Announcements />}
             <ThemeToggle />
           </div>

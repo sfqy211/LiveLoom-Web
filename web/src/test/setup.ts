@@ -49,6 +49,21 @@ HTMLCanvasElement.prototype.getContext = (() => ({
   putImageData() {},
 })) as unknown as HTMLCanvasElement["getContext"]
 
+// Radix Select 在 jsdom 下依赖指针捕获与 scrollIntoView。
+if (!Element.prototype.hasPointerCapture) {
+  Element.prototype.hasPointerCapture = () => false
+}
+if (!Element.prototype.setPointerCapture) {
+  Element.prototype.setPointerCapture = () => {}
+}
+if (!Element.prototype.releasePointerCapture) {
+  Element.prototype.releasePointerCapture = () => {}
+}
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {}
+}
+
 afterEach(() => {
+  localStorage.removeItem("liveloom:recent-streamers")
   cleanup()
 })

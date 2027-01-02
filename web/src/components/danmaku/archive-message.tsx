@@ -5,7 +5,7 @@ import {
   type DanmakuMessageAppearance,
 } from "@danmaku-kit/ui"
 import { ARCHIVE_TIME_ZONE } from "@danmaku-kit/ui/display"
-import { useCallback, useEffect, useState, type ReactElement } from "react"
+import { useCallback, useEffect, useState, type CSSProperties, type ReactElement } from "react"
 import { openExternalUrl, type OpenUrlHandler } from "./external-url"
 import { defaultArchiveFontSize } from "./font-size"
 import { loadArchiveImage, peekArchiveImage } from "./image-cache"
@@ -15,6 +15,33 @@ import { cn } from "@/lib/utils"
 /** 已经知道取不到图的地址：不再发请求，也不再渲染 <img>。 */
 const FAILED = new Set<string>()
 
+/** 表情统一缩放到消息字号的 1.25 倍，避免 B 站原始像素尺寸把行高撑开。 */
+const EMOTE_HEIGHT_EM = 1.25
+
+function isEmoteImage(className?: string): boolean {
+  if (!className) return false
+  return className.split(/\s+/).some((cls) => cls === "danmaku-inline-emot" || cls === "danmaku-big-emoticon-image")
+}
+
+function normalizeEmoteStyle(
+  className: string | undefined,
+  style: CSSProperties | undefined,
+  isPlaceholder: boolean,
+): CSSProperties | undefined {
+  if (!isEmoteImage(className)) return style
+  const rawWidth = style?.width
+  const rawHeight = style?.height
+  const ratio =
+    typeof rawWidth === "number" && rawWidth > 0 && typeof rawHeight === "number" && rawHeight > 0
+      ? rawWidth / rawHeight
+      : 1
+  return {
+    ...style,
+    height: `${EMOTE_HEIGHT_EM}em`,
+    width: isPlaceholder ? `${+(EMOTE_HEIGHT_EM * ratio).toFixed(3)}em` : "auto",
+  }
+}
+
 /**
  * kit 渲染图片时传入 src / alt / className / style（表情还有 title），外加一个 persistent。
  * persistent 是桌面端的本地缓存标记，网页端没有对应值，剥掉即可——透传给 <img> 会被 React 当成未知属性告警。
@@ -22,7 +49,7 @@ const FAILED = new Set<string>()
  * 图先走内存缓存：虚拟列表卸载再挂载时同一张图不会重复下载。
  * referrerPolicy 必须落在 <img> 上（blob 地址本身不需要，但缓存未命中时直接渲染原地址的那一帧需要）。
  */
-function ArchiveImage({ persistent, alt, src, ...props }: DanmakuImageProps) {
+function ArchiveImage({ persistent, alt, src, style, ...props }: DanmakuImageProps) {
   // 只是为了把它从展开给 <img> 的属性里摘出去，本层用不到它的值。
   void persistent
 
@@ -48,12 +75,20 @@ function ArchiveImage({ persistent, alt, src, ...props }: DanmakuImageProps) {
 
   // 还没取到：占住同样的位置但不发请求，避免行高抖动
   if (!resolved) {
-    return <span {...props} className={cn(props.className, "inline-block")} aria-hidden="true" />
+    return (
+      <span
+        {...props}
+        style={normalizeEmoteStyle(props.className, style, true)}
+        className={cn(props.className, "inline-block")}
+        aria-hidden="true"
+      />
+    )
   }
 
   return (
     <img
       {...props}
+      style={normalizeEmoteStyle(props.className, style, false)}
       src={resolved}
       alt={alt ?? ""}
       referrerPolicy="no-referrer"

@@ -40,14 +40,14 @@ export function StateView({
       <div
         role="status"
         aria-label="正在加载"
-        className={cn("material rounded-2xl p-4", className)}
+        className={cn("material rounded-lg p-4", className)}
       >
         <span className="sr-only">正在加载</span>
         <div className="flex flex-col gap-4" aria-hidden="true">
           {Array.from({ length: rows }, (_, index) => (
             <Skeleton
               key={index}
-              className={cn("h-4 rounded-full", ROW_WIDTHS[index % ROW_WIDTHS.length])}
+              className={cn("h-4 rounded-md", ROW_WIDTHS[index % ROW_WIDTHS.length])}
             />
           ))}
         </div>
@@ -61,7 +61,7 @@ export function StateView({
   return (
     <div
       role={state === "error" ? "alert" : "status"}
-      className={cn("material rounded-2xl px-5 py-10", className)}
+      className={cn("material rounded-lg px-5 py-10", className)}
     >
       <div className="mx-auto flex max-w-md flex-col items-center gap-2 text-center">
         <Heading className="flex items-center gap-2 text-body font-semibold text-label">

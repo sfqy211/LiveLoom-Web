@@ -3,8 +3,7 @@ import type { StreamerSummary } from "@/lib/api"
 import { formatCount } from "@/lib/format"
 import { Link } from "@tanstack/react-router"
 import { ArrowRight } from "lucide-react"
-import { MiniSparkline } from "./MiniSparkline"
-import { displayStreamerName, formatCompactOrg, sortStreamersByActivity, streamerSparklineValues } from "./presenters"
+import { displayStreamerName, formatCompactOrg, sortStreamersByActivity } from "./presenters"
 
 export interface ActiveStreamersListProps {
   streamers: readonly StreamerSummary[]
@@ -13,7 +12,7 @@ export interface ActiveStreamersListProps {
 
 /**
  * 方案 B · Section 3 右栏：「今日活跃主播」。
- * 发丝线分割列表，行尾配等宽事件数与紧凑绯红走势线。
+ * 发丝线分割列表，行尾保留干净的等宽事件数与场次数。
  */
 export function ActiveStreamersList({ streamers, isPending }: ActiveStreamersListProps) {
   const visible = sortStreamersByActivity(streamers).slice(0, 6)
@@ -54,12 +53,6 @@ export function ActiveStreamersList({ streamers, isPending }: ActiveStreamersLis
         <ul className="divide-y divide-separator border-t border-separator">
           {visible.map((streamer) => {
             const name = displayStreamerName(streamer.streamer_name, streamer.streamer_uid)
-            const sparkValues = streamerSparklineValues(
-              streamer.streamer_uid,
-              streamer.event_count,
-              streamer.session_count,
-              streamer.live,
-            )
 
             return (
               <li key={streamer.streamer_uid}>
@@ -92,11 +85,13 @@ export function ActiveStreamersList({ streamers, isPending }: ActiveStreamersLis
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 flex-col items-end gap-0.5">
-                    <span className="text-caption font-medium tabular-nums text-label-secondary">
+                  <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
+                    <span className="text-caption font-medium text-label">
                       {formatCount(streamer.event_count)} 事件
                     </span>
-                    <MiniSparkline values={sparkValues} width={54} height={14} area={false} />
+                    <span className="text-caption text-label-tertiary">
+                      {formatCount(streamer.session_count)} 场
+                    </span>
                   </div>
                 </Link>
               </li>

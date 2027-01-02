@@ -406,7 +406,7 @@ export function ActivityHeatmap(props: ActivityHeatmapProps) {
             className="group flex w-full cursor-pointer items-center gap-3 rounded-md text-left focus-visible:outline-2 focus-visible:outline-ring"
           >
             <span className="flex flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <span id={headingId} className="text-title-3 text-label">直播活跃度</span>
+              <span id={headingId} className="text-subhead font-semibold text-label-secondary transition-colors group-hover:text-label">直播活跃度</span>
               <span className={cn("text-footnote tabular-nums text-label-secondary", !expanded && "hidden sm:inline")}>
                 {spanText}
               </span>

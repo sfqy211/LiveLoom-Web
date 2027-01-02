@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ChromeButton, MaterialCard, StateView } from "@/components/glass"
+import { ChromeButton, ChromeSelect, MaterialCard, StateView } from "@/components/glass"
 import { Input } from "@/components/ui/input"
 import { defaultClient as api } from "@/lib/api/client"
 import type { Account } from "@/lib/api/schemas"
@@ -25,19 +25,14 @@ function RoleSelect({
   disabled?: boolean
 }) {
   return (
-    <select
-      className="chrome-select h-10 px-3 text-subhead"
+    <ChromeSelect
       aria-label="角色"
       disabled={disabled}
       value={role}
-      onChange={(e) => onSelect(e.target.value as Account["role"])}
-    >
-      {Object.entries(roles).map(([value, label]) => (
-        <option key={value} value={value}>
-          {label}
-        </option>
-      ))}
-    </select>
+      onValueChange={(next) => onSelect(next as Account["role"])}
+      options={Object.entries(roles).map(([value, label]) => ({ value, label }))}
+      className="min-w-28"
+    />
   )
 }
 

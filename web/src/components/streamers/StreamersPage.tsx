@@ -11,6 +11,8 @@ export interface StreamersPageProps {
   filters: StreamersSearch
   /** 打开某一位主播的详情页。 */
   onOpenStreamer: (uid: string) => void
+  /** 切换「只看直播中」时同步回 URL。 */
+  onLiveOnlyChange?: (live: boolean) => void
 }
 
 /** 只在换了条件、列表里还是上一份数据时出现。 */
@@ -27,7 +29,7 @@ function RefreshingLabel() {
   )
 }
 
-export function StreamersPage({ filters, onOpenStreamer }: StreamersPageProps) {
+export function StreamersPage({ filters, onOpenStreamer, onLiveOnlyChange }: StreamersPageProps) {
   const list = useStreamerList({
     q: filters.q,
     org: filters.org,
@@ -38,7 +40,17 @@ export function StreamersPage({ filters, onOpenStreamer }: StreamersPageProps) {
   const streamers = useMemo(() => list.data ?? [], [list.data])
   const favorites = new Set(useFavorites())
   const [savedOnly, setSavedOnly] = useState(false)
-  const [liveOnly, setLiveOnly] = useState(false)
+  const urlLive = Boolean(filters.live)
+  const [liveState, setLiveState] = useState<{ url: boolean; value: boolean }>({
+    url: urlLive,
+    value: urlLive,
+  })
+  const liveOnly = liveState.url === urlLive ? liveState.value : urlLive
+  function toggleLiveOnly() {
+    const next = !liveOnly
+    setLiveState({ url: urlLive, value: next })
+    onLiveOnlyChange?.(next)
+  }
   const visible = savedOnly || liveOnly
     ? streamers.filter(s => (!liveOnly || s.live) && (!savedOnly || favorites.has(s.streamer_uid)))
     : streamers
@@ -114,7 +126,7 @@ export function StreamersPage({ filters, onOpenStreamer }: StreamersPageProps) {
               只看收藏
             </ChromeButton>
             <ChromeButton size="sm" variant="glass" icon={<Radio aria-hidden="true" />}
-              aria-pressed={liveOnly} onClick={() => setLiveOnly(value => !value)}>
+              aria-pressed={liveOnly} onClick={toggleLiveOnly}>
               只看直播中
             </ChromeButton>
           </div>

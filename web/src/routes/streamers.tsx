@@ -26,7 +26,18 @@ function StreamersRoute() {
     [navigate],
   )
 
-  return <StreamersPage filters={filters} onOpenStreamer={onOpenStreamer} />
+  const onLiveOnlyChange = useCallback(
+    (live: boolean) => {
+      void navigate({
+        search: (prev) => ({ ...prev, live: live ? true : undefined }),
+        replace: true,
+        resetScroll: false,
+      })
+    },
+    [navigate],
+  )
+
+  return <StreamersPage filters={filters} onOpenStreamer={onOpenStreamer} onLiveOnlyChange={onLiveOnlyChange} />
 }
 
 export const Route = createFileRoute("/streamers")({

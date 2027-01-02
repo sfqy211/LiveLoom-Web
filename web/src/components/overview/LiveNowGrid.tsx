@@ -107,7 +107,7 @@ export function LiveNowGrid({ streamers, sessions, isPending }: LiveNowGridProps
           coverUrl: matched?.cover_url ?? null,
           tag: formatCompactOrg(streamer.org, streamer.division),
           metricText:
-            streamer.online_peak !== null
+            streamer.online_peak !== null && streamer.online_peak > 0
               ? `${formatCount(streamer.online_peak)} 在看`
               : `${formatCount(matched?.event_count ?? streamer.event_count)} 事件`,
           durationText: elapsed !== null ? formatDuration(elapsed) : null,
@@ -148,13 +148,14 @@ export function LiveNowGrid({ streamers, sessions, isPending }: LiveNowGridProps
             {heading}
           </h2>
           {!isPending && badgeCount > 0 ? (
-            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-fill px-1.5 text-caption font-medium tabular-nums text-label-secondary">
+            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-fill px-1.5 text-caption font-medium tabular-nums text-label-secondary">
               {badgeCount}
             </span>
           ) : null}
         </div>
         <Link
           to="/streamers"
+          search={hasLive ? { live: true } : {}}
           className="inline-flex shrink-0 items-center gap-1 rounded-md text-footnote font-medium text-label-secondary transition-colors hover:text-label focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           查看全部
@@ -202,12 +203,7 @@ export function LiveNowGrid({ streamers, sessions, isPending }: LiveNowGridProps
                     </div>
                   )}
 
-                  {/* 左上角归属胶囊 */}
-                  <span className="pointer-events-none absolute left-2.5 top-2.5 max-w-[60%] truncate rounded-full bg-black/58 px-2 py-0.5 text-caption font-medium text-white/95 backdrop-blur-md">
-                    {item.tag}
-                  </span>
-
-                  {/* 右上角绯红直播胶囊 */}
+                  {/* 右上角绯红直播标识 */}
                   {item.live ? (
                     <span className="live-pulse-pill pointer-events-none absolute right-2.5 top-2.5">
                       <span className="size-1.5 rounded-full bg-white" aria-hidden="true" />
@@ -216,33 +212,34 @@ export function LiveNowGrid({ streamers, sessions, isPending }: LiveNowGridProps
                   ) : null}
 
                   {/* 底部暗角信息条 */}
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/82 via-black/40 to-transparent px-2.5 pb-2.5 pt-8">
-                    <div className="flex items-center gap-2">
-                      <StreamerAvatar
-                        src={item.avatarUrl}
-                        className="size-7 rounded-full ring-1 ring-white/25"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-footnote font-semibold text-white">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-2.5 pb-2 pt-8">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <StreamerAvatar
+                          src={item.avatarUrl}
+                          className="size-6 rounded-full ring-1 ring-white/25"
+                        />
+                        <span className="truncate text-caption font-semibold text-white">
                           {item.streamerName}
-                        </p>
-                        <p className="flex items-center gap-1.5 truncate text-caption tabular-nums text-white/80">
-                          <span>{item.metricText}</span>
-                          {item.durationText ? (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{item.durationText}</span>
-                            </>
-                          ) : null}
-                        </p>
+                        </span>
                       </div>
+                      {item.durationText ? (
+                        <span className="shrink-0 text-caption tabular-nums text-white/80">
+                          {item.durationText}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                 </div>
 
-                <p className="truncate px-0.5 text-footnote font-medium text-label transition-colors group-hover:text-tint">
-                  {item.title}
-                </p>
+                <div className="min-w-0 px-0.5">
+                  <p className="line-clamp-1 text-subhead font-semibold text-label transition-colors group-hover:text-tint">
+                    {item.title}
+                  </p>
+                  <p className="mt-0.5 truncate text-caption tabular-nums text-label-secondary">
+                    {item.tag} · {item.metricText}
+                  </p>
+                </div>
               </CardLink>
             )
           })}

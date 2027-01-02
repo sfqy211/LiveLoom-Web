@@ -71,7 +71,7 @@ export function Announcements() {
           align="end"
           sideOffset={10}
           collisionPadding={12}
-          className="material material-raised z-50 backdrop-blur-xl flex max-h-[min(70svh,var(--radix-popover-content-available-height))] w-[min(23rem,calc(100vw-24px))] flex-col rounded-2xl shadow-lg"
+          className="material material-raised z-50 backdrop-blur-xl flex max-h-[min(70svh,var(--radix-popover-content-available-height))] w-[min(23rem,calc(100vw-24px))] flex-col rounded-xl shadow-lg"
         >
           <div className="flex items-center justify-between border-b border-separator pl-4 pr-1.5">
             <h2 className="text-subhead font-semibold text-label">站点公告</h2>

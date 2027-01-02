@@ -149,6 +149,19 @@ describe("OverviewPage · 方案 B 结构", () => {
     expect(requestsTo(mock.requests, "/api/v1/streamers")).toHaveLength(1)
   })
 
+  it("有最近看过记录时焦点舞台优先展示访问过的主播，清除记录后回到此刻最热", async () => {
+    const user = userEvent.setup()
+    localStorage.setItem("liveloom:recent-streamers", JSON.stringify([STREAMERS[0].streamer_uid]))
+    await renderOverview()
+
+    const hero = await screen.findByRole("region", { name: "焦点直播" })
+    expect(await within(hero).findByText("最近看过")).toBeInTheDocument()
+    expect(within(hero).getByRole("link", { name: STREAMERS[0].streamer_name })).toBeInTheDocument()
+
+    await user.click(within(hero).getByRole("button", { name: "清除记录" }))
+    expect(await within(hero).findByText(/此刻最热 · 61\.7 万 在看/)).toBeInTheDocument()
+  })
+
   it("无人开播时焦点舞台切换为近期热门场次，网格降级为近期精选场次，且支持短线切换", async () => {
     const user = userEvent.setup()
     const offlineStreamers = STREAMERS.map((streamer) => ({ ...streamer, live: false }))

@@ -82,6 +82,44 @@ describe("ArchiveMessage 的图片", () => {
     const urls = vi.mocked(fetch).mock.calls.map((call) => String(call[0]))
     expect(urls.some((url) => url.startsWith("https://"))).toBe(true)
   })
+
+  it("行内表情和大表情统一缩放到 1.25em，荣耀等级图标不受影响", async () => {
+    const { unmount } = render(<ArchiveMessage event={smallEmotEvent} />)
+    const small = await screen.findByRole("img", { name: "[赞]" })
+    expect(small.style.height).toBe("1.25em")
+    expect(small.style.width).toBe("auto")
+    unmount()
+
+    render(
+      <ArchiveMessage
+        event={makeEvent({
+          content: "多喝热水[贴纸]",
+          emots: {
+            "[贴纸]": {
+              count: 1,
+              descript: "[贴纸]",
+              emoji: "[贴纸]",
+              url: "https://i0.hdslb.com/bfs/live/sticker.png",
+              width: 162,
+              height: 162,
+            },
+          },
+        })}
+      />,
+    )
+    const oversized = await screen.findByRole("img", { name: "[贴纸]" })
+    expect(oversized.style.height).toBe("1.25em")
+    expect(oversized.style.width).toBe("auto")
+    unmount()
+
+    render(<ArchiveMessage event={bigEmotEvent} />)
+    const big = await screen.findByRole("img", { name: "room_1883358196_84748" })
+    expect(big.style.height).toBe("1.25em")
+    expect(big.style.width).toBe("auto")
+    const wealth = await screen.findByRole("img", { name: "荣耀等级 14" })
+    expect(wealth.style.height).not.toBe("1.25em")
+    expect(wealth.style.height).toMatch(/^\d+px$/)
+  })
 })
 
 describe("图片缓存", () => {

@@ -52,14 +52,9 @@ const STREAMER_TABS: ReadonlyArray<{ value: AdminScopeTab; label: string }> = [
   { value: "reviews", label: "演唱识别" },
 ]
 
-const ALL_ARCHIVE_TABS: ReadonlyArray<{ value: AdminScopeTab; label: string }> = [
-  { value: "sessions", label: "场次" },
-  { value: "reviews", label: "演唱识别" },
-]
-
 export interface AdminDashboardProps {
   account: Account
-  /** 空值展示主播列表，all 展示全站内容管理，其余为精确的主播 UID。 */
+  /** 空值展示主播列表，其余为精确的主播 UID。 */
   scope?: string
   /** 当前工作区内的子页签。 */
   tab?: AdminScopeTab
@@ -86,10 +81,8 @@ export function AdminDashboard({ account, scope, tab, onSelect, onLogout }: Admi
     setPanel("archive")
     onSelect(nextScope, nextTab)
   }
-  const showingDirectory = panel === "archive" && scope === undefined
-  const uid = scope === "all" ? undefined : scope
-  const activeTab: AdminScopeTab =
-    scope === "all" && tab === "repertoire" ? "sessions" : (tab ?? "sessions")
+  const uid = scope && scope !== "all" ? scope : undefined
+  const activeTab: AdminScopeTab = tab ?? "sessions"
   const [editing, setEditing] = useState<StreamerSummary | null>(null)
 
   return (
@@ -101,32 +94,17 @@ export function AdminDashboard({ account, scope, tab, onSelect, onLogout }: Admi
           </ChromeLink>
         }
         nav={
-          canManage ? (
-            <nav aria-label="管理导航" className="chrome-nav">
-              <GlassLayer />
-              <button type="button" aria-pressed={showingDirectory} onClick={() => selectArchive()}>
-                选择主播
-              </button>
-              <button
-                type="button"
-                aria-pressed={panel === "archive" && scope === "all"}
-                onClick={() => selectArchive("all")}
-              >
-                全部场次
-              </button>
-            </nav>
-          ) : (
+          canManage ? undefined : (
             <span className="text-subhead font-semibold">贡献中心</span>
           )
         }
-        controls={
+        actions={
           <ChromeButton
-            variant="glass"
+            variant="plain"
             size="sm"
             icon={<LogOut />}
             aria-label="退出登录"
             onClick={onLogout}
-            className="!px-2"
           >
             <span className="hidden sm:inline">退出</span>
           </ChromeButton>
@@ -163,20 +141,14 @@ export function AdminDashboard({ account, scope, tab, onSelect, onLogout }: Admi
         </nav>
         {panel === "archive" &&
           canManage &&
-          (scope === undefined ? (
+          (!uid ? (
             <StreamerAdmin onSelect={(targetUid) => selectArchive(targetUid)} onEdit={setEditing} />
-          ) : uid ? (
+          ) : (
             <StreamerWorkspace
               key={uid}
               uid={uid}
               tab={activeTab}
               onTabChange={(nextTab) => selectArchive(uid, nextTab)}
-              onEdit={setEditing}
-            />
-          ) : (
-            <AllArchiveWorkspace
-              tab={activeTab}
-              onTabChange={(nextTab) => selectArchive("all", nextTab)}
               onEdit={setEditing}
             />
           ))}
@@ -384,36 +356,6 @@ function StreamerWorkspace({
         />
       )}
       {tab === "reviews" && <SongReviewPanel key={uid} lockedUid={uid} />}
-    </div>
-  )
-}
-
-/** 全站内容管理工作区（TopBar「全部场次」进入）：场次 / 演唱识别 / 曲库。 */
-function AllArchiveWorkspace({
-  tab,
-  onTabChange,
-  onEdit,
-}: {
-  tab: AdminScopeTab
-  onTabChange: (next: AdminScopeTab) => void
-  onEdit: (streamer: StreamerSummary) => void
-}) {
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 className="text-body font-semibold text-label">全部场次</h2>
-        <SegmentedControl
-          aria-label="全站内容导航"
-          mode="buttons"
-          size="sm"
-          options={ALL_ARCHIVE_TABS}
-          value={tab}
-          onChange={onTabChange}
-        />
-      </div>
-
-      {tab === "sessions" && <SessionAdmin embedded onEdit={onEdit} />}
-      {tab === "reviews" && <SongReviewPanel />}
     </div>
   )
 }

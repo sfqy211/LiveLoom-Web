@@ -39,7 +39,7 @@ export function AdminLogin({ setup }: { setup: boolean }) {
       <TopBar />
       <PageContainer>
         <div className="mx-auto w-full max-w-md pt-[clamp(1rem,10svh,7rem)]">
-          <div className="login-sheet relative rounded-3xl p-6 sm:p-8">
+          <div className="login-sheet relative rounded-xl p-6 sm:p-8">
             <GlassLayer frosted />
             <BrandMark className="mb-5 size-10 text-tint" />
             <h1 className="text-title-2 text-label">{setup ? "创建超级管理员" : "账号登录"}</h1>

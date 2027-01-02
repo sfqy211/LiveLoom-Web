@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQueries, useMutation, useQueryClient } from "@tanstack/react-query"
 import { defaultClient } from "@/lib/api/client"
 import type { Source } from "@/lib/api/schemas"
-import { ChromeButton } from "@/components/glass"
+import { ChromeButton, ChromeSelect } from "@/components/glass"
 import { formatTime } from "@/lib/format"
 
 interface Props {
@@ -42,10 +42,17 @@ export function VersionCompare({ sessionId, viewer, at, sources, current, onChoo
   return <section aria-label="同段对比" className="my-3 grid gap-2 rounded-xl bg-fill p-3 text-footnote">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <strong>{formatTime(from,true)} – {formatTime(to,true)} · 同段字幕</strong>
-      <select aria-label="另一版本" className="max-w-full rounded-lg border border-separator bg-fill p-1" value={other.run_id}
-        onChange={e => { setOther(e.target.value); vote.reset(); setReveal(false) }}>
-        {options.map((s,i) => <option key={s.run_id} value={s.run_id}>候选 {i+1}</option>)}
-      </select>
+      <ChromeSelect
+        aria-label="另一版本"
+        size="sm"
+        value={other.run_id}
+        onValueChange={(val) => {
+          setOther(val)
+          vote.reset()
+          setReveal(false)
+        }}
+        options={options.map((s, i) => ({ value: s.run_id, label: `候选 ${i + 1}` }))}
+      />
     </div>
     <div className="grid gap-3 sm:grid-cols-2">
       {pair.map((source,i) => <div key={source.run_id} className="min-w-0 rounded-lg bg-fill p-2">

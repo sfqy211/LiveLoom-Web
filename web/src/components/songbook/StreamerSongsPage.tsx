@@ -19,6 +19,7 @@ import {
   type SongbookOccurrence,
 } from "@/lib/api"
 import { formatCount, formatDay, formatDayLabel, formatTime } from "@/lib/format"
+import { recordRecentStreamer } from "@/lib/recent-visits"
 import { StreamerHeader, StreamerLoading, StreamerTopBar, StreamerUnavailable } from "@/components/streamers/StreamerHeader"
 import { InlineError } from "@/components/session/InlineError"
 import { IdentificationBadge } from "./IdentificationBadge"
@@ -121,6 +122,11 @@ export function StreamerSongsPage({
   useEffect(() => {
     if (pageTitle) document.title = pageTitle
   }, [pageTitle])
+
+  const visitedUid = streamer?.streamer_uid
+  useEffect(() => {
+    if (visitedUid) recordRecentStreamer(visitedUid)
+  }, [visitedUid])
 
   const { allSongs, allTags } = useMemo(() => {
     const merged: UnifiedSong[] = []

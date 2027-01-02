@@ -201,9 +201,9 @@ export function StreamerSearch({
         combobox={{ activeIndex: active, listboxId, onNavigate: navigate }}
       />
       {body ? (
-        <div className="chrome-surface absolute inset-x-0 top-[calc(100%+8px)] z-50 rounded-2xl shadow-popover">
+        <div className="chrome-surface absolute inset-x-0 top-[calc(100%+8px)] z-50 rounded-lg shadow-popover">
           <GlassLayer frosted />
-          <div className="max-h-[55dvh] overflow-y-auto rounded-2xl py-1.5">{body}</div>
+          <div className="max-h-[55dvh] overflow-y-auto rounded-lg py-1.5">{body}</div>
         </div>
       ) : null}
     </div>

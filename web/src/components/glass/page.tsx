@@ -20,7 +20,7 @@ export function MaterialCard({
     <Tag
       data-slot="material-card"
       className={cn(
-        "material rounded-xl p-3 sm:p-4",
+        "material rounded-lg p-3 sm:p-4",
         raised && "material-raised",
         className,
       )}

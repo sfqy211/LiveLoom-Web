@@ -143,6 +143,19 @@ describe("StreamersPage · 分类折叠视图", () => {
     expect(streamerRequests()).toHaveLength(calls)
   })
 
+  it("带 ?live=true 打开时默认只看直播中，取消后恢复全部主播", async () => {
+    const user = userEvent.setup()
+    await renderStreamers("/streamers?live=true")
+    await screen.findByRole("link", { name: /赛事频道/ })
+    const toggle = screen.getByRole("button", { name: "只看直播中" })
+    expect(toggle).toHaveAttribute("aria-pressed", "true")
+    expect(screen.queryByRole("link", { name: /夜航星/ })).not.toBeInTheDocument()
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute("aria-pressed", "false")
+    expect(screen.getByRole("link", { name: /夜航星/ })).toBeVisible()
+  })
+
   it("直播中与收藏取交集，无匹配时可以单独取消直播筛选", async () => {
     const user = userEvent.setup()
     localStorage.setItem("liveloom:favorite-streamers", JSON.stringify([STREAMERS[0].streamer_uid]))
@@ -165,10 +178,37 @@ describe("StreamersPage · 分类折叠视图", () => {
     localStorage.setItem("liveloom:favorite-streamers", JSON.stringify([STREAMERS[0].streamer_uid]))
     try {
       await renderStreamers()
-      const saved = await screen.findByRole("link", { name: /夜航星/ })
-      const other = screen.getByRole("link", { name: /赛事频道/ })
-      expect(within(saved).getByRole("img", { name: "已收藏" })).toBeVisible()
-      expect(within(other).getByRole("img", { name: "未收藏" })).toBeVisible()
+      await screen.findByRole("link", { name: /夜航星/ })
+      expect(screen.getByRole("button", { name: "取消收藏 夜航星" })).toHaveAttribute("aria-pressed", "true")
+      expect(screen.getByRole("button", { name: "收藏 赛事频道" })).toHaveAttribute("aria-pressed", "false")
+    } finally {
+      localStorage.removeItem("liveloom:favorite-streamers")
+    }
+  })
+
+  it("可在主播卡片右上角直接收藏与取消收藏，不跳转详情页", async () => {
+    const user = userEvent.setup()
+    try {
+      const { router } = await renderStreamers()
+      await screen.findByRole("link", { name: /夜航星/ })
+
+      await user.click(screen.getByRole("button", { name: "收藏 夜航星" }))
+      expect(router.state.location.pathname).toBe("/streamers")
+      expect(screen.getByRole("button", { name: "取消收藏 夜航星" })).toHaveAttribute("aria-pressed", "true")
+      expect(JSON.parse(localStorage.getItem("liveloom:favorite-streamers") ?? "[]")).toContain(
+        STREAMERS[0].streamer_uid,
+      )
+
+      await user.click(screen.getByRole("button", { name: "只看收藏" }))
+      expect(screen.getByRole("link", { name: /夜航星/ })).toBeVisible()
+      expect(screen.queryByRole("link", { name: /赛事频道/ })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole("button", { name: "取消收藏 夜航星" }))
+      expect(router.state.location.pathname).toBe("/streamers")
+      expect(JSON.parse(localStorage.getItem("liveloom:favorite-streamers") ?? "[]")).not.toContain(
+        STREAMERS[0].streamer_uid,
+      )
+      expect(screen.queryByRole("link", { name: /夜航星/ })).not.toBeInTheDocument()
     } finally {
       localStorage.removeItem("liveloom:favorite-streamers")
     }

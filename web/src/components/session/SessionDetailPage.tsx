@@ -19,6 +19,7 @@ import {
 import { Link } from "@tanstack/react-router"
 import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react"
 import { formatDuration, formatTime } from "@/lib/format"
+import { recordRecentStreamer } from "@/lib/recent-visits"
 import { cn } from "@/lib/utils"
 import { SessionFilters } from "./SessionFilters"
 import { SessionHeat, type TimeRange } from "./SessionHeat"
@@ -486,6 +487,11 @@ export function SessionDetailPage({ sessionId, category, onCategoryChange, at }:
   useEffect(() => {
     if (title) document.title = title
   }, [title])
+
+  const visitedUid = data?.streamer_uid
+  useEffect(() => {
+    if (visitedUid) recordRecentStreamer(visitedUid)
+  }, [visitedUid])
 
   const topBar = <TopBar leading={<BackButton />} />
 

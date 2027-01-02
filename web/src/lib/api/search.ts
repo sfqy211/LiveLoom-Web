@@ -30,6 +30,11 @@ export const streamersSearchSchema = z
     division: searchScalar.refine((value) => value.length > 0).optional().catch(undefined),
     /** `unclassified`：只看没有社团的主播。 */
     scope: z.literal("unclassified").optional().catch(undefined),
+    /** `true` / `1`：默认勾选「只看直播中」。 */
+    live: searchScalar
+      .transform((value) => (value === "1" || value === "true" ? true : undefined))
+      .optional()
+      .catch(undefined),
   })
   .catch({})
 

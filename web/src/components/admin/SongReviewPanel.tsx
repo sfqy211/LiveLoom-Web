@@ -4,7 +4,7 @@ import { useId, useState, type FormEvent } from "react"
 import { toast } from "sonner"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { ChromeButton, MaterialCard, StateView } from "@/components/glass"
+import { ChromeButton, ChromeSelect, MaterialCard, StateView } from "@/components/glass"
 import {
   useLibrarySongs,
   useSongMatch,
@@ -19,7 +19,7 @@ import { formatDayLabel, formatDuration, formatTime } from "@/lib/format"
 import { PERFORMANCE_TYPE_LABELS, describeSong } from "@/components/session/song-copy"
 import { IdentificationBadge } from "@/components/songbook/IdentificationBadge"
 import { absoluteStart, describeOffset } from "@/components/songbook/songbook-copy"
-import { Field, SELECT_CLASS } from "./Field"
+import { Field } from "./Field"
 import {
   describeMatchError,
   describeMatchSuccess,
@@ -62,16 +62,13 @@ export function SongReviewPanel({ lockedUid }: SongReviewPanelProps = {}) {
       <MaterialCard className="p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-body font-semibold text-label">演唱识别</h2>
-          <select
+          <ChromeSelect
             aria-label="识别状态"
-            className={SELECT_CLASS}
             value={status}
-            onChange={(event) => setStatus(event.target.value as ReviewStatus)}
-          >
-            {REVIEW_STATUS_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
+            onValueChange={(next) => setStatus(next as ReviewStatus)}
+            options={REVIEW_STATUS_OPTIONS}
+            className="min-w-32"
+          />
           {!lockedUid && (
             <Input
               aria-label="主播 UID"
@@ -163,7 +160,7 @@ function ReviewCard({ item }: { item: ReviewItem }) {
   }
 
   return (
-    <article aria-labelledby={headingId} className="material min-w-0 rounded-2xl p-3 sm:p-4">
+    <article aria-labelledby={headingId} className="material min-w-0 rounded-lg p-3 sm:p-4">
       <h3 id={headingId} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-subhead">
         <span className="font-semibold text-label">{item.streamer_name.trim() || `UID ${item.streamer_uid}`}</span>
         <Link
@@ -344,14 +341,19 @@ function RescanDialog({ defaultUid, onClose }: { defaultUid?: string; onClose: (
         </DialogDescription>
         <form onSubmit={submit} className="grid gap-3 text-subhead">
           <Field label="范围">
-            <select aria-label="重扫范围" className={SELECT_CLASS} value={scope} disabled={rescan.isPending} onChange={(event) => {
-              setScope(event.target.value as RescanScopeKind)
-              setAttempted(false)
-            }}>
-              {RESCAN_SCOPES.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
+            <ChromeSelect
+              aria-label="重扫范围"
+              value={scope}
+              disabled={rescan.isPending}
+              onValueChange={(next) => {
+                const nextScope = next as RescanScopeKind
+                setScope(nextScope)
+                setTarget(nextScope === "streamer" ? (defaultUid ?? "") : "")
+                setAttempted(false)
+              }}
+              options={RESCAN_SCOPES}
+              className="w-full"
+            />
           </Field>
           {scope !== "all" && (
             <Field label={scope === "session" ? "场次 ID" : "主播 UID"} error={attempted ? problem : undefined}>

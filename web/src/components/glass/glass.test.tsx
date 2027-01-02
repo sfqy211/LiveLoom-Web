@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { BackButton } from "./back-button"
 import { DatePicker } from "./date-picker"
 import { SearchField } from "./search-field"
+import { ChromeSelect } from "./select"
 import { SegmentedControl } from "./segmented-control"
 import { StateView } from "./state-view"
 import { StatusBadge } from "./status-badge"
@@ -378,5 +379,29 @@ describe("StatusBadge / StateView", () => {
     expect(
       screen.getByRole("heading", { level: 3, name: "尚无公开场次" }),
     ).toBeInTheDocument()
+  })
+})
+
+describe("ChromeSelect", () => {
+  it("支持空字符串选项值映射与点击切换", async () => {
+    const user = userEvent.setup()
+    const onValueChange = vi.fn()
+    render(
+      <ChromeSelect
+        aria-label="字幕版本"
+        value=""
+        onValueChange={onValueChange}
+        options={[
+          { value: "", label: "自动推荐" },
+          { value: "v1", label: "版本一" },
+        ]}
+      />,
+    )
+
+    const trigger = screen.getByRole("combobox", { name: "字幕版本" })
+    expect(trigger).toHaveTextContent("自动推荐")
+    await user.click(trigger)
+    await user.click(await screen.findByRole("option", { name: "版本一" }))
+    expect(onValueChange).toHaveBeenCalledWith("v1")
   })
 })
