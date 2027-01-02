@@ -141,6 +141,18 @@ function serveSession({
 const requestsToPath = (suffix: string) => mock.requests.filter((url) => url.pathname.endsWith(suffix))
 
 describe("场次详情页 · 正常", () => {
+  it("顶部通栏仅将封面作为背景层渲染，不再在标题旁显示独立封面", async () => {
+    const summary = sessions[0]
+    serveSession({ summary })
+    await openSession("/sessions/" + summary.session_id)
+    const heading = await screen.findByRole("heading", { level: 1, name: summary.title })
+    const stage = heading.closest("section")
+    expect(stage).toHaveClass("immersive-stage--session")
+    const imgs = Array.from(stage?.querySelectorAll("img") ?? [])
+    expect(imgs.length).toBeGreaterThanOrEqual(1)
+    expect(imgs.every((img) => img.closest(".immersive-stage__backdrop, .immersive-stage__ambient") !== null)).toBe(true)
+  })
+
   it("消费、进场、累计点赞和弹幕只在总数据中展示一次", async () => {
     const summary = { ...sessions[0], likes: 68431 }
     const heat = [

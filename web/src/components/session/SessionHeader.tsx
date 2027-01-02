@@ -35,37 +35,32 @@ export function SessionHeader({ session }: { session: SessionDetail }): ReactEle
   const times = describeSessionTimes(session)
 
   return (
-    <div className="flex items-center gap-4 sm:gap-5">
-      <SessionCover key={session.session_id + session.cover_url} session={session} />
-      <div className="min-w-0 flex-1">
-        <PageHeader
-          className="mb-0 sm:mb-0"
-          eyebrow={session.streamer_name || undefined}
-          title={session.title || "这场直播没有标题"}
-          description={
-            <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5">
-              <StatusBadge ended={session.ended} className="self-center" />
-              <MetaItem>
-                <span className="whitespace-normal text-balance tabular-nums">
-                  {times.range}<span className="inline-block">（北京时间）</span>
-                </span>
-              </MetaItem>
-              <MetaItem>
-                <span className="tabular-nums">{formatDuration(times.durationMs)}</span>
-              </MetaItem>
-              <MetaItem>
-                <span className="tabular-nums">房间号 {session.room_id}</span>
-              </MetaItem>
-              {/* 「录到这里」不等于下播时间：进行中的场次要说明数据截至哪一刻 */}
-              {session.ended ? null : (
-                <MetaItem>
-                  <span className="tabular-nums">{formatRecordedUntil(session.observed_until_ms)}</span>
-                </MetaItem>
-              )}
+    <PageHeader
+      className="mb-0 sm:mb-0"
+      eyebrow={session.streamer_name || undefined}
+      title={session.title || "这场直播没有标题"}
+      description={
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5">
+          <StatusBadge ended={session.ended} className="self-center" />
+          <MetaItem>
+            <span className="whitespace-normal text-balance tabular-nums">
+              {times.range}<span className="inline-block">（北京时间）</span>
             </span>
-          }
-        />
-      </div>
-    </div>
+          </MetaItem>
+          <MetaItem>
+            <span className="tabular-nums">{formatDuration(times.durationMs)}</span>
+          </MetaItem>
+          <MetaItem>
+            <span className="tabular-nums">房间号 {session.room_id}</span>
+          </MetaItem>
+          {/* 「录到这里」不等于下播时间：进行中的场次要说明数据截至哪一刻 */}
+          {session.ended ? null : (
+            <MetaItem>
+              <span className="tabular-nums">{formatRecordedUntil(session.observed_until_ms)}</span>
+            </MetaItem>
+          )}
+        </span>
+      }
+    />
   )
 }

@@ -917,6 +917,185 @@
         var(--background) 100%
       );
   }
+  /* 场次详情页海报头图：参考 1.0 StagePoster，采用多段缓动渐变消除水平分割线并提高封面区文字对比度。 */
+  .immersive-stage--session {
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .immersive-stage--session.immersive-stage--has-cover {
+    min-height: clamp(190px, 19vw, 260px);
+    display: flex;
+    align-items: center;
+    --label-secondary: color-mix(in srgb, var(--label) 84%, transparent);
+    --label-tertiary: color-mix(in srgb, var(--label) 64%, transparent);
+  }
+  .immersive-stage--session .immersive-stage__ambient {
+    position: absolute;
+    inset: -24px;
+    z-index: -3;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .immersive-stage--session .immersive-stage__ambient > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(44px) saturate(1.35);
+    transform: scale(1.1);
+    opacity: 0.24;
+  }
+  .dark .immersive-stage--session .immersive-stage__ambient > img {
+    opacity: 0.22;
+  }
+  .immersive-stage--session .immersive-stage__backdrop {
+    inset: 0 0 0 8%;
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(0 0 0 / 0.08) 12%,
+      rgb(0 0 0 / 0.28) 26%,
+      rgb(0 0 0 / 0.62) 44%,
+      rgb(0 0 0 / 0.88) 60%,
+      #000 74%
+    );
+    mask-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(0 0 0 / 0.08) 12%,
+      rgb(0 0 0 / 0.28) 26%,
+      rgb(0 0 0 / 0.62) 44%,
+      rgb(0 0 0 / 0.88) 60%,
+      #000 74%
+    );
+  }
+  .immersive-stage--session .immersive-stage__backdrop > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 45%;
+    filter: none;
+    transform: none;
+    opacity: 1;
+  }
+  .dark .immersive-stage--session .immersive-stage__backdrop > img {
+    filter: none;
+    opacity: 1;
+  }
+  .immersive-stage--session .immersive-stage__veil {
+    background:
+      linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--background) 88%, transparent) 0%,
+        color-mix(in srgb, var(--background) 74%, transparent) 24%,
+        color-mix(in srgb, var(--background) 48%, transparent) 46%,
+        color-mix(in srgb, var(--background) 18%, transparent) 66%,
+        transparent 84%
+      ),
+      linear-gradient(
+        180deg,
+        transparent 42%,
+        color-mix(in srgb, var(--background) 4%, transparent) 52%,
+        color-mix(in srgb, var(--background) 14%, transparent) 62%,
+        color-mix(in srgb, var(--background) 32%, transparent) 72%,
+        color-mix(in srgb, var(--background) 56%, transparent) 82%,
+        color-mix(in srgb, var(--background) 80%, transparent) 91%,
+        var(--background) 100%
+      );
+  }
+  .dark .immersive-stage--session .immersive-stage__veil {
+    background:
+      linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--background) 90%, transparent) 0%,
+        color-mix(in srgb, var(--background) 76%, transparent) 24%,
+        color-mix(in srgb, var(--background) 50%, transparent) 46%,
+        color-mix(in srgb, var(--background) 20%, transparent) 66%,
+        transparent 84%
+      ),
+      linear-gradient(
+        180deg,
+        transparent 42%,
+        color-mix(in srgb, var(--background) 4%, transparent) 52%,
+        color-mix(in srgb, var(--background) 14%, transparent) 62%,
+        color-mix(in srgb, var(--background) 32%, transparent) 72%,
+        color-mix(in srgb, var(--background) 56%, transparent) 82%,
+        color-mix(in srgb, var(--background) 80%, transparent) 91%,
+        var(--background) 100%
+      );
+  }
+  .immersive-stage--session.immersive-stage--has-cover :is(.eyebrow, h1, p) {
+    text-shadow: 0 1px 14px color-mix(in srgb, var(--background) 85%, transparent);
+  }
+  @media (min-width: 640px) {
+    .immersive-stage--session .immersive-stage__backdrop {
+      inset: 0 0 0 34%;
+      -webkit-mask-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgb(0 0 0 / 0.05) 10%,
+        rgb(0 0 0 / 0.18) 20%,
+        rgb(0 0 0 / 0.42) 32%,
+        rgb(0 0 0 / 0.72) 45%,
+        rgb(0 0 0 / 0.92) 56%,
+        #000 68%
+      );
+      mask-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgb(0 0 0 / 0.05) 10%,
+        rgb(0 0 0 / 0.18) 20%,
+        rgb(0 0 0 / 0.42) 32%,
+        rgb(0 0 0 / 0.72) 45%,
+        rgb(0 0 0 / 0.92) 56%,
+        #000 68%
+      );
+    }
+    .immersive-stage--session .immersive-stage__backdrop > img {
+      object-position: 50% 46%;
+    }
+    .immersive-stage--session .immersive-stage__veil {
+      background:
+        linear-gradient(
+          90deg,
+          color-mix(in srgb, var(--background) 82%, transparent) 0%,
+          color-mix(in srgb, var(--background) 64%, transparent) 22%,
+          color-mix(in srgb, var(--background) 38%, transparent) 40%,
+          color-mix(in srgb, var(--background) 14%, transparent) 54%,
+          transparent 68%
+        ),
+        linear-gradient(
+          180deg,
+          transparent 42%,
+          color-mix(in srgb, var(--background) 4%, transparent) 52%,
+          color-mix(in srgb, var(--background) 14%, transparent) 62%,
+          color-mix(in srgb, var(--background) 32%, transparent) 72%,
+          color-mix(in srgb, var(--background) 56%, transparent) 82%,
+          color-mix(in srgb, var(--background) 80%, transparent) 91%,
+          var(--background) 100%
+        );
+    }
+    .dark .immersive-stage--session .immersive-stage__veil {
+      background:
+        linear-gradient(
+          90deg,
+          color-mix(in srgb, var(--background) 86%, transparent) 0%,
+          color-mix(in srgb, var(--background) 68%, transparent) 22%,
+          color-mix(in srgb, var(--background) 42%, transparent) 40%,
+          color-mix(in srgb, var(--background) 16%, transparent) 54%,
+          transparent 68%
+        ),
+        linear-gradient(
+          180deg,
+          transparent 42%,
+          color-mix(in srgb, var(--background) 4%, transparent) 52%,
+          color-mix(in srgb, var(--background) 14%, transparent) 62%,
+          color-mix(in srgb, var(--background) 32%, transparent) 72%,
+          color-mix(in srgb, var(--background) 56%, transparent) 82%,
+          color-mix(in srgb, var(--background) 80%, transparent) 91%,
+          var(--background) 100%
+        );
+    }
+  }
 
   /* 绯红直播状态胶囊：用于焦点舞台和封面卡。 */
   .live-pulse-pill {

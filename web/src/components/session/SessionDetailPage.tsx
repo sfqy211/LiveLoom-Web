@@ -19,6 +19,7 @@ import {
 import { Link } from "@tanstack/react-router"
 import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react"
 import { formatDuration, formatTime } from "@/lib/format"
+import { cn } from "@/lib/utils"
 import { SessionFilters } from "./SessionFilters"
 import { SessionHeat, type TimeRange } from "./SessionHeat"
 import { RoomChangesCard } from "./RoomChangesCard"
@@ -145,19 +146,32 @@ function SessionExtras({ session }: { session: SessionDetail }) {
   )
 }
 
-function StageBackdrop({ coverUrl }: { coverUrl?: string | null }) {
+function StageBackdrop({ coverUrl, ambient = false }: { coverUrl?: string | null; ambient?: boolean }) {
   const [failed, setFailed] = useState(false)
   if (!coverUrl || failed) return null
   return (
-    <div className="immersive-stage__backdrop" aria-hidden="true">
-      <img
-        src={coverUrl}
-        alt=""
-        referrerPolicy="no-referrer"
-        decoding="async"
-        onError={() => setFailed(true)}
-      />
-    </div>
+    <>
+      {ambient ? (
+        <div className="immersive-stage__ambient" aria-hidden="true">
+          <img
+            src={coverUrl}
+            alt=""
+            referrerPolicy="no-referrer"
+            decoding="async"
+            onError={() => setFailed(true)}
+          />
+        </div>
+      ) : null}
+      <div className="immersive-stage__backdrop" aria-hidden="true">
+        <img
+          src={coverUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          decoding="async"
+          onError={() => setFailed(true)}
+        />
+      </div>
+    </>
   )
 }
 
@@ -385,11 +399,18 @@ function SessionReader({
   return (
     <>
       <TopBar leading={<BackButton />} controls={tabs} />
-      <section className="immersive-stage">
-        <StageBackdrop key={session.session_id + (session.cover_url ?? "")} coverUrl={session.cover_url} />
+      <section
+        className={cn(
+          "immersive-stage immersive-stage--session",
+          session.cover_url && "immersive-stage--has-cover",
+        )}
+      >
+        <StageBackdrop key={session.session_id + (session.cover_url ?? "")} coverUrl={session.cover_url} ambient />
         <div className="immersive-stage__veil" aria-hidden="true" />
-        <div className="mx-auto w-full max-w-[1440px] px-4 pb-5 pt-6 sm:px-6">
-          <SessionHeader session={session} />
+        <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8">
+          <div className="w-full sm:max-w-[52%] lg:max-w-[48%]">
+            <SessionHeader session={session} />
+          </div>
         </div>
       </section>
       <PageContainer className="pt-2 sm:pt-4">
