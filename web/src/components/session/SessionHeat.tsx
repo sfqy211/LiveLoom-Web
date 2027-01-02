@@ -163,7 +163,7 @@ export function SessionHeat({ session, category, atMs, range, onSeek, onRange, i
   const readout = bars[current] ? describe(current, hover === undefined ? atMs : undefined) : "峰值 " + formatCount(peak) + " 条"
   const selectionCount = brush ? bars.reduce((sum, bar, i) => inside(i) ? sum + bar.count : sum, 0) : 0
   return (
-    <div className="session-track sticky z-20 -mx-1 border-b border-separator bg-background/90! px-2 py-2.5 text-caption tabular-nums text-label-secondary backdrop-blur-md">
+    <div className="text-caption tabular-nums text-label-secondary">
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <h3 className="flex items-center gap-1.5 text-footnote font-semibold text-label">
           <span aria-hidden="true" className="h-3 w-1 rounded-full bg-primary-fill" />{label}热度

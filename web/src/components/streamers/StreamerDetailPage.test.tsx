@@ -321,7 +321,9 @@ describe("StreamerDetailPage · normal", () => {
         session_id: first.session_id, batch_count: 1, segments: [],
       })),
     ])
-    const toolbar = within(await screen.findByRole("group", { name: "场次筛选与阅读操作" }))
+    const toolbarGroup = await screen.findByRole("group", { name: "场次筛选与阅读操作" })
+    expect(toolbarGroup.closest(".session-track")).toHaveClass("sticky")
+    const toolbar = within(toolbarGroup)
     expect(screen.getByRole("feed")).toHaveClass("overflow-y-auto")
     expect(toolbar.getByRole("searchbox")).toBeVisible()
     expect(toolbar.getByRole("tablist", { name: "事件分类" })).toBeVisible()
@@ -357,6 +359,7 @@ describe("StreamerDetailPage · normal", () => {
       })),
     ])
     const track = await screen.findByRole("slider", { name: "按弹幕热度定位记录" })
+    expect(screen.getByRole("group", { name: "场次筛选与阅读操作" }).closest(".session-track")).toHaveClass("sticky")
     expect(screen.getByRole("region", { name: "总数据" })).toHaveTextContent("233")
     fireEvent.keyDown(track, { key: "End" })
     await waitFor(() => {
@@ -377,8 +380,8 @@ describe("StreamerDetailPage · normal", () => {
     })
   })
 
-  it("每场直播是一张卡片：有封面时画封面，没封面时不留占位块，状态始终可见", async () => {
-    // 同一个主播两场：一场带封面、一场没有（老数据），两种都要能画
+  it("左栏场次列表保持精简文字索引，封面只在右侧预览头图显示", async () => {
+    const user = userEvent.setup()
     const twoSessions = [
       sessions[0],
       {
@@ -386,25 +389,37 @@ describe("StreamerDetailPage · normal", () => {
         session_id: "00000000-0000-5000-8000-000000009999",
         title: "没有封面的那场",
         cover_url: null,
+        ended: false,
         live_start_ms: sessions[0].live_start_ms - 3_600_000,
       },
     ]
     await renderDetail(`/streamers/${STREAMERS[0].streamer_uid}`, [
       profileHandler(),
       sessionHandler(twoSessions),
+      http.get(API_PATH.detail, ({ params }) => {
+        const item = twoSessions.find((session) => session.session_id === params.id)
+        return item ? responses.ok(sessionDetail(item)) : responses.notFound()
+      }),
     ])
     const rows = await screen.findAllByRole("listitem")
     expect(rows).toHaveLength(2)
 
-    const withCover = rows.find((row) => row.querySelector("img"))
-    expect(withCover).toBeTruthy()
+    for (const row of rows) {
+      expect(row.querySelector("img")).toBeNull()
+    }
+    const endedRow = rows.find((row) => row.textContent?.includes(sessions[0].title))
+    const liveRow = rows.find((row) => row.textContent?.includes("没有封面的那场"))
+    expect(endedRow?.textContent).not.toContain("已结束")
+    expect(liveRow?.textContent).toContain("进行中")
+
+    const header = await screen.findByRole("group", { name: "场次信息与统计" })
     // B 站 CDN 防盗链：封面必须不带 referrer
-    expect(withCover?.querySelector("img")).toHaveAttribute("referrerPolicy", "no-referrer")
-    // 没有封面的一场：不留一块占位图，状态与标题直接排在卡片里
-    const withoutCover = rows.find((row) => !row.querySelector("img"))
-    expect(withoutCover).toBeTruthy()
-    expect(withoutCover?.textContent).toContain("没有封面的那场")
-    expect(withoutCover?.textContent).toContain("已结束")
+    expect(header.querySelector("img")).toHaveAttribute("referrerPolicy", "no-referrer")
+
+    await user.click(within(liveRow!).getByRole("button"))
+    await waitFor(() => {
+      expect(screen.getByRole("group", { name: "场次信息与统计" }).querySelector("img")).toBeNull()
+    })
   })
 })
 

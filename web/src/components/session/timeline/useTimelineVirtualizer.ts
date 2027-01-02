@@ -37,6 +37,8 @@ export function useTimelineVirtualizer(options: TimelineOptions, listRef: DivRef
     if (typeof ResizeObserver === "undefined") return
     const observer = new ResizeObserver(sync)
     for (let node = list.parentElement; node; node = node.parentElement) observer.observe(node)
+    const track = main?.querySelector(".session-track")
+    if (track) observer.observe(track)
     return () => observer.disconnect()
   }, [listRef, panelRef, hasRows])
 

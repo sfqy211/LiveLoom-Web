@@ -14,6 +14,7 @@ import {
   PageContainer,
   SegmentedControl,
   StateView,
+  StatusBadge,
   TopBar,
 } from "@/components/glass"
 import { Link } from "@tanstack/react-router"
@@ -252,16 +253,37 @@ function SessionReader({
 
   function renderToolbar(actions?: ReactNode) {
     return (
-      <SessionFilters
-        value={searchInput}
-        onChange={setSearchInput}
-        search={search}
-        range={range}
-        onSearch={changeSearch}
-        onClearTime={() => changeRange()}
-        categoryTabs={embedded ? tabs : undefined}
-        actions={actions}
-      />
+      <div className="session-track sticky z-20 -mx-1 flex flex-col gap-2.5 border-b border-separator bg-background/90! px-2 py-2.5 backdrop-blur-md">
+        <SessionHeat
+          key={category}
+          session={track}
+          category={category}
+          atMs={readingMs}
+          range={range}
+          interval={refetchInterval}
+          onSeek={time => {
+            if (range && (time < range.fromMs || time >= range.toMs)) setRange(undefined)
+            seek(time)
+          }}
+          onRange={changeRange}
+        />
+        <SessionFilters
+          value={searchInput}
+          onChange={setSearchInput}
+          search={search}
+          range={range}
+          onSearch={changeSearch}
+          onClearTime={() => changeRange()}
+          categoryTabs={embedded ? tabs : undefined}
+          actions={actions}
+        />
+        {atMs !== undefined && (
+          <div className="flex items-center gap-2 text-caption tabular-nums text-label-secondary">
+            <span role="status">定位起点 {formatTime(atMs, true)}</span>
+            <ChromeButton size="sm" icon={<RotateCcw />} onClick={() => seek()}>从头查看</ChromeButton>
+          </div>
+        )}
+      </div>
     )
   }
 
@@ -274,23 +296,24 @@ function SessionReader({
               <div className="flex min-w-0 items-center gap-2.5">
                 <SessionCover key={session.session_id + session.cover_url} session={session} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h2 className="truncate text-title-3 font-semibold text-label" title={session.title}>
                       {session.title.trim() || "未填写标题的直播"}
                     </h2>
+                    {!session.ended && <StatusBadge ended={false} />}
                     <Link
-                      className="flex shrink-0 items-center gap-0.5 py-1 text-caption text-tint"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-secondary/50 px-2 py-0.5 text-caption font-medium text-label-secondary transition-colors hover:border-tint/40 hover:text-tint"
                       aria-label="场次详情"
-                      title="场次详情"
+                      title="打开独立场次详情页"
                       to="/sessions/$sessionId"
                       params={{ sessionId }}
                       search={{ category: toSearchCategory(category) }}
                     >
-                      <span className="hidden @[46rem]:inline">场次详情</span>
-                      <ArrowUpRight className="size-4" aria-hidden="true" />
+                      <span>场次详情</span>
+                      <ArrowUpRight className="size-3.5" aria-hidden="true" />
                     </Link>
                   </div>
-                  <p className="flex flex-wrap gap-x-1.5 text-caption tabular-nums text-label-secondary">
+                  <p className="mt-1 flex flex-wrap gap-x-1.5 text-caption tabular-nums text-label-secondary">
                     <span>{times.range}</span>
                     <span className="whitespace-nowrap">· {formatDuration(times.durationMs)}</span>
                   </p>
@@ -308,19 +331,7 @@ function SessionReader({
           <ChromeButton size="sm" onClick={() => void results.refetch()}>重新加载统计</ChromeButton>
         </p>
       )}
-      <SessionHeat
-        key={category}
-        session={track}
-        category={category}
-        atMs={readingMs}
-        range={range}
-        interval={refetchInterval}
-        onSeek={time => {
-          if (range && (time < range.fromMs || time >= range.toMs)) setRange(undefined)
-          seek(time)
-        }}
-        onRange={changeRange}
-      />
+      {!linked && renderToolbar()}
       {!linked && session.songs && session.songs.length > 0 && (
         <details className="text-subhead">
           <summary className="cursor-pointer py-1 font-medium">演唱片段 · {session.songs.length} 段</summary>
@@ -352,13 +363,6 @@ function SessionReader({
           </ol>
         </details>
       )}
-      {atMs !== undefined && (
-        <div className="flex items-center gap-2 text-caption tabular-nums text-label-secondary">
-          <span role="status">定位起点 {formatTime(atMs, true)}</span>
-          <ChromeButton size="sm" icon={<RotateCcw />} onClick={() => seek()}>从头查看</ChromeButton>
-        </div>
-      )}
-      {!linked && renderToolbar()}
       <Reader
         key={linked ? sessionId : [category, position.revision].join("-")}
         renderToolbar={renderToolbar}

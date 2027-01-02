@@ -188,7 +188,7 @@ export function StreamerDetailPage({
               ) : (
                 <div
                   ref={browser}
-                  className="grid min-w-0 scroll-mt-20 items-start gap-4 lg:grid-cols-[minmax(17rem,26%)_minmax(0,1fr)]"
+                  className="grid min-w-0 scroll-mt-20 items-start gap-4 lg:grid-cols-[minmax(14.5rem,22%)_minmax(0,1fr)]"
                 >
                   <aside
                     aria-label="选择直播场次"

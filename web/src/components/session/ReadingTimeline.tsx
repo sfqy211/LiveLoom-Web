@@ -399,7 +399,13 @@ function Reader({ viewer, sources, session, events, total, interval, range, revi
       {isError && <ChromeButton size="sm" onClick={refetch}>重试弹幕</ChromeButton>}
       {captions && subs.error && <ChromeButton size="sm" onClick={() => void subs.refetch()}>重试字幕</ChromeButton>}
       {ai && summaries.error && <ChromeButton size="sm" onClick={() => void summaries.refetch()}>重试总结</ChromeButton>}
-      <div className="mt-2 border-t border-separator" />
+      <div
+        className={
+          current || (compare !== undefined && current && runs.length > 1) || message || isError || (captions && subs.error) || (ai && summaries.error)
+            ? "mt-2 border-t border-separator"
+            : "mt-2"
+        }
+      />
       {hasPreviousPage && <ChromeButton size="sm" disabled={isFetchingPreviousPage} onClick={fetchPreviousPage}>更早的记录</ChromeButton>}
       <div ref={container} role="feed" aria-label="同步时间线"
         className={contained ? "relative h-[clamp(20rem,55svh,44rem)] overflow-y-auto pr-1" : "relative"}
